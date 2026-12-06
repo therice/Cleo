@@ -7,7 +7,7 @@
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://conventionalcommits.org)
 [![CurseForge](https://cf.way2muchnoise.eu/1201094.svg)](https://legacy.curseforge.com/wow/addons/cleopatra)
 
-![](https://github.com/therice/Cleo/blob/da931314a56cf9ee2bd6b1a84c513b92c2420b96/Media/Textures/Cleo_Banner.png?raw=true)
+![Cleopatra banner for WoW: Forever with a gold winged ankh and teal loot chest](Media/Textures/Cleo_Banner.png)
 
 ## <font color="#728FCE">Description</font>
 
