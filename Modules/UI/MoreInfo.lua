@@ -7,10 +7,9 @@ local Logging =  AddOn:GetLibrary("Logging")
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
---- @type UI.Widgets.ButtonIcon
-local ButtonIcon = AddOn.ImportPackage('UI.Widgets').ButtonIcon
 
 --- @class UI.MoreInfo
 local MI = AddOn.Instance(
@@ -35,78 +34,34 @@ local function Toggle(module)
 end
 
 
-local TextureRef, TextureMd =
-    ButtonIcon.DefaultTexture, ButtonIcon.TypeMetadata[ButtonIcon.Type.DotDotDot]
-local ShowColor, ShowColorHL =
-    UIUtil.ColorWithAlpha(C.Colors.MageBlue, 0.9), UIUtil.ColorWithAlpha(C.Colors.MageBlue, 1.0)
-local HideColor, HideolorHL =
-    UIUtil.ColorWithAlpha(C.Colors.Salmon, 0.9), UIUtil.ColorWithAlpha(C.Colors.Salmon, 1.0)
-
-local function SetTextures(module, miButton)
-    if not miButton.showTexture then
-        miButton.showTexture = miButton:CreateTexture(nil,"ARTWORK")
-        miButton.showTexture:SetTexture(TextureRef)
-        miButton.showTexture:SetPoint("TOPLEFT")
-        miButton.showTexture:SetPoint("BOTTOMRIGHT")
-        miButton.showTexture:SetVertexColor(unpack(ShowColor))
-        miButton.showTexture:SetTexCoord(unpack(TextureMd[1]))
-
-        miButton.showTextureHL = miButton:CreateTexture(nil,"ARTWORK")
-        miButton.showTextureHL:SetTexture(TextureRef)
-        miButton.showTextureHL:SetPoint("TOPLEFT")
-        miButton.showTextureHL:SetPoint("BOTTOMRIGHT")
-        miButton.showTextureHL:SetVertexColor(unpack(ShowColorHL))
-        miButton.showTextureHL:SetTexCoord(unpack(TextureMd[1]))
-    end
-
-    if not miButton.hideTexture then
-        miButton.hideTexture = miButton:CreateTexture(nil,"ARTWORK")
-        miButton.hideTexture:SetTexture(TextureRef)
-        miButton.hideTexture:SetPoint("TOPLEFT")
-        miButton.hideTexture:SetPoint("BOTTOMRIGHT")
-        miButton.hideTexture:SetVertexColor(unpack(HideColor))
-        miButton.hideTexture:SetTexCoord(unpack(TextureMd[1]))
-
-        miButton.hideTextureHL = miButton:CreateTexture(nil,"ARTWORK")
-        miButton.hideTextureHL:SetTexture(TextureRef)
-        miButton.hideTextureHL:SetPoint("TOPLEFT")
-        miButton.hideTextureHL:SetPoint("BOTTOMRIGHT")
-        miButton.hideTextureHL:SetVertexColor(unpack(HideolorHL))
-        miButton.hideTextureHL:SetTexCoord(unpack(TextureMd[1]))
-    end
-
-    local miEnabled = Enabled(module)
-    if miEnabled then
-        miButton:SetNormalTexture(miButton.hideTexture)
-        miButton:SetHighlightTexture(miButton.hideTextureHL)
-        miButton:SetPushedTexture(miButton.showTexture)
-    else
-        miButton:SetNormalTexture(miButton.showTexture)
-        miButton:SetHighlightTexture(miButton.showTextureHL)
-        miButton:SetPushedTexture(miButton.hideTexture)
-    end
-end
-
 -- fn : function(frame [frame on which widget was embedded], data, row)
 function MI.EmbedWidgets(module, frame, fn)
     if not Util.Objects.IsFunction(fn) then error("no function provided for updating more info") end
 
-    -- todo : skin this button
-    local miButton = UI:New('Button', frame.content or frame)
-    miButton:SetSize(25, 25)
+    local miButton = UI:New('Button', frame.content or frame, L["details"])
+    miButton:SetSize(math.max(70, miButton.Text:GetStringWidth() + 16), 25)
     miButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -20)
-    SetTextures(module, miButton)
+
+    local function UpdateButton()
+        if Enabled(module) then
+            Theme.SetPrimary(miButton)
+        else
+            miButton.Texture:SetColorTexture(unpack(Theme.Surface))
+            miButton:SetBorderColor(unpack(Theme.Border))
+        end
+    end
+
+    UpdateButton()
     miButton:SetScript(
             "OnClick",
-            function(button)
+            function()
                 Toggle(module)
-                SetTextures(module, button)
+                UpdateButton()
                 frame.moreInfo.Update()
             end
     )
     miButton:SetScript("OnEnter", function(self) UIUtil.ShowTooltip(self, nil, L["click_more_info"]) end)
     miButton:SetScript("OnLeave", function() UIUtil:HideTooltip() end)
-    miButton:HideTextures()
     frame.moreInfoBtn = miButton
 
     local mi = UI:New('GameTooltip', frame.content or frame)

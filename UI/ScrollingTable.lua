@@ -9,6 +9,7 @@ local Util =  AddOn:GetLibrary("Util")
 local ST = AddOn:GetLibrary('ScrollingTable')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 local Package = AddOn.Package('UI.ScrollingTable')
 --- @type UI.Util.Attributes
 local Attributes = AddOn.Package('UI.Util').Attributes
@@ -130,7 +131,7 @@ function TextCell:initialize(fn)
     Cell.initialize(self, nil)
     self:DoCellUpdate(
             function(_, cellFrame, data, _, _, realrow)
-                if cellFrame.text:GetFontObject() ~= _G.GameFontNormal then
+                if not Theme.IsAppliedTo(cellFrame) and cellFrame.text:GetFontObject() ~= _G.GameFontNormal then
                     cellFrame.text:SetFontObject("GameFontNormal")
                 end
 
@@ -264,7 +265,8 @@ function ScrollingTable.New(cols, rows, rowHeight, highlight, frame, attach, mul
     cols = cols or {}
     rows = rows or DefaultRowCount
     rowHeight = rowHeight or DefaultRowHeight
-    highlight = highlight or DefaultHighlight
+    local themed = Theme.IsAppliedTo(frame)
+    highlight = highlight or (themed and Theme.RowHighlight or DefaultHighlight)
     attach = Util.Objects.Default(attach, true)
 
     local parent = (frame and frame.content) and frame.content or frame
@@ -298,9 +300,20 @@ function ScrollingTable.New(cols, rows, rowHeight, highlight, frame, attach, mul
         end
     end
 
-    ScrollingTable.Decorate(st)
+    ScrollingTable.Decorate(st, themed)
 
     return st
+end
+
+function ScrollingTable.AddFilterClear(filter, label, onClick)
+    local header = filter.head
+    local button = UI:New('ButtonClose', header)
+        :Point("RIGHT", -2, 0)
+        :Size(18, 18)
+        :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(label)))
+        :OnClick(onClick)
+    button:SetFrameLevel(header:GetFrameLevel() + 2)
+    return button
 end
 
 local STBackdrop = {
@@ -312,12 +325,38 @@ local STBackdrop = {
 
 local STBackdropBorderColor = C.Colors.ItemPoor
 
-function ScrollingTable.Decorate(st)
+function ScrollingTable.Decorate(st, themed)
     st.ReSkin = function(self)
-        self.frame:SetBackdrop(STBackdrop)
-        self.frame:SetBackdropColor(0, 0, 0, 1)
-        self.frame:SetBackdropBorderColor(0, 0, 0, 1)
-        BaseWidget.Border(self.frame, STBackdropBorderColor.r, STBackdropBorderColor.g, STBackdropBorderColor.b, 1, 1, 2, 5)
+        if themed then
+            Theme.ApplyBackdrop(self.frame, Theme.Sidebar)
+            local header = Theme.Fill(self.head, "BACKGROUND", Theme.Raised)
+            header:SetPoint("BOTTOMLEFT", self.frame, "TOPLEFT")
+            header:SetPoint("BOTTOMRIGHT", self.frame, "TOPRIGHT")
+            header:SetHeight(self.rowHeight)
+            for _, column in ipairs(self.head.cols) do
+                local label = column:GetFontString()
+                label:ClearAllPoints()
+                label:SetPoint("LEFT", column, "LEFT", 4, 0)
+                label:SetPoint("RIGHT", column, "RIGHT", -4, 0)
+                label:SetWordWrap(false)
+                Theme.SetFont(label, 12, true)
+                label:SetTextColor(unpack(Theme.Text))
+            end
+            for index, row in ipairs(self.rows) do
+                for _, cell in ipairs(row.cols) do
+                    Theme.SetFont(cell.text, 13)
+                end
+                if index % 2 == 0 then
+                    local band = Theme.Fill(row, "BACKGROUND", Theme.Surface)
+                    band:SetAllPoints(row)
+                end
+            end
+        else
+            self.frame:SetBackdrop(STBackdrop)
+            self.frame:SetBackdropColor(0, 0, 0, 1)
+            self.frame:SetBackdropBorderColor(0, 0, 0, 1)
+            BaseWidget.Border(self.frame, STBackdropBorderColor.r, STBackdropBorderColor.g, STBackdropBorderColor.b, 1, 1, 2, 5)
+        end
 
         local sf = self.scrollframe
         local sb = sf.ScrollBar

@@ -8,6 +8,7 @@ local Util =  AddOn:GetLibrary("Util")
 local NativeUI = AddOn.Require('UI.Native')
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 --- @class UI.Widgets.Dropdown
@@ -114,6 +115,12 @@ function Dropdown:Create()
 	dd.Background:SetColorTexture(0,0,0,.3)
 	dd.Background:SetPoint("TOPLEFT")
 	dd.Background:SetPoint("BOTTOMRIGHT")
+	if Theme.IsAppliedTo(self.parent) then
+		dd.Background:SetColorTexture(unpack(Theme.Surface))
+		dd.Text:SetJustifyH("LEFT")
+		Theme.SetFont(dd.Text, 13)
+		dd.Text:SetTextColor(unpack(Theme.Text))
+	end
 
 	dd.Button = self:CreateButton(dd)
 	dd.Button:SetPoint("RIGHT",-2,0)
@@ -625,6 +632,7 @@ ReloadTemplates = function(level)
 		local template = Templates[templateIndex]
 		if template:IsShown() or level == templateIndex then
 			local pos, len, index = template.Position, #template.List, 0
+			local themed = Theme.IsAppliedTo(template.Props:DropDown())
 			for valueIndex = pos, len do
 				local item = template.List[valueIndex]
 				if not item.IsHidden then
@@ -641,8 +649,13 @@ ReloadTemplates = function(level)
 						icon:Hide()
 					end
 
-					button:SetNormalFontObject(GameFontHighlightSmallLeft)
-					button:SetHighlightFontObject(GameFontHighlightSmallLeft)
+					if themed then
+						Theme.SetButtonFonts(button)
+					else
+						button:SetNormalFontObject(GameFontHighlightSmallLeft)
+						button:SetHighlightFontObject(GameFontHighlightSmallLeft)
+						button:SetDisabledFontObject("GameFontDisableSmallLeft")
+					end
 
 					text:SetText(props:DecorateText(item))
 					text:ClearAllPoints()

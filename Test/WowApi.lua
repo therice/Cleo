@@ -998,8 +998,12 @@ end
 _G.CreateFont = function(name)
     local font = {}
 
-    font.GetFont = function(self)  return {} end
-    font.SetFont = function()  end
+    font.GetFont = function(self)
+        if self.font then return unpack(self.font) end
+    end
+    font.SetFont = function(self, path, height, flags)
+        self.font = {path, height, flags}
+    end
     font.SetShadowColor = function()  end
     font.GetShadowColor = function()  end
     font.SetShadowOffset = function()  end

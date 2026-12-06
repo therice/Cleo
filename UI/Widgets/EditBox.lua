@@ -7,6 +7,7 @@ local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 local Logging = AddOn:GetLibrary('Logging')
 
 --- @class UI.Widgets.EditBox
@@ -30,6 +31,12 @@ function EditBox:Create()
     eb.Background:SetPoint("BOTTOMRIGHT")
 
     eb:SetFontObject("GameFontHighlightSmall")
+    if Theme.IsAppliedTo(self.parent) then
+        eb.Background:SetColorTexture(unpack(Theme.Surface))
+        EditBox.ColorBorder(eb, unpack(Theme.Border))
+        Theme.SetFont(eb, 13)
+        eb:SetTextColor(unpack(Theme.Text))
+    end
     eb:SetTextInsets(4, 4, 0, 0)
 
     eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)

@@ -181,6 +181,29 @@ describe("LootAllocate", function()
 			la:Update(true)
 		end)
 
+		it("distinguishes selected, awarded, and pending sessions", function()
+			local theme = AddOn.Require('UI.Theme')
+			local active, inactive = la.session, 2
+			assert.equal(1, active)
+			local activeButton, inactiveButton = la.sessionButtons[active], la.sessionButtons[inactive]
+			local activeBorder, inactiveBorder = activeButton.SetBorderColor, inactiveButton.SetBorderColor
+			finally(function()
+				activeButton.SetBorderColor = activeBorder
+				inactiveButton.SetBorderColor = inactiveBorder
+			end)
+
+			local activeColor, inactiveColor
+			activeButton.SetBorderColor = function(_, color) activeColor = color end
+			inactiveButton.SetBorderColor = function(_, color) inactiveColor = color end
+			la:UpdateSessionButton(active, nil, la:GetEntry(active).link, false)
+			la:UpdateSessionButton(inactive, nil, la:GetEntry(inactive).link, false)
+			assert.same(theme.Accent, activeColor)
+			assert.same(theme.Border, inactiveColor)
+
+			la:UpdateSessionButton(inactive, nil, la:GetEntry(inactive).link, true)
+			assert.equal("green", inactiveColor)
+		end)
+
 		it("solicits responses", function()
 			_G.MSA_DROPDOWNMENU_MENU_VALUE = "_CANDIDATE"
 			la.SolicitResponseButton(AddOn.player:GetName(), true, la)

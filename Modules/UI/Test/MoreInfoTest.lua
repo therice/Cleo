@@ -16,6 +16,27 @@ describe("MoreInfo", function()
 	end)
 
 	describe("operations", function()
+		it("embeds a Details button that toggles the saved setting and display", function()
+			local frame = CreateFrame("Frame")
+			frame.cleoTheme = true
+			local module = "DetailsTest"
+			local settings = AddOn:ModuleSettings(module)
+			MI.EmbedWidgets(module, frame, function(owner)
+				owner.moreInfo:Show()
+			end)
+			local button = frame.moreInfoBtn
+			assert.equals(AddOn.Locale["details"], button.Text:GetText())
+			MI.Update(frame)
+			assert.is_false(frame.moreInfo:IsShown())
+
+			local click = button:GetScript("OnClick")
+			click(button)
+			assert.is_true(settings.moreInfo)
+			assert.is_true(frame.moreInfo:IsShown())
+			click(button)
+			assert.is_false(settings.moreInfo)
+			assert.is_false(frame.moreInfo:IsShown())
+		end)
 		it("updates more info", function()
 			local frame = {
 				moreInfo = CreateFrame("Frame")

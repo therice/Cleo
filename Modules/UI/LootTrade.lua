@@ -3,6 +3,7 @@ local _, AddOn = ...
 local L, C  = AddOn.Locale, AddOn.Constants
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type LibUtil
@@ -38,7 +39,7 @@ local ScrollColumns =
 --- @return Frame
 function LootTrade:GetFrame()
 	if not self.frame then
-		local f = UI:NewNamed('Frame', UIParent, 'LootTrade', self:GetName(), L['frame_loot_trade'], 350, 450)
+		local f = UI:NewNamed('Frame', UIParent, 'LootTrade', self:GetName(), L['frame_loot_trade'], 350, 450, true)
 		local st = ST.New(ScrollColumns, 5, RowHeight, nil, f)
 		st.head:Hide()
 		f:SetWidth(st.frame:GetWidth() + 20)
@@ -47,8 +48,8 @@ function LootTrade:GetFrame()
 
 		local close = UI:NewNamed('Button', f.content)
 		close:SetText(_G.CLOSE)
-		close:SetPoint("CENTER", f.content, "CENTER", 0, 0)
-		close:SetPoint("BOTTOM", f.content, "BOTTOM", 0, 15)
+		Theme.SetSecondary(close, true)
+		close:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -12, 12)
 		close:SetScript("OnClick", function() self:Hide() end)
 		f.cancel = close
 

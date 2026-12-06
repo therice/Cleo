@@ -218,8 +218,10 @@ function Lists:LayoutConfigurationTab(tab)
 	  :Size(1,0)
 
 
-	MI.EmbedWidgets(self:GetName() .. "_Configuration", tab, function(...) self:UpdateMoreInfo(...) end)
-	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab.banner, "TOPRIGHT", -5, 2)
+	MI.EmbedWidgets(self:GetName() .. "_Configuration", tab, function(frame, config)
+		self:UpdateMoreInfo(frame, config or SelectedConfiguration())
+	end)
+	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab.banner, "TOPRIGHT", -13, 4)
 
 	-- delete configuration
 	tab.delete =
@@ -344,7 +346,14 @@ function Lists:DeleteConfigurationOnClickYes(_, config)
 		end
 	end
 	self:GetService().Configuration:Remove(config)
-	self.configTab.configList:RemoveSelected()
+	local configList = self.configTab.configList
+	local selected = configList:Selected()
+	local function IndexOf(id)
+		return (Util.Tables.FindFn(configList:GetList(), function(entry) return entry.id == id end))
+	end
+	local index = IndexOf(config.id)
+	if index then configList:Remove(index) end
+	configList:SetTo(selected and IndexOf(selected.id))
 	self.configTab:Update()
 end
 
@@ -877,8 +886,8 @@ function Lists:LayoutConfigGeneralTab(tab, configSupplier)
 			Util.Functions.Debounce(
 				function(self, userInput)
 					Logging:Trace("Configuration[Name].OnChange(%s)", tostring(userInput))
-					if userInput then
-						local config = configSupplier()
+					local config = userInput and configSupplier()
+					if config then
 						config.name = self:GetText()
 						module:GetService().Configuration:Update(config, 'name')
 						configList:Update()
@@ -1027,6 +1036,13 @@ function Lists:LayoutConfigGeneralTab(tab, configSupplier)
 			self.status:SetViaKey(config.status)
 			self.owner:Refresh()
 			self.admins:Refresh()
+		else
+			self.name:Text("")
+			self.default:SetChecked(false)
+			self.status:ClearValue()
+			self.owner:ClearValue()
+			self.owner:SetList({})
+			self.admins:Options({}, {})
 		end
 	end
 
@@ -1242,8 +1258,10 @@ function Lists:LayoutListTab(tab)
 			:Point("BOTTOMRIGHT",tab,"TOPRIGHT", -2, -45)
 			:Color(0.25, 0.78, 0.92, 1, 0.50)
 
-	MI.EmbedWidgets(self:GetName() .. "_List", tab, function(...) self:UpdateMoreInfo(...) end)
-	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab.banner, "TOPRIGHT", -5, 2)
+	MI.EmbedWidgets(self:GetName() .. "_List", tab, function(frame, list)
+		self:UpdateMoreInfo(frame, list or SelectedList())
+	end)
+	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab, "TOPRIGHT", -15, -41)
 
 	-- handles updates to a list, both via UI and external sources
 	tab.ListUpdated = function(self, _, detail)
@@ -2150,9 +2168,9 @@ local FullDf = DateFormat:new("mm/dd/yyyy HH:MM:SS")
 
 function Lists:UpdateMoreInfo(tab, entity)
 	Logging:Debug("UpdateMoreInfo(%s)", tab:GetName())
+	local tip = tab.moreInfo
 	if entity then
-		local tip = tab.moreInfo
-		tip:SetOwner(tab.banner, "ANCHOR_RIGHT")
+		tip:SetOwner(tab.moreInfoBtn, "ANCHOR_RIGHT")
 		tip:AddLine(entity.name)
 		tip:AddLine(" ")
 		tip:AddDoubleLine(L["hash"], entity:hash(), 0.90, 0.80, 0.50, 1,1,1)
@@ -2165,6 +2183,8 @@ function Lists:UpdateMoreInfo(tab, entity)
 
 		tip:Show()
 		tip:SetAnchorType("ANCHOR_RIGHT", 0, -tip:GetHeight())
+	else
+		tip:Hide()
 	end
 end
 

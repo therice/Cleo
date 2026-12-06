@@ -108,7 +108,7 @@ function TrafficAudit:LayoutInterface(container)
 	st:EnableSelection(true)
 
 	MI.EmbedWidgets(self:GetName(), container, function(...) self:UpdateMoreInfo(...) end)
-	container.moreInfoBtn:SetPoint("TOPRIGHT", container.banner, "TOPRIGHT", -5, -25)
+	container.moreInfoBtn:SetPoint("TOPRIGHT", container.banner, "BOTTOMRIGHT", -13, -10)
 
 	container.date = ST.New(DateFilterColumns, 5, 20, nil, container, false)
 	container.date.frame:SetPoint("TOPLEFT", container.banner, "TOPLEFT", 10, -50)
@@ -123,18 +123,11 @@ function TrafficAudit:LayoutInterface(container)
 	  end
 	})
 
-	container.dateClear =
-		UI:New('ButtonClose', container)
-		  :Point("BOTTOMRIGHT", container.date.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['date'])))
-		  :OnClick(
-				function(self)
-					FilterSelection.dates = nil
-					self:GetParent().date:ClearSelection()
-					module:Update()
-				end
-		)
+	container.dateClear = ST.AddFilterClear(container.date, L["date"], function()
+		FilterSelection.dates = nil
+		container.date:ClearSelection()
+		module:Update()
+	end)
 
 	container.action = ST.New(ActionFilterColumns, 5, 20, nil, container, false)
 	container.action.frame:SetPoint("TOPLEFT", container.date.frame, "TOPRIGHT", 20, 0)
@@ -149,18 +142,11 @@ function TrafficAudit:LayoutInterface(container)
       end
     })
 
-	container.actionClear =
-		UI:New('ButtonClose', container)
-	        :Point("BOTTOMRIGHT", container.action.frame, "TOPRIGHT", 5, 5)
-	        :Size(18,18)
-	        :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['action'])))
-	        :OnClick(
-				function(self)
-					FilterSelection.action = nil
-					self:GetParent().action:ClearSelection()
-					module:Update()
-				end
-			)
+	container.actionClear = ST.AddFilterClear(container.action, L["action"], function()
+		FilterSelection.action = nil
+		container.action:ClearSelection()
+		module:Update()
+	end)
 
 	container.resource = ST.New(ResourceFilterColumns, 5, 20, nil, container, false)
 	container.resource.frame:SetPoint("TOPLEFT", container.action.frame, "TOPRIGHT", 20, 0)
@@ -175,18 +161,11 @@ function TrafficAudit:LayoutInterface(container)
         end
     })
 
-	container.resourceClear =
-		UI:New('ButtonClose', container)
-		  :Point("BOTTOMRIGHT", container.resource.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['action'])))
-		  :OnClick(
-				function(self)
-					FilterSelection.resource = nil
-					self:GetParent().resource:ClearSelection()
-					module:Update()
-				end
-		)
+	container.resourceClear = ST.AddFilterClear(container.resource, L["resource"], function()
+		FilterSelection.resource = nil
+		container.resource:ClearSelection()
+		module:Update()
+	end)
 
 
 	container:SetScript("OnShow", function(self) module:BuildData(self) end)

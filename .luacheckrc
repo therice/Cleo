@@ -77,6 +77,7 @@ read_globals = {
 	"CloseLoot",
 	"CreateColor",
 	"CreateFont",
+	"MenuUtil",
 	"C_AddOns",
 	"C_Container",
 	"C_PartyInfo",

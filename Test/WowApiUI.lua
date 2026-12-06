@@ -276,6 +276,15 @@ function FrameClass:GetObjectType()
     return self.type
 end
 
+function FrameClass:CreateLine()
+    return {
+        SetStartPoint = function() end,
+        SetEndPoint = function() end,
+        SetThickness = function() end,
+        SetColorTexture = function() end,
+    }
+end
+
 function FrameClass:CreateTexture(name, texture, texturePath)
     return CreateTexture(name, texture, texturePath, self)
 end
@@ -388,13 +397,51 @@ function FrameClass:SetShadowColor(...) end
 
 function FrameClass:SetShadowOffset(...) end
 
-function FrameClass:SetShown(...) end
+function FrameClass:SetShown(shown)
+    if shown then self:Show() else self:Hide() end
+end
 
 function FrameClass:SetDontSavePosition(...) end
 
 function FrameClass:SetFixedFrameStrata(isFixed) end
 
 function FrameClass:SetFixedFrameLevel(isFixed) end
+
+local function CreateMenuDescription()
+    local entries = {}
+    local description = {entries = entries}
+    local function AddEntry(text, selected, callback, data)
+        local entry = CreateMenuDescription()
+        entry.text, entry.isSelected, entry.callback, entry.data = text, selected, callback, data
+        entry.AddInitializer = function(self, initializer) self.initializer = initializer end
+        tinsert(entries, entry)
+        return entry
+    end
+
+    function description:CreateRadio(text, isSelected, callback, data)
+        return AddEntry(text, isSelected, callback, data)
+    end
+    description.CreateCheckbox = description.CreateRadio
+    function description:CreateButton(text, callback, data)
+        return AddEntry(text, nil, callback, data)
+    end
+    function description:CreateTitle(text)
+        return AddEntry(text)
+    end
+    function description:CreateDivider() end
+    function description:SetScrollMode(maxScrollExtent)
+        self.maxScrollExtent = maxScrollExtent
+    end
+    return description
+end
+
+MenuUtil = {
+    CreateContextMenu = function(owner, generator)
+        local menu = CreateMenuDescription()
+        generator(owner, menu)
+        return menu
+    end,
+}
 
 --- @return Frame
 function CreateFrame(kind, name, parent, template)
@@ -406,6 +453,29 @@ function CreateFrame(kind, name, parent, template)
         frame.Click = function(self)  end
         frame.SetEnabled = function(self, enabled)  end
         frame.IsEnabled = function(self) return true end
+    elseif kind == 'DropdownButton' then
+        frame.SetEnabled = function(self, enabled) self.enabled = enabled end
+        frame.IsEnabled = function(self) return self.enabled ~= false end
+        frame.SetupMenu = function(self, generator)
+            self.menuGenerator = generator
+            if self:IsShown() then self:GenerateMenu() end
+        end
+        frame.GenerateMenu = function(self)
+            self.menuDescription = CreateMenuDescription()
+            self.menuGenerator(self, self.menuDescription)
+        end
+        frame.GetMenuDescription = function(self) return self.menuDescription end
+        frame.OpenMenu = function(self)
+            if self:IsEnabled() then self:GenerateMenu() end
+        end
+        if template == "WowStyle1DropdownTemplate" then
+            frame.SetDefaultText = frame.SetText
+            frame.OverrideText = frame.SetText
+            frame.Text = frame:CreateFontString()
+            frame.Background = frame:CreateTexture()
+            frame.Arrow = frame:CreateTexture()
+            frame.menuMixin = {}
+        end
     elseif kind == 'Slider' then
         frame.GetValue = function(self)  return 1 end
         frame.GetMinMaxValues = function(self)  return 0, 1 end

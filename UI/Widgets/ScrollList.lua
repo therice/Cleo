@@ -13,6 +13,7 @@ local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 local ScrollList = AddOn.Package('UI.Widgets'):Class('ScrollList', BaseWidget)
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 
 function ScrollList:initialize(parent, name, list)
 	BaseWidget.initialize(self, parent, name)
@@ -35,6 +36,13 @@ function ScrollList:Create()
 	sl.fontName, sl.fontSize, sl.lineTexture, sl.ignoreBlend  = "GameFontNormalSmall", 12, BaseWidget.ResolveTexture('white'), true
 	sl.lineTextureHeight, sl.lineTextureColorHL, sl.lineTextureColorP = 24, DefaultHL, DefaultP
 	sl.enableHoverAnimation, sl.lineTextFormatter = true, nil
+	sl.cleoTheme = Theme.IsAppliedTo(self.parent)
+	if sl.cleoTheme then
+		sl.fontName = nil
+		sl.enableHoverAnimation = false
+		sl.lineTextureColorHL = Theme.Raised
+		sl.lineTextureColorP = Theme.Selected
+	end
 
 	-- List tracks the actual display items (lines)
 	-- L is the raw values (indexes) from which they are created
@@ -466,7 +474,7 @@ function ScrollList.AddLine(self, index)
 			:Point("LEFT", --[[(self.isCheckList and 24 or 3)--]] 3  + self.linePaddingLeft ,0)
 			:Point("RIGHT",-3,0)
 			:Size(0, self.lineHeight)
-			:Color():Shadow()
+			:Color():Shadow(self.cleoTheme)
 
 	if self.fontName then line.text:Font(self.fontName, self.fontSize) end
 	line:SetFontString(line.text)
@@ -501,6 +509,16 @@ function ScrollList.AddLine(self, index)
 		line.PushedTexture:SetVertexColor(1,1,0,1)
 	end
 	line:SetDisabledTexture(line.PushedTexture)
+	if self.cleoTheme then
+		line.HighlightTexture:SetAllPoints(line)
+		line.PushedTexture:SetAllPoints(line)
+	end
+	if self.showSelectionMark then
+		line.selectionMark = Theme.Fill(line, "ARTWORK", Theme.Accent)
+		line.selectionMark:SetPoint("TOPLEFT", line, "TOPLEFT", 0, -5)
+		line.selectionMark:SetPoint("BOTTOMLEFT", line, "BOTTOMLEFT", 0, 5)
+		line.selectionMark:SetWidth(2)
+	end
 
 	line.iconRight = line:CreateTexture()
 	line.iconRight:SetPoint("RIGHT",-3,0)
@@ -562,6 +580,14 @@ function ScrollList.Update(self)
 			end
 		end
 		--]]
+
+		if self.cleoTheme then
+			local selected = current == self.selected
+			line:GetFontString():SetTextColor(unpack(selected and Theme.Text or Theme.Muted))
+			if line.selectionMark then
+				if selected then line.selectionMark:Show() else line.selectionMark:Hide() end
+			end
+		end
 
 		line:Show()
 		line.index = current

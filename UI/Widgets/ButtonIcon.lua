@@ -35,6 +35,7 @@ local ButtonRefresh = AddOn.Package('UI.Widgets'):Class('ButtonRefresh', ButtonI
 
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 
 local Type = {
     Close      = 1,
@@ -123,6 +124,18 @@ function ButtonIcon:Create()
         b.DisabledTexture:SetVertexColor(unpack(self.metadata[5]))
         b.DisabledTexture:SetTexCoord(unpack(self.metadata[1]))
         b:SetDisabledTexture(b.DisabledTexture)
+    end
+
+    local addOrRemove = self.metadata == TypeMetadata[Type.Plus] or self.metadata == TypeMetadata[Type.Minus]
+    if addOrRemove and Theme.IsAppliedTo(self.parent) then
+        b:SetSize(20, 20)
+        b.NormalTexture:ClearAllPoints()
+        b.NormalTexture:SetPoint("CENTER")
+        b.NormalTexture:SetSize(12, 12)
+        b.NormalTexture:SetVertexColor(unpack(Theme.Muted))
+
+        b.HighlightTexture:SetColorTexture(unpack(Theme.Hover))
+        b:SetHighlightTexture(b.HighlightTexture, "BLEND")
     end
 
     BaseWidget.Mod(
@@ -226,8 +239,21 @@ function ButtonDown:initialize(parent, name)
     ButtonIconBase.initialize(self, parent, name, ButtonIcon.Type.Down)
 end
 
-function ButtonClose:initialize(parent, name)
-    ButtonIconBase.initialize(self, parent, name, ButtonIcon.Type.Close)
+function ButtonClose:Create()
+    local button = CreateFrame("Button", self.name, self.parent)
+    button:SetSize(20, 20)
+    local descending = Theme.Stroke(button, "CENTER", -4, 4, 4, -4, Theme.Muted)
+    local ascending = Theme.Stroke(button, "CENTER", -4, -4, 4, 4, Theme.Muted)
+    button:HookScript("OnEnter", function()
+        descending:SetColorTexture(unpack(Theme.Text))
+        ascending:SetColorTexture(unpack(Theme.Text))
+    end)
+    button:HookScript("OnLeave", function()
+        descending:SetColorTexture(unpack(Theme.Muted))
+        ascending:SetColorTexture(unpack(Theme.Muted))
+    end)
+    BaseWidget.Mod(button, 'Tooltip', ButtonIcon.SetTooltip)
+    return button
 end
 
 function ButtonTrash:initialize(parent, name)

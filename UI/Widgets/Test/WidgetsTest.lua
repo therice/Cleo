@@ -61,6 +61,36 @@ describe("Native UI Widgets", function()
             assert.equal(14, size)
             assert.equal("OUTLINE", flags)
         end)
+        it("uses the same registered font for text and named button fonts", function()
+            local theme = AddOn.Require('UI.Theme')
+            local text = NativeUI:New('Text')
+            local applied
+            text.SetFont = function(_, path)
+                applied = path
+                return true
+            end
+            text.GetFont = function() return applied end
+            local font = CreateFont("CleoTestThemeFont")
+
+            local numen = "Interface\\AddOns\\FojjiCore\\font\\Numen.ttf"
+            local mediaType = "LibSharedMedia-3.0"
+            local original = LibStub.libs[mediaType]
+            LibStub.libs[mediaType] = {HashTable = function() return {Numen = numen} end}
+            theme.SetFont(text, 13)
+            theme.SetFont(font, 13)
+            local withNumen = applied
+            local buttonFontWithNumen = font:GetFont()
+            LibStub.libs[mediaType] = nil
+            theme.SetFont(text, 13)
+            theme.SetFont(font, 13)
+            LibStub.libs[mediaType] = original
+
+            local bundled = "Interface\\AddOns\\" .. AddOn.name .. "\\Media\\Fonts\\RobotoCondensed-Regular.ttf"
+            assert.equals(numen, withNumen)
+            assert.equals(numen, buttonFontWithNumen)
+            assert.equals(bundled, applied)
+            assert.equals(bundled, (font:GetFont()))
+        end)
         it("succeeds for Frame", function()
             local w = NativeUI:New('Frame', nil, 'FrameName', 'UI_Native_Widgets')
             assert(w.content)

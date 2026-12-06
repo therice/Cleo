@@ -6,6 +6,7 @@ local Logging = AddOn:GetLibrary('Logging')
 local Util =  AddOn:GetLibrary("Util")
 --- @type UI.Native
 local NativeUI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 --- @class UI.Widgets.ScrollBar
@@ -46,6 +47,13 @@ function ScrollBar:Create()
 	sb.borderRight:SetPoint("BOTTOMRIGHT",1,-1)
 	sb.borderRight:SetWidth(1)
 	sb.borderRight:SetColorTexture(0.24,0.25,0.30,1)
+
+	if Theme.IsAppliedTo(self.parent) then
+		sb.bg:SetColorTexture(unpack(Theme.Sidebar))
+		sb.thumb:SetColorTexture(unpack(Theme.Border))
+		sb.borderLeft:SetColorTexture(unpack(Theme.Surface))
+		sb.borderRight:SetColorTexture(unpack(Theme.Surface))
+	end
 
 	sb.buttonUp = NativeUI:New('ButtonUp', sb)
 	sb.buttonUp:SetSize(16,16)

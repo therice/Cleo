@@ -90,11 +90,10 @@ function Metrics:LayoutMetricsTab(tab, type)
 	st.frame:SetPoint("TOPLEFT", tab:GetParent():GetParent().banner, "BOTTOMLEFT", 20, -50)
 	st:EnableSelection(true)
 
-	local refresh = UI:New('ButtonRefresh', tab)
-	refresh:SetSize(18,18)
-	refresh:SetPoint("BOTTOMRIGHT", st.frame, "TOPRIGHT", 0, 10)
-	refresh:SetScript("OnClick", function() self:BuildScrollingTable(tab) end)
-	tab.refresh = refresh
+	tab.refresh = UI:New('Button', tab, L["refresh"])
+		:Size(78, 22)
+		:Point("BOTTOMRIGHT", st.head, "TOPRIGHT", 0, 6)
+		:OnClick(function() self:BuildScrollingTable(tab) end)
 
 	tab:SetScript("OnShow", function(t) self:BuildScrollingTable(t) end)
 end

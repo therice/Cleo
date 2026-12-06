@@ -7,6 +7,7 @@ local Logging =  AddOn:GetLibrary("Logging")
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type UI.ScrollingTable
@@ -35,8 +36,8 @@ local RightClickMenu, FilterMenu, Enchanters
 local ScrollColumns, ScrollColumnCells =
 	ST.ColumnBuilder()
 		:column(""):set("col", "class"):sortnext(4):width(20)                           -- 1
-		:column(_G.NAME):set("col", "name"):width(120)                                         -- 2
-		:column(L["response"]):set("col", "response"):width(240)                               -- 3
+		:column(_G.NAME):set("col", "name"):width(155)                                         -- 2
+		:column(L["response"]):set("col", "response"):width(210)                               -- 3
 			:defaultsort(STColumnBuilder.Ascending):sortnext(4)
 			:comparesort(function(...) return LA.SortByResponse(...) end)
 		:column(L["priority_active"]):set("col", "pa"):width(100)                              -- 4
@@ -54,7 +55,7 @@ local ScrollColumns, ScrollColumnCells =
 
 function LA:GetFrame()
 	if not self.frame then
-		local f = UI:NewNamed('Frame', UIParent, 'LootAllocate', self:GetName(), L['frame_loot_allocate'], 450, 450)
+		local f = UI:NewNamed('Frame', UIParent, 'LootAllocate', self:GetName(), L['frame_loot_allocate'], 450, 492, true)
 		f.close:Hide()
 		-- override default behavior for ESC to not close the loot allocation window
 		-- too easy to make mistakes and not get an opportunity to allocate loot
@@ -80,6 +81,8 @@ function LA:GetFrame()
 		MSA_DropDownMenu_Initialize(Enchanters, function(...) self:EnchantersMenu(...) end)
 
 		local st = ST.New(ScrollColumns, 15, 20, nil, f)
+		st.frame:ClearAllPoints()
+		st.frame:SetPoint("BOTTOMLEFT", f.content, "BOTTOMLEFT", 10, 52)
 		st:RegisterEvents({
 			["OnClick"] = function(_, cellFrame, data, _, row, realrow, _, _, button, ...)
 				if button == C.Buttons.Right and row then
@@ -146,24 +149,28 @@ function LA:GetFrame()
 		f.itemTooltip = UIUtil.CreateGameTooltip(self:GetName(), f.content)
 
 		local itemText = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+		Theme.SetFont(itemText, 16, true)
 		itemText:SetPoint("TOPLEFT", item, "TOPRIGHT", 10, 0)
 		itemText:SetText("")
 		f.itemText = itemText
 
 		-- the list to which this item corresponds
 		local itemList= f.content:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+		Theme.SetFont(itemList, 16, true)
 		itemList:SetPoint("TOPLEFT", itemText, "BOTTOMLEFT", 0, -5)
-		itemList:SetTextColor(0.90, 0.80, 0.50, 1)
+		itemList:SetTextColor(unpack(Theme.Accent))
 		itemList:SetText("")
 		f.itemList = itemList
 
 		local ilvl = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(ilvl, 13)
 		ilvl:SetPoint("TOPLEFT", itemList, "BOTTOMLEFT", 0, -4)
 		ilvl:SetTextColor(1, 1, 1)
 		ilvl:SetText("")
 		f.itemLvl = ilvl
 
 		local state = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(state, 13)
 		state:SetPoint("LEFT", ilvl, "RIGHT", 5, 0)
 		state:SetTextColor(0, 1, 0, 1)
 		state:SetText("")
@@ -175,20 +182,28 @@ function LA:GetFrame()
 		owner.icon:SetSize(15,15)
 		owner.icon:Hide()
 		owner.text = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(owner.text, 13)
 		owner.text:SetPoint("LEFT", owner.icon, "RIGHT", 5, 0)
 		owner.text:Hide()
 		f.owner = owner
 
 		local type = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(type, 13)
 		type:SetPoint("TOPLEFT", ilvl, "BOTTOMLEFT", 0, -4)
-		type:SetTextColor(0.5, 1, 1)
+		type:SetTextColor(unpack(Theme.Muted))
 		type:SetText("")
 		f.itemType  = type
+
+		local footer = Theme.Fill(f.content, "BACKGROUND", Theme.Surface)
+		footer:SetPoint("BOTTOMLEFT", f.content, "BOTTOMLEFT", 1, 1)
+		footer:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -1, 1)
+		footer:SetHeight(42)
 
 		-- abort button
 		local abort = UI:New('Button', f.content)
 		abort:SetText(_G.CLOSE)
-		abort:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -50)
+		Theme.SetSecondary(abort, true)
+		abort:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -12, 10)
 		abort:SetScript("OnClick", function()
 			if AddOn:IsMasterLooter() and self:HaveUnawardedItems() then
 				Dialog:Spawn(C.Popups.ConfirmAbort)
@@ -213,14 +228,16 @@ function LA:GetFrame()
 		f.disenchant = disenchant
 
 		local award  = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		award:SetPoint("CENTER", f.content, "TOP", 0, -35)
+		Theme.SetFont(award, 13)
+		award:SetPoint("TOPRIGHT", f.content, "TOPRIGHT", -14, -22)
 		award:SetText(L["item_awarded_to"])
-		award:SetTextColor(1, 1, 0, 1) -- Yellow
+		award:SetTextColor(unpack(Theme.Accent))
 		award:Hide()
 		f.awardString = award
 
 		local awardPlayer = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		awardPlayer:SetPoint("TOP", f.awardString, "BOTTOM", 7.5, -3)
+		Theme.SetFont(awardPlayer, 13)
+		awardPlayer:SetPoint("TOPRIGHT", f.awardString, "BOTTOMRIGHT", 0, -4)
 		awardPlayer:SetText("PlayerName")
 		awardPlayer:SetTextColor(1, 1, 1, 1)
 		awardPlayer:Hide()
@@ -278,14 +295,16 @@ function LA:UpdateSessionButton(session, texture, link, awarded)
 	-- then update it
 	btn:SetNormalTexture(texture or "Interface/InventoryItems/WoWUnknownItem01")
 	local lines = { format(L["click_to_switch_item"], link) }
-	if session == session then
-		btn:SetBorderColor("yellow")
+	if awarded then tinsert(lines, L["item_has_been_awarded"]) end
+	if session == self.session then
+		btn:SetBorderColor(Theme.Accent)
 	elseif awarded then
 		btn:SetBorderColor("green")
-		tinsert(lines, L["item_has_been_awarded"])
 	else
-		btn:SetBorderColor("white")
+		btn:SetBorderColor(Theme.Border)
 	end
+	local brightness = session ~= self.session and awarded and 0.72 or 1
+	btn:GetNormalTexture():SetVertexColor(brightness, brightness, brightness)
 	btn:SetScript("OnEnter", function(self) UIUtil.ShowTooltip(self, nil, nil, unpack(lines)) end)
 	return btn
 end

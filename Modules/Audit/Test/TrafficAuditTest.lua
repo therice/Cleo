@@ -103,6 +103,34 @@ describe("Traffic Audit", function()
 
 			assert.equal(4, count)
 		end)
+		it("clears the selected traffic filter from its header", function()
+			NewTrafficAuditDb(ta, {})
+			local config = Configuration.CreateInstance()
+			local created = TrafficRecord.For(config)
+			created:SetAction(TrafficRecord.ActionType.Create)
+			ta:OnRecordAdd(created)
+			local modified = TrafficRecord.For(config)
+			modified:SetAction(TrafficRecord.ActionType.Modify)
+			modified:SetModification("name", "Changed")
+			ta:OnRecordAdd(modified)
+
+			AddOn:PrepareForLaunch()
+			local frame = ta.interfaceFrame
+			ta:BuildData(frame)
+			local action = frame.action
+			local row = Util.Tables.FindFn(action.data, function(option) return option[1].name == "Create" end)
+			assert.is_not_nil(row)
+			action:SetSelection(row)
+			action.events.OnClick(nil, nil, action.data, nil, 1, row, 1, action, AddOn.Constants.Buttons.Left)
+			assert.equals(1, #frame.st.filtered)
+
+			local button = frame.actionClear
+			assert.is_true(rawequal(action.head, button:GetParent()))
+			button:GetScript("OnClick")(button)
+			assert.is_nil(action:GetSelection())
+			assert.equals(2, #frame.st.filtered)
+		end)
+
 		--[[
 		it("scratch", function()
 			NewTrafficAuditDb(ta, TrafficAuditTestData_1)

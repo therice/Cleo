@@ -13,6 +13,7 @@ local Window = AddOn:GetLibrary('Window')
 local UIPackage, UIUtilPackage = AddOn.Package('UI'), AddOn.Package('UI.Util')
 -- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 -- @type UI.Native.BaseWidget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 
@@ -132,17 +133,21 @@ function U.DecoratePopup(frame)
     frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
     frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
 
-    -- change the border and backdroup
-    -- frame.border = BaseWidget.Shadow(frame, 20)
-    frame:SetBackdrop({bgFile=BaseWidget.ResolveTexture('white')})
-    frame:SetBackdropColor(0.05,0.05,0.07,0.98)
+    frame.cleoTheme = true
+    Theme.ApplyBackdrop(frame, Theme.Surface)
+    Theme.SetFont(frame.text, 14)
+    frame.text:SetTextColor(unpack(Theme.Text))
 
     -- replace the close button
+    if not frame.close then
+        frame.close = UI:New('ButtonClose', frame):Tooltip(_G.CLOSE)
+        frame.close:SetSize(22, 22)
+        frame.close:SetPoint("TOPRIGHT", -3, -3)
+        frame.close:SetScript("OnClick", function() frame.close_button:Click() end)
+        frame:HookScript("OnHide", function(self) self.close:Hide() end)
+    end
+    if frame.close_button:IsShown() then frame.close:Show() end
     frame.close_button:Hide()
-    frame.close = UI:New('ButtonClose', frame)
-    frame.close:SetSize(18,18)
-    frame.close:SetPoint("TOPRIGHT",-1,0)
-    frame.close:SetScript("OnClick", function() frame.close_button:Click() end)
 
     -- replace the other buttons
     for buttonIndex = 1, #frame.buttons do
@@ -158,7 +163,9 @@ function U.DecoratePopup(frame)
             frame.replacement_buttons[buttonIndex] = replacement
         end
 
-        replacement:SetText(delegate:GetText())
+        local text = delegate:GetText()
+        replacement:SetText(text)
+        Theme.SetSecondary(replacement, text == _G.CANCEL or text == _G.CLOSE or text == _G.NO)
         replacement:SetSize(delegate:GetSize())
         replacement:SetPoint("TOPLEFT", delegate, "TOPLEFT")
         replacement:SetPoint("BOTTOMRIGHT", delegate, "BOTTOMRIGHT")

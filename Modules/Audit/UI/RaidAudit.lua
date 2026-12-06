@@ -228,7 +228,7 @@ function RA:LayoutRaidTab(tab)
 	st:EnableSelection(true)
 
 	MI.EmbedWidgets(self:GetName(), tab, function(f, data, row) raidTab:UpdateMoreInfo(f, data, row, tab:GetParent()) end)
-	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab:GetParent(), "TOPRIGHT", -7, -5)
+	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab:GetParent(), "TOPRIGHT", -15, -10)
 
 	tab.date = ST.New(RaidDateFilterColumns, 5, 20, nil, tab, false)
 	tab.date.frame:SetPoint("TOPLEFT", tab:GetParent(), "TOPLEFT", 10, -30)
@@ -243,18 +243,11 @@ function RA:LayoutRaidTab(tab)
       end
 	})
 
-	tab.dateClear =
-		UI:New('ButtonClose', tab)
-		  :Point("BOTTOMRIGHT", tab.date.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['date'])))
-		  :OnClick(
-			function(self)
-				RaidFilterSelection.dates = nil
-				self:GetParent().date:ClearSelection()
-				raidTab:Update()
-			end
-		)
+	tab.dateClear = ST.AddFilterClear(tab.date, L["date"], function()
+		RaidFilterSelection.dates = nil
+		tab.date:ClearSelection()
+		raidTab:Update()
+	end)
 
 	tab.instance = ST.New(RaidInstanceFilterColumns, 5, 20, nil, tab, false)
 	tab.instance.frame:SetPoint("TOPLEFT", tab.date.frame, "TOPRIGHT", 20, 0)
@@ -269,18 +262,11 @@ function RA:LayoutRaidTab(tab)
         end
     })
 
-	tab.instanceClear =
-		UI:New('ButtonClose', tab)
-		  :Point("BOTTOMRIGHT", tab.instance.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['encounter'])))
-		  :OnClick(
-			function(self)
-				RaidFilterSelection.instance = nil
-				self:GetParent().instance:ClearSelection()
-				raidTab:Update()
-			end
-		)
+	tab.instanceClear = ST.AddFilterClear(tab.instance, L["instance"], function()
+		RaidFilterSelection.instance = nil
+		tab.instance:ClearSelection()
+		raidTab:Update()
+	end)
 
 	tab.encounter = ST.New(RaidEncounterFilterColumns, 5, 20, nil, tab, false)
 	tab.encounter.frame:SetPoint("TOPLEFT", tab.instance.frame, "TOPRIGHT", 20, 0)
@@ -295,18 +281,11 @@ function RA:LayoutRaidTab(tab)
        end
     })
 
-	tab.encounterClear =
-		UI:New('ButtonClose', tab)
-		  :Point("BOTTOMRIGHT", tab.encounter.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['encounter'])))
-		  :OnClick(
-			function(self)
-				RaidFilterSelection.encounterId = nil
-				self:GetParent().encounter:ClearSelection()
-				raidTab:Update()
-			end
-		)
+	tab.encounterClear = ST.AddFilterClear(tab.encounter, L["encounter"], function()
+		RaidFilterSelection.encounterId = nil
+		tab.encounter:ClearSelection()
+		raidTab:Update()
+	end)
 
 	tab:SetScript("OnShow", function() raidTab:BuildData() end)
 	self.raidTab = raidTab
@@ -561,18 +540,11 @@ function RA:LayoutRaidStatsTab(tab)
 	end
 	tab.interval:SetData(intervals, true)
 
-	tab.intervalClear =
-		UI:New('ButtonClose', tab)
-	        :Point("BOTTOMRIGHT", tab.interval.frame, "TOPRIGHT", 5, 5)
-	        :Size(18,18)
-	        :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['date_range'])))
-	        :OnClick(
-				function(self)
-					RaidStatsFilterSelection.interval = nil
-					self:GetParent().interval:ClearSelection()
-					raidStatsTab:Refresh()
-				end
-			)
+	tab.intervalClear = ST.AddFilterClear(tab.interval, L["date_range"], function()
+		RaidStatsFilterSelection.interval = nil
+		tab.interval:ClearSelection()
+		raidStatsTab:Refresh()
+	end)
 
 	tab.instance = ST.New(RaidInstanceFilterColumns, 5, 20, nil, tab, false)
 	tab.instance.frame:SetPoint("TOPLEFT", tab.interval.frame, "TOPRIGHT", 20, 0)
@@ -587,18 +559,11 @@ function RA:LayoutRaidStatsTab(tab)
         end
     })
 
-	tab.instanceClear =
-		UI:New('ButtonClose', tab)
-		  :Point("BOTTOMRIGHT", tab.instance.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['encounter'])))
-		  :OnClick(
-			function(self)
-				RaidStatsFilterSelection.instance = nil
-				self:GetParent().instance:ClearSelection()
-				raidStatsTab:Update()
-			end
-		)
+	tab.instanceClear = ST.AddFilterClear(tab.instance, L["instance"], function()
+		RaidStatsFilterSelection.instance = nil
+		tab.instance:ClearSelection()
+		raidStatsTab:Update()
+	end)
 
 	tab.encounter = ST.New(RaidEncounterFilterColumns, 5, 20, nil, tab, false)
 	tab.encounter.frame:SetPoint("TOPLEFT", tab.instance.frame, "TOPRIGHT", 20, 0)
@@ -613,18 +578,11 @@ function RA:LayoutRaidStatsTab(tab)
          end
      })
 
-	tab.encounterClear =
-		UI:New('ButtonClose', tab)
-		  :Point("BOTTOMRIGHT", tab.encounter.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['encounter'])))
-		  :OnClick(
-			function(self)
-				RaidStatsFilterSelection.encounterId = nil
-				self:GetParent().encounter:ClearSelection()
-				raidStatsTab:Update()
-			end
-		)
+	tab.encounterClear = ST.AddFilterClear(tab.encounter, L["encounter"], function()
+		RaidStatsFilterSelection.encounterId = nil
+		tab.encounter:ClearSelection()
+		raidStatsTab:Update()
+	end)
 
 	tab:SetScript("OnShow", function() raidStatsTab:BuildData() end)
 	self.raidStatsTab = raidStatsTab
@@ -800,18 +758,11 @@ function RA:LayoutPlayerStatsTab(tab)
 	end
 	tab.interval:SetData(intervals, true)
 
-	tab.intervalClear =
-		UI:New('ButtonClose', tab)
-			:Point("BOTTOMRIGHT", tab.interval.frame, "TOPRIGHT", 5, 5)
-			:Size(18,18)
-			:Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['date_range'])))
-			:OnClick(
-				function(self)
-					PlayerStatsFilterSelection.interval = nil
-					self:GetParent().interval:ClearSelection()
-					playerStatsTab:Refresh()
-				end
-			)
+	tab.intervalClear = ST.AddFilterClear(tab.interval, L["date_range"], function()
+		PlayerStatsFilterSelection.interval = nil
+		tab.interval:ClearSelection()
+		playerStatsTab:Refresh()
+	end)
 
 	tab:SetScript("OnShow", function() playerStatsTab:BuildData() end)
 	self.playerStatsTab = playerStatsTab
