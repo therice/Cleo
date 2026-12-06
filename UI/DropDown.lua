@@ -68,12 +68,29 @@ local DropDown = AddOn.Instance(
 )
 
 -- MSA reuses its rows across menus. Style only rows initialized by Cleo's themed windows.
+local originalHighlights = {}
 _G.hooksecurefunc("MSA_DropDownMenu_AddButton", function(info, level)
-    if not info.text or not Theme.IsAppliedTo(_G.MSA_DROPDOWNMENU_INIT_MENU) then return end
-
     local listName = "MSA_DropDownList" .. (level or 1)
     local list = _G[listName]
-    local button = _G[listName .. "Button" .. list.numButtons]
+    local buttonName = listName .. "Button" .. list.numButtons
+    local highlight = _G[buttonName .. "Highlight"]
+    local original = originalHighlights[highlight]
+    if not Theme.IsAppliedTo(_G.MSA_DROPDOWNMENU_INIT_MENU) then
+        if original then
+            highlight:SetTexture(original.texture)
+            highlight:SetBlendMode(original.blendMode)
+            originalHighlights[highlight] = nil
+        end
+        return
+    end
+
+    if not original then
+        originalHighlights[highlight] = {texture = highlight:GetTexture(), blendMode = highlight:GetBlendMode()}
+    end
+    highlight:SetColorTexture(unpack(Theme.Hover))
+    highlight:SetBlendMode("BLEND")
+    if not info.text then return end
+    local button = _G[buttonName]
     Theme.SetButtonFonts(button)
     if info.isTitle or info.notClickable then
         button:SetDisabledFontObject(Theme.GetControlFont(info.isTitle and "Accent" or "Text"))

@@ -15,6 +15,7 @@ local LootStatistics =  AddOn.ImportPackage('Models.Audit').LootStatistics
 local Date = AddOn.ImportPackage('Models').Date
 --- @type Core.Comm
 local Comm = AddOn.RequireOnUse('Core.Comm')
+local UIUtil = AddOn.RequireOnUse('UI.Util')
 
 --- @class LootAudit
 local LootAudit = AddOn:NewModule("LootAudit")
@@ -91,7 +92,12 @@ function LootAudit:OnRecordAdd(record)
 	else
 		history:put(winner, {record:toTable()})
 	end
+	self:OnHistoryChanged()
+end
+
+function LootAudit:OnHistoryChanged()
 	self.stats.stale = true
+	UIUtil().QueueRefresh(self, self.RefreshData)
 end
 
 --- @param record Models.Audit.LootRecord
@@ -215,9 +221,8 @@ function LootAudit:ImportDataFromSync(data)
 			end
 		end
 
-		if imported > 0 then
-			self.stats.stale = true
-			self:RefreshData()
+		if persist and imported > 0 then
+			self:OnHistoryChanged()
 		end
 
 		Logging:Debug("ImportDataFromSync(%s) : imported %s history entries, skipped %d import history entries, new history player entry count is %d",
@@ -238,6 +243,7 @@ function LootAudit:Delete(ageInDays)
 		cutoff:add{day = -ageInDays}
 		Logging:Debug("Delete(%d) : Deleting history before %s", ageInDays, tostring(cutoff))
 		local history = self:GetHistory()
+		local changed = false
 		for name, data in cpairs(history) do
 			local retain = {}
 
@@ -251,12 +257,16 @@ function LootAudit:Delete(ageInDays)
 				end
 			end
 
-			if #retain == 0 then
-				history:del(name)
-			else
-				history:put(name, retain)
+			if #retain < #data then
+				changed = true
+				if #retain == 0 then
+					history:del(name)
+				else
+					history:put(name, retain)
+				end
 			end
 		end
+		if changed then self:OnHistoryChanged() end
 	end
 end
 

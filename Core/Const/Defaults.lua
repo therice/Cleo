@@ -50,11 +50,3 @@ AddOn.defaults = {
 }
 
 AddOn.DefaultCustomItems = {}
-
--- Sample drops from The Deadmines for the in-game test session.
-AddOn.TestItems = {
-    5191, -- Cruel Barb
-    5193, -- Cape of the Brotherhood
-    5198, -- Cookie's Stirring Rod
-    7230, -- Smite's Mighty Hammer
-}

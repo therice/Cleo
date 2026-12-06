@@ -61,11 +61,7 @@ function AceComm:RegisterComm(prefix, method)
 	if #prefix > 16 then -- TODO: 15?
 		error("AceComm:RegisterComm(prefix,method): prefix length is limited to 16 characters")
 	end
-	if C_ChatInfo then
-		C_ChatInfo.RegisterAddonMessagePrefix(prefix)
-	else
-		RegisterAddonMessagePrefix(prefix)
-	end
+	C_ChatInfo.RegisterAddonMessagePrefix(prefix)
 
 	return AceComm._RegisterComm(self, prefix, method)	-- created by CallbackHandler
 end

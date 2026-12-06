@@ -1,5 +1,6 @@
 local _, AddOn = ...
 local NativeUI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 local ScrollingMessageFrame = AddOn.Package('UI.Widgets'):Class('ScrollingMessageFrame', BaseWidget)
 
@@ -23,16 +24,22 @@ function ScrollingMessageFrame:Create()
             BackdropTemplateMixin and "BackdropTemplate"
     )
     smf:SetFading(false)
-    smf:SetFontObject(GameFontHighlightLeft)
+    if Theme.IsAppliedTo(self.parent) then
+        smf:SetFontObject(Theme.GetControlFont("Text"))
+        smf:SetJustifyH("LEFT")
+        Theme.ApplyBackdrop(smf, Theme.Sidebar)
+    else
+        smf:SetFontObject(GameFontHighlightLeft)
+        smf:SetBackdrop({
+            bgFile   = BaseWidget.ResolveTexture('white'),
+            edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+            tile     = true, tileSize = 8, edgeSize = 4,
+            insets   = { left = 2, right = 2, top = 2, bottom = 2 }
+        })
+        smf:SetBackdropColor(0, 0, 0, 1)
+        smf:SetBackdropBorderColor(0, 0, 0, 1)
+    end
     smf:EnableMouseWheel(true)
-    smf:SetBackdrop({
-        bgFile   = BaseWidget.ResolveTexture('white'),
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        tile     = true, tileSize = 8, edgeSize = 4,
-        insets   = { left = 2, right = 2, top = 2, bottom = 2 }
-    })
-    smf:SetBackdropColor(0, 0, 0, 1)
-    smf:SetBackdropBorderColor(0, 0, 0, 1)
     smf:SetWidth(self.parent:GetWidth() - 25)
     smf:SetHeight(self.parent:GetHeight() - 50)
     smf:SetPoint("CENTER", self.parent, "CENTER")

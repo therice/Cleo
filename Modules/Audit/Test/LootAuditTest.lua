@@ -39,6 +39,7 @@ describe("Loot Audit", function()
 			local L = AddOn.Locale
 			AddOn:PrepareForLaunch()
 			local frame = audit.interfaceFrame
+			frame:Show()
 			audit:BuildData(frame)
 			assert.is_true(frame.empty:IsShown())
 			assert.is_false(frame.clearFilters:IsShown())
@@ -72,9 +73,13 @@ describe("Loot Audit", function()
 				return award
 			end
 
+			local refresh
+			local timer = stub(C_Timer, 'After', function(_, callback) refresh = callback end)
 			local first = AddAward("Mira", 1585928063)
 			local second = AddAward("Vex", 1586014463)
-			audit:BuildData(frame)
+			assert.stub(timer).was.called(1)
+			timer:revert()
+			refresh()
 			assert.is_false(frame.empty:IsShown())
 			assert.equals(2, #frame.st.filtered)
 
@@ -108,6 +113,10 @@ describe("Loot Audit", function()
 			assert.equals(L["all"], names:GetText())
 			assert.is_false(frame.clearFilters:IsShown())
 			assert.equals(2, #frame.st.filtered)
+
+			audit:Delete(1)
+			assert.equals(0, #frame.st.filtered)
+			assert.is_true(frame.empty:IsShown())
 		end)
 	end)
 end)

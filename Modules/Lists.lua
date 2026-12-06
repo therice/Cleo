@@ -5,6 +5,8 @@ local L, C = AddOn.Locale, AddOn.Constants
 local Logging = AddOn:GetLibrary("Logging")
 --- @type LibUtil
 local Util = AddOn:GetLibrary("Util")
+--- @type LibGuildStorage
+local GuildStorage = AddOn:GetLibrary("GuildStorage")
 --- @type Core.Comm
 local Comm = AddOn.RequireOnUse('Core.Comm')
 --- @type Models.List.Service
@@ -71,6 +73,14 @@ function Lists:OnEnable()
 	self:SubscribeToComms()
 	self:RegisterMessage(C.Messages.ModeChanged, "OnModeChange")
 	self:RegisterMessage(C.Messages.ResourceRequestCompleted, "OnResourceRequestCompleted")
+	self.raidRosterBucket = self:RegisterBucketEvent("GROUP_ROSTER_UPDATE", 1, function()
+		self:RefreshAvailablePlayers("includeRaid")
+	end)
+	GuildStorage.RegisterCallback(self, GuildStorage.Events.StateChanged, function(_, state)
+		if state == GuildStorage.States.Current then
+			self:RefreshAvailablePlayers("includeGuild")
+		end
+	end)
 	C_Timer.After(0, function() C_Timer.After(3, function() self:ValidateConfigurations() end) end)
 end
 
@@ -80,6 +90,8 @@ function Lists:OnDisable()
 	self:UnsubscribeFromComms()
 	self:UnregisterMessage(C.Messages.ModeChanged)
 	self:UnregisterMessage(C.Messages.ResourceRequestCompleted)
+	self:UnregisterBucket(self.raidRosterBucket)
+	GuildStorage.UnregisterCallback(self, GuildStorage.Events.StateChanged)
 end
 
 function Lists:EnableOnStartup()

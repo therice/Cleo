@@ -41,7 +41,7 @@ end
 function DropdownProperties:initialize(type, width, lines)
 	self.type = type or Dropdown.Type.Standard
 	self.width = width or 150
-	self.lines = lines or 5
+	self.lines = lines or 10
 	-- this is an array due to possibility of multi-select
 	self.value = {}
 	self.textDecorator = function(item) return item and tostring(item.value) or "???" end
@@ -99,6 +99,7 @@ end
 
 function Dropdown:Create()
 	local dd = CreateFrame("Frame", self.name, self.parent)
+	local themed = Theme.IsAppliedTo(self.parent)
 	dd:SetSize(40,20)
 
 	dd.Text = dd:CreateFontString(nil,"ARTWORK","GameFontHighlightSmall")
@@ -109,20 +110,16 @@ function Dropdown:Create()
 	dd.Text:SetPoint("RIGHT",-24,0)
 	dd.Text:SetPoint("LEFT",4,0)
 
-	self.Border(dd,0.24,0.25,0.30,1,1)
-
-	dd.Background = dd:CreateTexture(nil,"BACKGROUND")
-	dd.Background:SetColorTexture(0,0,0,.3)
-	dd.Background:SetPoint("TOPLEFT")
-	dd.Background:SetPoint("BOTTOMRIGHT")
-	if Theme.IsAppliedTo(self.parent) then
-		dd.Background:SetColorTexture(unpack(Theme.Surface))
-		dd.Text:SetJustifyH("LEFT")
-		Theme.SetFont(dd.Text, 13)
-		dd.Text:SetTextColor(unpack(Theme.Text))
+	if themed then
+		Theme.StyleDropdown(dd)
+	else
+		self.Border(dd,0.24,0.25,0.30,1,1)
+		dd.Background = dd:CreateTexture(nil,"BACKGROUND")
+		dd.Background:SetColorTexture(0,0,0,.3)
+		dd.Background:SetAllPoints()
 	end
 
-	dd.Button = self:CreateButton(dd)
+	dd.Button = self:CreateButton(dd, themed)
 	dd.Button:SetPoint("RIGHT",-2,0)
 
 	dd.Button:SetScript("OnClick", Dropdown.OnClick)
@@ -137,7 +134,11 @@ function Dropdown:Create()
 
 	BaseWidget.Mod(
 		dd,
-		'SetEnabled',               function(self, enabled)  self.Button:SetEnabled(enabled) return self end,
+		'SetEnabled',               function(self, enabled)
+			self.Button:SetEnabled(enabled)
+			if themed then self:SetAlpha(enabled and 1 or 0.55) end
+			return self
+		end,
 	    'SetList',                  Dropdown.SetList,
 		'GetViaKey',                Dropdown.GetViaKey,
 		'MaxLines',                 Dropdown.SetMaxLines,
@@ -178,10 +179,16 @@ function Dropdown.OnDatasourceConfigured(self)
 	)
 end
 
-function Dropdown:CreateButton(f)
+function Dropdown:CreateButton(f, themed)
 	local button = CreateFrame("Button", f:GetName() .. '_Button', f)
 	button:SetSize(16,16)
 	button:SetMotionScriptsWhileDisabled(true)
+	if themed then
+		local hover = Theme.Fill(button, "HIGHLIGHT", Theme.Hover)
+		hover:SetAllPoints()
+		button:SetHighlightTexture(hover)
+		return button
+	end
 
 	local iconsTexture = BaseWidget.ResolveTexture("DiesalGUIcons16x256x128")
 
@@ -239,7 +246,12 @@ function Dropdown:CreateButton(f)
 end
 
 function Dropdown.InjectIntoTemplate(self, template)
-	template.List  = self.List
+	template.List = {}
+	for _, item in ipairs(self.List) do
+		if not item.IsHidden then
+			template.List[#template.List + 1] = item
+		end
+	end
 	template.Props = self.Props
 end
 
@@ -374,12 +386,14 @@ end
 
 function Dropdown.OnClickButton(self)
 	Logging:Trace("Dropdown.OnClickButton()")
+	local dropdown = self:GetParent()
 	if Templates[1]:IsShown() then
+		local isCurrent = Templates[1].parent == dropdown
 		Dropdown.Close()
-		return
+		if isCurrent then return end
 	end
 
-	Dropdown.ToggleDropDownMenu(self:GetParent())
+	Dropdown.ToggleDropDownMenu(dropdown)
 end
 
 function Dropdown.Close()
@@ -410,6 +424,7 @@ local function CreateTemplate(id)
 	local template = CreateFrame("Button", AddOnName .. "_DropdownTemplate_" .. id, UIParent)
 	template:SetFrameStrata("TOOLTIP")
 	template:EnableMouse(true)
+	template:EnableMouseWheel(true)
 	template:Hide()
 
 	BaseWidget.Border(template, 0, 0, 0, 1, 1)
@@ -439,6 +454,9 @@ end
 local function CreateTemplateMenuButton(parent, id)
 	local b = CreateFrame("Button", AddOnName .. "_DropdownTemplateMenuButton_" .. id, parent)
 	b:SetSize(100,16)
+
+	b.Selection = Theme.Fill(b, "BACKGROUND", Theme.Selected)
+	b.Selection:SetAllPoints()
 
 	b.Highlight = b:CreateTexture(nil,"BACKGROUND")
 	b.Highlight:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
@@ -612,7 +630,7 @@ local function CreateTemplateButtons(index, level)
 			"OnClick",
 			function(self)
 				local parent = self:GetParent()
-				parent:GetParent().List[parent.index].checkState = self:GetChecked()
+				parent.item.checkState = self:GetChecked()
 				if parent.checkFunc then
 					parent.checkFunc(parent, self:GetChecked())
 				end
@@ -704,7 +722,7 @@ ReloadTemplates = function(level)
 					end
 					--]]
 
-					button.index = index
+					button.Selection:SetShown(props:HasValue(item.key))
 					--[[
 					button.arg1 = item.arg1
 					button.arg2 = item.arg2
@@ -775,6 +793,8 @@ for i = 1, 2 do
 	end
 
 	template.Slider = NativeUI:New('Slider', template, false)
+	template.Slider:SetPoint("TOPRIGHT", -5, -8)
+	template.Slider:SetObeyStepOnDrag(true)
 	template.Slider:SetScript(
 			"OnValueChanged",
 			function(self, value)
@@ -803,6 +823,31 @@ for i = 1, 2 do
 end
 
 
+local function StyleTemplate(template, themed)
+	local border = themed and Theme.Border or {0, 0, 0, 1}
+	template.BorderTop:SetColorTexture(unpack(border))
+	template.BorderRight:SetColorTexture(unpack(border))
+	template.BorderBottom:SetColorTexture(unpack(border))
+	template.BorderLeft:SetColorTexture(unpack(border))
+	template.Background:SetColorTexture(unpack(themed and Theme.Surface or {0, 0, 0, 0.9}))
+	template.Border:SetShown(not themed)
+	template.Animation:SetShown(not themed)
+	template.Slider.Thumb:SetColorTexture(unpack(themed and Theme.Accent or {0.44, 0.45, 0.50, 0.7}))
+
+	for index = 1, template.LinesNow do
+		local button = template.Buttons[index]
+		if themed then
+			button.Highlight:SetColorTexture(unpack(Theme.Hover))
+			button.Highlight:SetBlendMode("BLEND")
+			button.radioButton.CheckedTexture:SetVertexColor(unpack(Theme.Accent))
+		else
+			button.Highlight:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+			button.Highlight:SetBlendMode("ADD")
+			button.radioButton.CheckedTexture:SetVertexColor(1, 1, 1, 1)
+		end
+	end
+end
+
 function Dropdown.ToggleDropDownMenu(self, level)
 	level = level or 1
 	Logging:Trace("ToggleDropDownMenu(%d)", level)
@@ -813,23 +858,33 @@ function Dropdown.ToggleDropDownMenu(self, level)
 	Dropdown.InjectIntoTemplate(self, template)
 
 	local count = #template.List
-	local maxLines = self.Props.lines or count
+	if count == 0 then return end
+
+	local maxLines = min(self.Props.lines or count, count)
+	local maxPosition = count - maxLines + 1
+	local position = 1
+	for index, item in ipairs(template.List) do
+		if self.Props:HasValue(item.key) then
+			position = min(maxPosition, max(1, index - floor(maxLines / 2)))
+			break
+		end
+	end
+
 	for i = (template.MaxLines + 1), maxLines do
 		CreateTemplateButtons(i, level)
 	end
 	template.MaxLines = max(template.MaxLines, maxLines)
 
-	local isSliderHidden = max(count - maxLines + 1, 1) == 1
+	local isSliderHidden = maxPosition == 1
 	for i = 1, maxLines do
 		template.Buttons[i]:SetSize(width - 16 - (isSliderHidden and 0 or 12), 16)
 	end
 
-	template.Position = 1
 	template.LinesNow = maxLines
-	template.Slider:SetValue(1)
-	template:ClearAllPoints()
-	template:SetPoint("TOPRIGHT", self, "BOTTOMRIGHT", -16, 0)
-	template.Slider:SetMinMaxValues(1, max(count - maxLines + 1, 1))
+	StyleTemplate(template, Theme.IsAppliedTo(self))
+	template.Slider:SetMinMaxValues(1, maxPosition)
+	template.Position = position
+	template.Slider:SetValue(position)
 	template:SetSize(width, 16 + 16 * maxLines)
 	template.Slider:SetHeight(maxLines * 16)
 	if isSliderHidden then template.Slider:Hide() else template.Slider:Show() end

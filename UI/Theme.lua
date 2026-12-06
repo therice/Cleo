@@ -99,27 +99,7 @@ function Theme.Stroke(parent, anchor, x1, y1, x2, y2, color)
     return line
 end
 
-local MenuStyle
-
-function Theme.StyleNativeDropdown(dropdown)
-    if not MenuStyle then
-        MenuStyle = _G.CreateFromMixins(dropdown.menuMixin or _G.MenuVariants.GetDefaultMenuMixin())
-        function MenuStyle:Generate()
-            local border = self:AttachTexture()
-            border:SetAllPoints()
-            border:SetDrawLayer("BACKGROUND")
-            border:SetColorTexture(unpack(Theme.Border))
-            local surface = self:AttachTexture()
-            surface:SetPoint("TOPLEFT", 1, -1)
-            surface:SetPoint("BOTTOMRIGHT", -1, 1)
-            surface:SetDrawLayer("BACKGROUND", 1)
-            surface:SetColorTexture(unpack(Theme.Surface))
-        end
-    end
-    dropdown.menuMixin = MenuStyle
-    dropdown.Background:Hide()
-    dropdown.Arrow:Hide()
-
+function Theme.StyleDropdown(dropdown)
     local border = Theme.Fill(dropdown, "BACKGROUND", Theme.Border)
     border:SetAllPoints()
     local surface = Theme.Fill(dropdown, "BACKGROUND", Theme.Surface)
@@ -136,8 +116,45 @@ function Theme.StyleNativeDropdown(dropdown)
     label:SetHeight(20)
     label:SetJustifyH("LEFT")
     Theme.SetFont(label, 13)
+    label:SetTextColor(unpack(Theme.Text))
     Theme.Stroke(dropdown, "RIGHT", -15, 2, -11, -2, Theme.Muted)
     Theme.Stroke(dropdown, "RIGHT", -11, -2, -7, 2, Theme.Muted)
+    return border
+end
+
+local MenuStyles = {}
+
+local function GetMenuStyle(mixin)
+    local style = MenuStyles[mixin]
+    if not style then
+        style = _G.CreateFromMixins(mixin)
+        function style:Generate()
+            local border = self:AttachTexture()
+            border:SetAllPoints()
+            border:SetDrawLayer("BACKGROUND")
+            border:SetColorTexture(unpack(Theme.Border))
+            local surface = self:AttachTexture()
+            surface:SetPoint("TOPLEFT", 1, -1)
+            surface:SetPoint("BOTTOMRIGHT", -1, 1)
+            surface:SetDrawLayer("BACKGROUND", 1)
+            surface:SetColorTexture(unpack(Theme.Surface))
+        end
+        MenuStyles[mixin] = style
+        MenuStyles[style] = style
+    end
+    return style
+end
+
+function Theme.StyleNativeDropdown(dropdown)
+    dropdown.menuMixin = GetMenuStyle(dropdown.menuMixin or _G.MenuVariants.GetDefaultMenuMixin())
+    dropdown.Background:Hide()
+    dropdown.Arrow:Hide()
+    return Theme.StyleDropdown(dropdown)
+end
+
+function Theme.OpenContextMenu(owner, generator)
+    owner.menuMixin = GetMenuStyle(owner.menuMixin or _G.MenuVariants.GetDefaultContextMenuMixin())
+    return _G.MenuUtil.CreateContextMenu(owner, generator)
 end
 
 function Theme.StyleMenuText(description)

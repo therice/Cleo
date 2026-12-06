@@ -11,6 +11,7 @@ local STColumnBuilder = AddOn.Package('UI.ScrollingTable').ColumnBuilder
 local STCellBuilder = AddOn.Package('UI.ScrollingTable').CellBuilder
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type UI.ScrollingTable
@@ -22,8 +23,8 @@ local VersionCheck = AddOn:GetModule("VersionCheck", true)
 local ScrollColumns =
 	STColumnBuilder()
 			:column(""):width(20):sortnext(2)                                                       -- class icon (1)
-			:column(_G.NAME):width(100):defaultsort(STColumnBuilder.Ascending)                      -- name (2)
-			:column(L['version']):width(150):set('align', 'RIGHT')                                  -- version(3)
+			:column(_G.NAME):width(180):defaultsort(STColumnBuilder.Ascending)                      -- name (2)
+			:column(L['version']):width(110):set('align', 'RIGHT')                                  -- version(3)
 				:sortnext(2):defaultsort(STColumnBuilder.Descending)
 				:comparesort(function(...) return VersionCheck.SortByVersion(...) end)
 			:build()
@@ -31,8 +32,12 @@ local ScrollColumns =
 function VersionCheck:GetFrame()
 	if not self.frame then
 		Logging:Trace("VersionCheck:GetFrame()")
-		local f = UI:NewNamed('Frame', UIParent, 'VersionCheck', self:GetName(), L['frame_version_check'], 350, 325)
+		local f = UI:NewNamed('Frame', UIParent, 'VersionCheck', self:GetName(), L['version_check'], 350, 325, true)
 		local st = ST.New(ScrollColumns, 12, 20, nil, f)
+		f:SetWidth(350)
+		st.frame:ClearAllPoints()
+		st.frame:SetPoint("TOPLEFT", f.content, "TOPLEFT", 12, -32)
+		st.frame:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -12, 48)
 		st:RegisterEvents({
 			  ["OnEnter"] = function(rowFrame, _, data, _, row, realrow, ...)
 				  if row then VersionCheck.ModeTooltip(data[realrow].mode, rowFrame.cols[3] --[[ always anchor at last column --]]) end
@@ -44,18 +49,15 @@ function VersionCheck:GetFrame()
 			  end,
 		})
 
-		st.frame:SetWidth(320)
-		f:SetWidth(st.frame:GetWidth() + 20)
-
-		local close = UI:New('Button', f.content)
-		close:SetText(_G.CLOSE)
-		close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -20)
-		close:SetScript("OnClick", function() self:Disable() end)
-		f.close = close
+		f.close:SetScript("OnClick", function() self:Disable() end)
+		local footer = Theme.Fill(f.content, "BACKGROUND", Theme.Surface)
+		footer:SetPoint("BOTTOMLEFT", 1, 1)
+		footer:SetPoint("BOTTOMRIGHT", -1, 1)
+		footer:SetHeight(42)
 
 		local guild = UI:New('Button', f.content)
 		guild:SetText(_G.GUILD)
-		guild:SetPoint("RIGHT", f.close, "LEFT", -10, 0)
+		guild:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -12, 10)
 		guild:SetScript("OnClick", function() self:Query(C.guild) end)
 		f.guild = guild
 

@@ -51,6 +51,23 @@ function AddOn.GetParsedChangeLog()
 	return ParsedChangeLog()
 end
 
+local function LayoutChangeLog(scroll)
+	if scroll.hasEntries then return end
+
+	local lines = ParsedChangeLog()
+	local linesPerBlock, height = 20, 3
+	-- Measure the history in short blocks so one font string does not limit the scroll range.
+	for first = 1, #lines, linesPerBlock do
+		local last = min(first + linesPerBlock - 1, #lines)
+		local text = UI:New('Text', scroll.content, table.concat(lines, "\n", first, last), 12)
+			:Point("TOPLEFT", 3, -height):Point("TOPRIGHT", -3, -height):Left():Color(1, 1, 1)
+		height = height + text:GetStringHeight()
+	end
+
+	scroll:Height(height + 3)
+	scroll.hasEntries = true
+end
+
 function AddOn:AddAbout()
 	if not self.about then
 		local lpad = self:Launchpad()
@@ -68,26 +85,11 @@ function AddOn:AddAbout()
 			:Point("TOPLEFT", about.versionText, "BOTTOMLEFT", 0, -14):Color(unpack(Theme.Muted))
 		about.wowVersionText = UI:New('Text', about, tostring(AddOn.BuildInfo.version), 16)
 			:Point("TOPLEFT", about.wowVersionLabel, "BOTTOMLEFT", 0, -3):Color(unpack(Theme.Text))
-		about.changeLog = UI:New('ScrollFrame', about):Size(660, 326):Point("TOP", 0, -274):OnShow(
-				function(self)
-					local cl = ParsedChangeLog()
-					local text = Util.Strings.Join2("\n", function() return true end, cl)
-					self.text:SetText(text)
-					self:Height(self.text:GetStringHeight() + 20)
-
-					--[[
-					self:OnShow(function()
-						local height = 50 + self.text:GetStringHeight()
-						self:Height(height)
-						self:OnShow()
-					end)--]]
-				end,
-				true
-		)
+		about.changeLog = UI:New('ScrollFrame', about):Size(660, 326):Point("TOP", 0, -274)
+			:OnShow(LayoutChangeLog, true)
 		about.changeLog:LayerBorder(1, unpack(Theme.Border))
 		about.changeLog.header = UI:New('Text', about.changeLog, L['change_log'], 14)
 			:Point("BOTTOMLEFT", about.changeLog, "TOPLEFT", 0, 10):Left():Color(unpack(Theme.Text))
-		about.changeLog.text = UI:New('Text', about.changeLog.content, "", 12):Point("TOPLEFT",3,-3):Point("TOPRIGHT",-3,-3):Left():Color(1,1,1)
 		lpad:SetModuleIndex(index)
 
 		self.about = about

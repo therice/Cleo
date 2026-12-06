@@ -142,7 +142,7 @@ describe("Replication #travisignore", function()
 
 		setup(function()
 			AddOnLoaded(AddOnName, true)
-			GuildRoster()
+			C_GuildInfo.GuildRoster()
 
 			local player
 			for _, p in pairs({'Gnomechómsky', 'Eliovak', 'Player3'}) do

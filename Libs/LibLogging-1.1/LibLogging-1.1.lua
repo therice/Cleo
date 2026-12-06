@@ -1,5 +1,5 @@
 local MAJOR_VERSION = "LibLogging-1.1"
-local MINOR_VERSION = 40400
+local MINOR_VERSION = 40401
 
 ---@class LibLogging
 local lib, _ = LibStub:NewLibrary(MAJOR_VERSION, MINOR_VERSION)
@@ -129,6 +129,7 @@ end
 
 local Writer
 
+--- @param writer fun(message: string, threshold: number)
 function lib:SetWriter(writer)
     Writer = writer
 end
@@ -166,7 +167,7 @@ local function Log(writer, level, fmt, ...)
                     args[i] = type(v) == 'function' and v() or v
                 end
 
-                writer(format(f, unpack(args)))
+                writer(format(f, unpack(args)), levelThreshold)
             end,
             "%s [%s] (%s): " .. fmt,
             LevelColors[levelThreshold],

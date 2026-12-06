@@ -7,6 +7,7 @@ local Logging =  AddOn:GetLibrary("Logging")
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type LibDialog
@@ -57,15 +58,12 @@ function Sync:AvailableSyncTargets()
 		targets[playerName] = UIUtil.PlayerClassColorDecorator(playerName):decorate(playerName)
 	end
 
-	if Util.Tables.Count(targets) == 0 then
-		targets[1] = format("-- %s --", L['no_recipients_avail'])
-	else
+	if next(targets) then
 		-- add guild and group targets, which will processed dynamically if selected
 		targets[C.guild] = UIUtil.ColoredDecorator(C.Colors.ItemUncommon):decorate(_G.GUILD)
 		targets[C.group] = UIUtil.ColoredDecorator(C.Colors.ItemLegendary):decorate(_G.GROUP)
 	end
 
-	-- table.sort(targets, function (a,b) return a > b end)
 	Logging:Trace("%s", Util.Objects.ToString(targets))
 
 	return targets
@@ -115,52 +113,61 @@ function Sync:IsVisible()
 	return self.frame and self.frame:IsVisible()
 end
 
+local function CreateSelector(parent, module, key, title, tooltip, getOptions, sortByLabel, emptyText)
+	local dropdown = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
+	Theme.StyleNativeDropdown(dropdown)
+	dropdown:SetDefaultText(title)
+	dropdown:SetTooltip(function(tip) tip:SetText(tooltip) end)
+	dropdown:SetupMenu(function(_, root)
+		local options = getOptions(module)
+		if module[key] and not options[module[key]] then module[key] = nil end
+		if not next(options) then
+			Theme.StyleMenuText(root:CreateTitle(emptyText))
+			return
+		end
+
+		local choices = Util.Tables.Keys(options)
+		table.sort(choices, function(a, b)
+			local left, right = sortByLabel and options[a] or a, sortByLabel and options[b] or b
+			return left:lower() < right:lower()
+		end)
+		for _, choice in ipairs(choices) do
+			Theme.StyleMenuText(root:CreateRadio(options[choice], function(value) return module[key] == value end,
+				function(value) module[key] = value end, choice))
+		end
+		if #choices > 12 then root:SetScrollMode(280) end
+	end)
+	return dropdown
+end
+
 function Sync:GetFrame()
 	if not self.frame then
-		local f = UI:Popup(UIParent, 'SyncPopup', self:GetName(), L['frame_sync'], 400, 150)
+		local f = UI:NewNamed('Frame', UIParent, 'SyncPopup', self:GetName(), L['sync'], 430, 140, true)
+		local footer = Theme.Fill(f.content, "BACKGROUND", Theme.Surface)
+		footer:SetPoint("BOTTOMLEFT", 1, 1)
+		footer:SetPoint("BOTTOMRIGHT", -1, 1)
+		footer:SetHeight(42)
 
 		local help =
 			UI:New('Button', f.content, L["sync_header"])
-				:Size(15, 15):Point("TOPLEFT", f.banner, "TOPLEFT", 5, -2.5)
+				:Size(24, 24):Point("BOTTOMLEFT", f.content, "BOTTOMLEFT", 12, 10)
 				:Tooltip(L["sync_detailed_description"])
-		help:SetText("")
-		help:SetNormalTexture("Interface/GossipFrame/ActiveQuestIcon")
-		help.PushedTexture:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
-		help.HighlightTexture:Hide()
+		help:SetText("?")
 		f.help = help
 
-		local type =
-			UI:New('Dropdown', f.content)
-				:SetWidth(f.content:GetWidth() * 0.4 - 20):Point("TOPLEFT", f.content, "TOPLEFT", 10, -50)
-				:Tooltip(L["sync_type"], L["sync_type_desc"])
-				:SetClickHandler(function(_, _, item)  self.type = item.key; return true; end)
-		type.Update = function(self)
-			local syncTypes, syncTypesSort = Sync:HandlersSelect(), {}
-			for i, v in pairs(Util.Tables.ASort(syncTypes, function(a,b) return a[2] < b[2] end)) do
-				syncTypesSort[i] = v[1]
-			end
-			self:SetList(syncTypes, syncTypesSort)
-		end
-		f.type = type
-
-		local target =
-			UI:New('Dropdown', f.content)
-				:SetWidth(f.content:GetWidth() * 0.6 - 20):Point("LEFT", f.type, "RIGHT", 20, 0)
-				:Tooltip(L['sync_target'], L['sync_target_desc'])
-				:SetClickHandler(function(_, _, item)  self.target = item.key; return true; end)
-		target.Update = function(self)
-			local availTargets, availTargetsSort = Sync:AvailableSyncTargets(), {}
-			for i, v in pairs(Util.Tables.Sort(Util.Tables.Keys(availTargets), function(a,b)  return string.lower(a) < string.lower(b) end)) do
-				availTargetsSort[i] = v
-			end
-			self:SetList(availTargets, availTargetsSort)
-		end
-		f.target = target
+		f.type = CreateSelector(f.content, self, 'type', L['sync_type'], L['sync_type_desc'], self.HandlersSelect, true, L['none'])
+		f.type:SetSize(180, 24)
+		f.type:SetPoint("TOPLEFT", f.content, "TOPLEFT", 12, -18)
+		f.target = CreateSelector(f.content, self, 'target', L['sync_target'], L['sync_target_desc'], self.AvailableSyncTargets,
+			false, L['no_recipients_avail'])
+		f.target:SetHeight(24)
+		f.target:SetPoint("TOPLEFT", f.type, "TOPRIGHT", 12, 0)
+		f.target:SetPoint("TOPRIGHT", f.content, "TOPRIGHT", -12, -18)
 
 		local sync =
-			UI:New('Button', f.content, L['sync']):Size(150, 20)
-				:Point("CENTER", f.content, "CENTER", 0, 0)
-				:Point("BOTTOM", f.content, "BOTTOM", 0, 10)
+			UI:New('Button', f.content, L['sync']):Size(120, 24)
+				:Point("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -12, 10)
+		Theme.SetPrimary(sync)
 
 		sync:SetScript(
 			"OnClick",
@@ -180,36 +187,38 @@ function Sync:GetFrame()
 
 		f.close:SetScript("OnClick", function() self:Disable() end)
 
-		local statusBar = CreateFrame("StatusBar", nil, f.content, "TextStatusBar")
-		statusBar:SetSize(f.content:GetWidth() - 20, 15)
-		statusBar:SetPoint("TOPLEFT", f.type, "BOTTOMLEFT", 0, -10)
-		statusBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-		statusBar:SetStatusBarColor(0.1, 0, 0.6, 0.8)
+		local statusBar = CreateFrame("StatusBar", nil, f.content)
+		statusBar:SetHeight(6)
+		statusBar:SetPoint("TOPLEFT", f.content, "TOPLEFT", 12, -80)
+		statusBar:SetPoint("TOPRIGHT", f.content, "TOPRIGHT", -12, -80)
+		statusBar:SetStatusBarTexture(UI.ResolveTexture("white"))
+		statusBar:SetStatusBarColor(unpack(Theme.Accent))
+		Theme.Fill(statusBar, "BACKGROUND", Theme.Raised):SetAllPoints()
 		statusBar:SetMinMaxValues(0, 100)
 		statusBar:Hide()
 
 		statusBar.text = statusBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		statusBar.text:SetPoint("CENTER", statusBar, "CENTER", 0, 0)
-		statusBar.text:SetTextColor(1,1,1)
+		statusBar.text:SetPoint("BOTTOM", statusBar, "TOP", 0, 4)
+		Theme.SetFont(statusBar.text, 12)
+		statusBar.text:SetTextColor(unpack(Theme.Text))
 		statusBar.text:SetText("")
 
 		statusBar.Reset = function(self)
+			self:SetValue(0)
 			self:Hide()
-			self.text:Hide()
 		end
 
 		statusBar.Update = function(self, value, text)
 			self:Show()
 			if tonumber(value) then self:SetValue(value) end
-			self.text:Show()
 			self.text:SetText(text)
 		end
 
 		f.statusBar = statusBar
 
 		f.Update = function(self)
-			self.type:Update()
-			self.target:Update()
+			self.type:GenerateMenu()
+			self.target:GenerateMenu()
 			self.statusBar:Reset()
 		end
 

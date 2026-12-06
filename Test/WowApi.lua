@@ -237,13 +237,18 @@ if not wipe then
     end
 end
 
-function hooksecurefunc(func_name, post_hook_func)
-    local orig_func = _G[func_name]
-    _G[func_name] =
-    function (...)
-        local ret = { orig_func(...) }
-        post_hook_func(...)
-        return unpack(ret)
+function hooksecurefunc(target, method, postHook)
+    if type(target) == "string" then
+        target, method, postHook = _G, target, method
+    end
+
+    local original = target[method]
+    local function RunPostHook(args, ...)
+        postHook(unpack(args, 1, args.count))
+        return ...
+    end
+    target[method] = function(...)
+        return RunPostHook({count = select("#", ...), ...}, original(...))
     end
 end
 
@@ -415,6 +420,8 @@ function LootSlot(slot)
     -- todo : fire event
 end
 
+function CloseLoot() end
+
 local function IsEquippableItem(item)
     return true
 end
@@ -529,6 +536,8 @@ end
 function GuildControlGetRankName(index)
     return guildRanks[index]
 end
+
+function GetMaxPlayerLevel() return 60 end
 
 function GetNumGuildMembers() return 10 end
 
@@ -753,6 +762,18 @@ end
 -- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/SpellDocumentation.lua
 C_Spell = {}
 
+C_StringUtil = {
+    StripHyperlinks = function(text, maintainColor, maintainBrackets, stripNewlines, maintainAtlases, maintainTextures)
+        text = text:gsub('|H.-|h(.-)|h', '%1')
+        if not maintainColor then text = text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '') end
+        if not maintainBrackets then text = text:gsub('[%[%]]', '') end
+        if stripNewlines then text = text:gsub('|n', '') end
+        if not maintainAtlases then text = text:gsub('|A.-|a', '') end
+        if not maintainTextures then text = text:gsub('|T.-|t', '') end
+        return text
+    end,
+}
+
 function C_Spell.GetSpellName(spellIdentifier)
     if spellIdentifier == 7411 or spellIdentifier == "Enchanting" then
         return "Enchanting"
@@ -844,6 +865,10 @@ function C_ChatInfo.SendAddonMessage(prefix, message, chatType, target)
     end
     return result.Success
 end
+
+_G.CANCEL = "Cancel"
+_G.YES = "Yes"
+_G.NO = "No"
 
 _G.C_FriendList = {}
 
@@ -1113,6 +1138,7 @@ _G.ITEM_LEVEL_ABBR = "Item Level"
 
 _G.ROLL = "Roll"
 _G.GENERAL = "General"
+_G.FILTER = "Filter"
 _G.UNKNOWNOBJECT = "Unknown"
 _G.StaticPopup_DisplayedFrames = {}
 

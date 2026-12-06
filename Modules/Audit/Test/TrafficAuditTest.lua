@@ -131,6 +131,38 @@ describe("Traffic Audit", function()
 			assert.equals(2, #frame.st.filtered)
 		end)
 
+		it("refreshes a filtered open history after a list priority edit", function()
+			NewTrafficAuditDb(ta, {})
+			local service = AddOn:ListsModule():GetService()
+			local config = Configuration.CreateInstance()
+			local list = List.CreateInstance(config.id)
+			service.Configuration:Add(config, false)
+			service.List:Add(list)
+			WoWAPI_FireUpdate(GetTime() + 10)
+
+			AddOn:PrepareForLaunch()
+			local frame = ta.interfaceFrame
+			frame:Show()
+			ta:BuildData(frame)
+			assert.equals(1, #frame.st.filtered)
+			local dates = frame.date
+			dates:SetSelection(1)
+			dates.events.OnClick(nil, nil, dates.data, nil, 1, 1, 1, dates, AddOn.Constants.Buttons.Left)
+
+			list:SetPlayers(AddOn.player)
+			service.List:Update(list, 'players')
+			WoWAPI_FireUpdate(GetTime() + 10)
+			assert.equals(2, #frame.st.filtered)
+			assert.equals('players', frame.st.data[2].entry:GetModifiedAttribute())
+
+			local remove = frame.st.rows[1].cols[10].deleteButton
+			local click = remove:GetScript('OnClick')
+			click(remove)
+			click(remove)
+			assert.equals(1, #frame.st.filtered)
+			assert.equals(1, dates:GetSelection())
+		end)
+
 		--[[
 		it("scratch", function()
 			NewTrafficAuditDb(ta, TrafficAuditTestData_1)

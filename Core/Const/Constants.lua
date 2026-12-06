@@ -152,14 +152,12 @@ AddOn.Constants = {
 
     DropDowns = {
         AllocateRightClick  = name .. "_AllocateRightClick",
-        AllocateFilter      = name .. "_AllocateFilter",
         ConfigActions       = name .. "_ConfigActions",
         ConfigAltActions    = name .. "_ConfigAltActions",
         Enchanters          = name .. "_AllocateEnchantersMenu",
         ListActions         = name .. "_ListActions",
         ListPriorityActions = name .. "_ListPriorityActions",
         ListPlayerActions   = name .. "_ListPlayerActions",
-        LootLedgerActions   = name .. "_LootLedgerActions",
         RaidAuditActions    = name .. "_RaidAuditActions",
         TrafficAuditActions = name .. "_TrafficAuditActions",
         TradeTimeActions    = name .. "_TradeTimeActions",

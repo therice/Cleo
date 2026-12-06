@@ -65,6 +65,83 @@ insulate("LootLedger (Module)", function()
 			assert(module:IsEnabled())
 		end)
 	end)
+
+	it("refreshes the open ledger after items are added, updated, and removed", function()
+		local ledger = AddOn:LootLedgerModule()
+		local storage = ledger:GetStorage()
+		local LedgerEntry = AddOn.Package('LootLedger').Entry
+		AddOn:PrepareForLaunch()
+		local frame = ledger.interfaceFrame
+		frame:Show()
+		ledger:Populate(frame)
+		assert.equals(0, #frame.st.data)
+
+		local item = LedgerEntry("|cffa335ee|Hitem:15917:::::::::::::::::|h[ItemName15917]|h|r", LedgerEntry.State.AwardLater)
+		storage:Add(item)
+		assert.equals(item.id, frame.st.data[1].entry.id)
+
+		local winner = AddOn.player:GetName()
+		storage:UpdateAll(item:WithAward({
+			session = 1,
+			winner = winner,
+			NormalizedReason = function() return {text = 'Need', id = 1} end,
+		}))
+		assert.equals(LedgerEntry.State.ToTrade, frame.st.data[1].entry.state)
+		assert.equals(winner, frame.st.data[1].entry:GetItemAward():get().winner)
+
+		storage:Remove(item)
+		assert.equals(0, #frame.st.data)
+	end)
+
+	it("opens actions from the item icon and name with a Forever item link", function()
+		local ledger, masterLooter = AddOn:LootLedgerModule(), AddOn:MasterLooterModule()
+		local storage = ledger:GetStorage()
+		local LedgerEntry = AddOn.Package('LootLedger').Entry
+		local item = LedgerEntry("|cnIQ4:|Hitem:18832:::::::::::::::::|h[Brutality Blade]|h|r",
+			LedgerEntry.State.AwardLater, "Item-1-0-0000000000000001")
+		local menu, owner, added, linked
+		local canManage = false
+		local createMenu, isHandled, addByGuid = MenuUtil.CreateContextMenu, masterLooter.IsHandled, masterLooter.AddLootTableItemByGUID
+		local isModified, modifiedClick = IsModifiedClick, HandleModifiedItemClick
+		finally(function()
+			MenuUtil.CreateContextMenu = createMenu
+			masterLooter.IsHandled, masterLooter.AddLootTableItemByGUID = isHandled, addByGuid
+			_G.IsModifiedClick, _G.HandleModifiedItemClick = isModified, modifiedClick
+			storage:Remove(item)
+		end)
+		MenuUtil.CreateContextMenu = function(anchor, generator)
+			owner, menu = anchor, createMenu(anchor, generator)
+			return menu
+		end
+		masterLooter.IsHandled = function() return canManage end
+		masterLooter.AddLootTableItemByGUID = function(_, guid, disableAwardLater) added = {guid, disableAwardLater} end
+
+		AddOn:PrepareForLaunch()
+		local frame = ledger.interfaceFrame
+		frame:Show()
+		storage:Add(item)
+		ledger:Populate(frame)
+		local icon, name = unpack(frame.st.rows[1].cols)
+		icon:GetScript("OnClick")(icon, "RightButton")
+		assert.equals(icon, owner)
+		local itemMenu = menu.entries[2]
+		assert.equals("Brutality Blade", itemMenu.text)
+		assert.is_false(itemMenu.entries[1]:IsEnabled())
+
+		canManage = true
+		name:GetScript("OnClick")(name, "RightButton")
+		assert.equals(name, owner)
+		local add = menu.entries[2].entries[1]
+		assert.equals(AddOn.Locale["add_to_loot_session"], add.text)
+		assert.is_true(add:IsEnabled())
+		add.callback()
+		assert.same({item.guid, true}, added)
+
+		_G.IsModifiedClick = function() return true end
+		_G.HandleModifiedItemClick = function(link) linked = link end
+		icon:GetScript("OnClick")(icon, "LeftButton")
+		assert.equals(item.item, linked)
+	end)
 end)
 
 insulate("LootLedger (Storage)", function()

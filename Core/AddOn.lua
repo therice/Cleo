@@ -212,10 +212,8 @@ function AddOn:Test(itemCount, playerCount)
     playerCount = Util.Objects.IsSet(playerCount) and tonumber(playerCount) or nil
     Logging:Debug("Test(%d, %d)", itemCount, playerCount or -1)
 
-    local items = Util.Tables.Temp()
-    for _ = 1, itemCount do
-        Util.Tables.Push(items, AddOn.TestItems[random(1, #AddOn.TestItems)])
-    end
+    local items = self.Testing.SampleItems(itemCount)
+    if #items == 0 then return end
 
     local players = {}
     if Util.Objects.IsNumber(playerCount) and IsInGuild() then
@@ -244,26 +242,9 @@ function AddOn:Test(itemCount, playerCount)
 	    --]]
     end
 
-    -- attempt to enable test mode and become master looter
-    -- if not successful, test mode will be disabled so return
-    if not self.Testing:EnableAndBecomeMasterLooter() then
-        return
-    end
-    -- below is the previous implementation, kept as reference for an interim amount of time
-    --[[
-    self.mode:Enable(C.Modes.Test)
-    _, self.masterLooter = self:GetMasterLooter()
-
-    if not self:IsMasterLooter() then
-        self:Print(L["error_test_as_non_leader"])
-        self.Testing:Disable()
-        return
-    end
-
-    local ML = self:MasterLooterModule()
-    self:CallModule(ML:GetName())
-    ML:NewMasterLooter(self.masterLooter)
-    --]]
-
-    self:MasterLooterModule():Test(items, Util.Tables.Count(players) > 0 and players or nil)
+    self.Testing:SelectConfiguration(function(configId)
+        if self.Testing:EnableAndBecomeMasterLooter(configId) then
+            self:MasterLooterModule():Test(items, next(players) and players or nil)
+        end
+    end)
 end

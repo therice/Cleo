@@ -202,28 +202,34 @@ end
 
 --- @return string
 function Item:GetTypeText()
-	if Util.Strings.IsSet(self.equipLoc) and _G[self.equipLoc] then
-		local typeId = self.typeId
-		local subTypeId = self.subTypeId
-		if self.equipLoc ~= "INVTYPE_CLOAK" and
-			(
-				not (typeId == Enum.ItemClass.Miscellaneous and subTypeId == Enum.ItemMiscellaneousSubclass.Junk) and
-				not (typeId == Enum.ItemClass.Armor and subTypeId == Enum.ItemArmorSubclass.Generic) and
-				not (typeId == Enum.ItemClass.Weapon and subTypeId == Enum.ItemWeaponSubclass.Generic)
-			) then
-			return _G[self.equipLoc] .. (self.subType and (", " .. self.subType) or "")
-		else
-			return _G[self.equipLoc]
+	local slot = Util.Strings.IsSet(self.equipLoc) and _G[self.equipLoc]
+	local subType = Util.Strings.IsSet(self.subType) and self.subType or nil
+	if Util.Strings.IsSet(slot) then
+		local typeId, subTypeId = self.typeId, self.subTypeId
+		if subType and self.equipLoc ~= "INVTYPE_CLOAK" and
+			not (typeId == Enum.ItemClass.Miscellaneous and subTypeId == Enum.ItemMiscellaneousSubclass.Junk) and
+			not (typeId == Enum.ItemClass.Armor and subTypeId == Enum.ItemArmorSubclass.Generic) and
+			not (typeId == Enum.ItemClass.Weapon and subTypeId == Enum.ItemWeaponSubclass.Generic)
+		then
+			return slot .. ", " .. subType
 		end
-	elseif ItemUtil:IsTokenBasedItem(self.id) then
+		return slot
+	end
+
+	if ItemUtil:IsTokenBasedItem(self.id) then
 		local equipLocs = {}
 		for _, equipLoc in pairs(ItemUtil:GetTokenBasedItemLocations(self.id)) do
-			Util.Tables.Push(equipLocs, _G[Util.Strings.Upper(equipLoc)])
+			local label = _G[Util.Strings.Upper(equipLoc)]
+			if Util.Strings.IsSet(label) then
+				Util.Tables.Push(equipLocs, label)
+			end
 		end
-		return Util.Tables.Concat(Util.Tables.Unique(equipLocs), ",")
-	else
-		return self.subType or "?"
+		if #equipLocs > 0 then
+			return Util.Tables.Concat(Util.Tables.Unique(equipLocs), ",")
+		end
 	end
+
+	return subType or "?"
 end
 
 -- accepts same input types (except itemName) as https://wow.gamepedia.com/API_GetItemInfo

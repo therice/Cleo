@@ -212,10 +212,14 @@ function EditBox.AddBackgroundText(self,text, preserve)
     preserve = Util.Objects.Default(preserve, false)
 
     if not self.backgroundText then
+        local themed = Theme.IsAppliedTo(self)
+        local _, size = self:GetFont()
+        local font = not themed and "GameFontNormalSmall" or nil
+        local color = themed and Theme.Muted or {0.5, 0.5, 0.5}
         self.backgroundText =
-            NativeUI:New('Text', self, nil, 12, "GameFontNormalSmall")
-                :Point("LEFT",2,0):Point("RIGHT",-2,0)
-                :Color(.5,.5,.5)
+            NativeUI:New('Text', self, nil, themed and (size or 13) or 12, font)
+                :Point("LEFT", 2, 0):Point("RIGHT", -2, 0)
+                :Color(unpack(color))
     end
 
     local function FocusGained(self)

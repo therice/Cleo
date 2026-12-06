@@ -56,8 +56,12 @@ function FrameClass:GetObjectType()
     return "Frame"
 end
 
-function FrameClass:SetMovable()
+function FrameClass:SetMovable(movable)
+    self.movable = not not movable
+end
 
+function FrameClass:IsMovable()
+    return self.movable == true
 end
 
 function FrameClass:RegisterForDrag()
@@ -188,6 +192,10 @@ function FrameClass:SetSize(x, y)
 
 end
 
+function FrameClass:GetSize()
+    return self:GetWidth(), self:GetHeight()
+end
+
 function FrameClass:GetHeight()
     return 600
 end
@@ -258,8 +266,12 @@ function FrameClass:SetMotionScriptsWhileDisabled(enabled)
 
 end
 
-function FrameClass:SetDisabledTexture(texture)
+function FrameClass:SetDisabledTexture(texture, texturePath)
+    self.textures['disabled'] = CreateTexture("disabled", texture, texturePath, self)
+end
 
+function FrameClass:GetDisabledTexture()
+    return self.textures['disabled']
 end
 
 function FrameClass:SetAttribute(k, v)
@@ -350,6 +362,7 @@ function FrameClass:Enable() end
 function FrameClass:Disable() end
 
 function FrameClass:SetClampedToScreen() end
+function FrameClass:SetAlpha() end
 
 function FrameClass:SetOrientation() end
 
@@ -386,6 +399,7 @@ function FrameClass:LockHighlight() end
 function FrameClass:UnlockHighlight() end
 
 function FrameClass:SetResizable() end
+function FrameClass:SetResizeBounds() end
 
 function FrameClass:SetMinResize() end
 
@@ -414,6 +428,8 @@ local function CreateMenuDescription()
         local entry = CreateMenuDescription()
         entry.text, entry.isSelected, entry.callback, entry.data = text, selected, callback, data
         entry.AddInitializer = function(self, initializer) self.initializer = initializer end
+        entry.SetEnabled = function(self, enabled) self.enabled = enabled end
+        entry.IsEnabled = function(self) return self.enabled ~= false end
         tinsert(entries, entry)
         return entry
     end
@@ -434,6 +450,9 @@ local function CreateMenuDescription()
     end
     return description
 end
+
+local defaultContextMenu = {}
+MenuVariants = {GetDefaultContextMenuMixin = function() return defaultContextMenu end}
 
 MenuUtil = {
     CreateContextMenu = function(owner, generator)
@@ -471,6 +490,7 @@ function CreateFrame(kind, name, parent, template)
         if template == "WowStyle1DropdownTemplate" then
             frame.SetDefaultText = frame.SetText
             frame.OverrideText = frame.SetText
+            frame.SetTooltip = function(self, tooltip) self.tooltipFunc = tooltip end
             frame.Text = frame:CreateFontString()
             frame.Background = frame:CreateTexture()
             frame.Arrow = frame:CreateTexture()
@@ -492,9 +512,29 @@ function CreateFrame(kind, name, parent, template)
         frame.SetEnabled = function(...)  end
     elseif kind == 'ScrollFrame' then
         frame.SetVerticalScroll = function(...)  end
+    elseif kind == 'ScrollingMessageFrame' then
+        frame.messages = {}
+        frame.SetMaxLines = function(self, maxLines) self.maxLines = maxLines end
+        frame.AddMessage = function(self, text, r, g, b, chatTypeID, accessID)
+            self.messages[#self.messages + 1] = {text, r, g, b, chatTypeID, accessID}
+            if self.maxLines and #self.messages > self.maxLines then table.remove(self.messages, 1) end
+        end
+        frame.GetNumMessages = function(self) return #self.messages end
+        frame.GetMessageInfo = function(self, index) return unpack(self.messages[index]) end
+        frame.RemoveMessagesByPredicate = function(self, predicate)
+            for index = #self.messages, 1, -1 do
+                if predicate(unpack(self.messages[index])) then table.remove(self.messages, index) end
+            end
+        end
+        frame.Clear = function(self) self.messages = {} end
+    elseif kind == 'StatusBar' then
+        frame.SetStatusBarTexture = function() end
+        frame.SetStatusBarColor = function() end
     elseif kind == 'EditBox' then
         frame.SetEnabled = function(self, enabled)  end
         frame.HasFocus = function(self) return true  end
+        frame.SetFocus = function(self) self.focused = true end
+        frame.HighlightText = function(self, from, to) self.highlight = {from or 0, to or #self:GetText()} end
     end
 
     if template then
@@ -570,6 +610,7 @@ function TextureClass:Hide() end
 function TextureClass:SetTexture(texture) end
 
 function TextureClass:SetBlendMode(mode) end
+function TextureClass:GetBlendMode() return "ADD" end
 
 function TextureClass:SetWidth(width) end
 
@@ -636,6 +677,8 @@ function AgClass:CreateAnimation(type, name)
 end
 
 function AgClass:SetToFinalAlpha() end
+function AgClass:SetLooping() end
+function AgClass:Stop() end
 
 function CreateAnimationGroup(name)
     local ag = AgClass:New(name)

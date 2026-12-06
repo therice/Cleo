@@ -83,5 +83,6 @@ end
 function LootSession:Cancel()
 	Logging:Debug("Cancel()")
 	self.ml:ClearLootTable()
+	if not self.ml.running then AddOn.Testing:ResignMasterLooterAndDisable() end
 	self:Disable()
 end

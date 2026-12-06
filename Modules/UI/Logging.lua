@@ -1,6 +1,6 @@
 --- @type AddOn
 local _, AddOn = ...
-local L, Log, Util, C = AddOn.Locale, AddOn:GetLibrary("Logging"), AddOn:GetLibrary("Util"), AddOn.Constants
+local L, Log = AddOn.Locale, AddOn:GetLibrary("Logging")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
 ---@type UI.Util
@@ -12,7 +12,7 @@ local Logging = AddOn:GetModule("Logging", true)
 
 local function CreateLevelDropdown(parent)
     local threshold =
-        UI:NewNamed('Dropdown', parent, "LoggingLevel", Dropdown.Type.Radio, 100, 5)
+        UI:New('Dropdown', parent, Dropdown.Type.Radio, 100)
             :SetTextDecorator(
                 function(item)
                     local c = Log:GetLevelRGBColor(item.key)
@@ -33,35 +33,49 @@ end
 
 function Logging:BuildFrame()
     if not self.frame then
-        local frame = UI:NewNamed('Frame', UIParent, 'Console', self:GetName(), L['frame_logging'], 750, 400)
+        local frame = UI:NewNamed('Frame', UIParent, 'Console', self:GetName(), L['logging'], 750, 400, true)
         frame:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, 0)
-        frame:CreateShadow(20)
-        frame:ShadowInside()
 
         local msg = UI:NewNamed('ScrollingMessageFrame', frame.content, 'Messages')
-        msg:SetMaxLines(10000)
+        msg:SetMaxLines(self.MaxMessages)
         msg:SetPoint("CENTER", frame.content, "CENTER", 0, 10)
         frame.msg = msg
 
         local clear = UI:NewNamed("Button", frame.content or frame, "Clear", L['clear'])
         clear:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -13, 5)
-        clear:SetScript("OnClick", function() frame.msg:Clear() end)
+        clear:SetScript("OnClick", function() self:Clear() end)
         frame.clear = clear
 
         local capture = UI:NewNamed("Button", frame.content or frame, "Capture", L['capture'])
         capture:SetPoint("RIGHT", clear, "LEFT", -5, 0)
-        capture:SetScript("OnClick", function() self:WriteHistory() end)
+        capture:SetScript("OnClick", function() self:Capture() end)
         frame.capture = capture
 
         local captureAndClear = UI:NewNamed("Button", frame.content or frame, "CaptureAndClear", L['capture_and_clear'])
         captureAndClear:SetPoint("RIGHT", capture, "LEFT", -5, 0)
-        captureAndClear:SetScript("OnClick", function() self:WriteHistory(); frame.msg:Clear() end)
+        captureAndClear:SetScript("OnClick", function() self:Capture(true) end)
         frame.captureAndClear = captureAndClear
 
-        --- @type UI.Widgets.Dropdown
-        local threshold = CreateLevelDropdown(frame.content or frame)
-        threshold:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 7)
-        frame.threshold = threshold
+        local record = UI:New('Text', frame.content, L['logging_record'])
+            :Point('LEFT', frame, 'BOTTOMLEFT', 12, 5 + clear:GetHeight() / 2)
+        frame.threshold = CreateLevelDropdown(frame.content):Point('LEFT', record, 'RIGHT', 8, 0)
+        frame:HookScript('OnShow', function() frame.threshold:SetViaKey(Log:GetRootThreshold()) end)
+
+        local show = UI:New('Text', frame.content, L['logging_show']):Point('LEFT', frame.threshold, 'RIGHT', 14, 0)
+        local levels = Logging.GetLoggingLevels()
+        local all = Log:GetThreshold(Log.Level.Trace)
+        levels[Log:GetThreshold(Log.Level.Disabled)] = nil
+        for threshold, name in pairs(levels) do levels[threshold] = name .. '+' end
+        levels[all] = L['all']
+        frame.filter = UI:New('Dropdown', frame.content, Dropdown.Type.Radio, 100)
+            :Point('LEFT', show, 'RIGHT', 8, 0)
+            :SetClickHandler(function(_, _, item)
+                self:SetDisplayThreshold(item.key)
+                return true
+            end)
+            :SetList(levels)
+            :SetViaKey(self.displayThreshold)
+            :Tooltip(L['logging_show'], L['logging_filter_desc'])
 
         self.frame = frame
     end
@@ -82,19 +96,26 @@ function Logging:LayoutConfigSettings(container)
             :OnClick(function() Logging:Toggle() end)
 end
 
-function Logging:SwitchDestination(msgs)
-    if self.frame then
-        if msgs then
-            Util.Tables.Call(
-                msgs,
-                function(line)
-                    self.frame.msg:AddMessage(line, 1.0, 1.0, 1.0, nil, false)
-                end
-            )
-        end
-        ---- now set logging to emit to frame
-        Log:SetWriter(function(msg) self.frame.msg:AddMessage(msg) end)
+function Logging:ShowCapture(text)
+    if not self.captureFrame then
+        local frame = UI:NewNamed('Frame', UIParent, 'LogCapture', self:GetName(), L['logging_copy_title'], 750, 400, true)
+        frame:SetPoint('CENTER')
+        frame:SetFrameStrata('FULLSCREEN_DIALOG')
+
+        local hint = UI:New('Text', frame.content, L['logging_copy_hint'])
+            :Point('TOPLEFT', frame.content, 'TOPLEFT', 12, -10)
+        frame.log = UI:New('MultiLineEditBox', frame.content)
+            :Point('TOPLEFT', hint, 'BOTTOMLEFT', 0, -8)
+            :Size(frame:GetWidth() - 24, frame:GetHeight() - 48)
+        frame.log.editBox:SetScript('OnEscapePressed', function() frame:Hide() end)
+        self.captureFrame = frame
     end
+
+    local frame = self.captureFrame
+    frame.log:SetText(text)
+    frame:Show()
+    frame.log:SetFocus()
+    frame.log:HighlightText()
 end
 
 function Logging:Toggle()

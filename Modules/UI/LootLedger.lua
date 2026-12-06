@@ -3,6 +3,7 @@ local _, AddOn = ...
 local L, C  = AddOn.Locale, AddOn.Constants
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type LibUtil
@@ -30,29 +31,28 @@ local STCellBuilder = AddOn.Package('UI.ScrollingTable').CellBuilder
 --- @type LootLedger
 local LootLedger = AddOn:GetModule("LootLedger")
 
-local MaxTradeTimeRemaining, LedgerScrollColumns = 7200,
+local MaxTradeTimeRemaining, TradeTimeColumnWidth = 7200, 140
+local LedgerScrollColumns =
 	ST.ColumnBuilder()
 		-- 1 (item icon)
 		:column(""):width(20):sortnext(3)
 		-- 2 (item name)
-		:column(_G.NAME):width(125)
+		:column(_G.NAME):width(280)
 			:defaultsort(STColumnBuilder.Ascending)
 			:comparesort(ST.SortFn(function(row) return ItemUtil:ItemLinkToItemName(row.entry.item) end))
 		-- 3 (added)
-		:column(L['added']):width(125):sortnext(2)
+		:column(L['added']):width(135):sortnext(2)
 			:defaultsort(STColumnBuilder.Descending)
 			:comparesort(ST.SortFn(function(row) return row.entry.added end))
 		-- 4 (state/status)
-		:column(L['status']):width(75)
+		:column(L['status']):width(95)
 		-- 5 (encounter/boss)
-		:column(L['dropped_by']):width(150)
+		:column(L['dropped_by']):width(145)
 		-- 6 (recipient/winner)
-		:column(L['winner']):width(150)
+		:column(L['winner']):width(130)
 		-- 7 (time remaining)
-		:column(L['trade_time_remaining']):width(250)
+		:column(L['trade_time_remaining']):width(TradeTimeColumnWidth)
 	:build()
-
-local LedgerActionMenu, LedgerActionMenuInitializer
 
 function LootLedger:LayoutInterface(container)
 	Logging:Trace("LayoutInterface(%s)", tostring(container:GetName()))
@@ -60,20 +60,20 @@ function LootLedger:LayoutInterface(container)
 
 	container:SetWide(1000)
 
-	LedgerActionMenu = MSA_DropDownMenu_Create(C.DropDowns.LootLedgerActions, container)
-	LedgerActionMenu.module = module
-	MSA_DropDownMenu_Initialize(LedgerActionMenu, LedgerActionMenuInitializer, "MENU")
-
 	local st = ST.New(LedgerScrollColumns, 28, 20, nil, container)
 	st.frame:SetPoint("TOPLEFT", container.banner, "BOTTOMLEFT", 10, -28)
 	st.frame:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -15, 0)
 	st:EnableSelection(true)
 	st:RegisterEvents({
-		["OnClick"] = function(_, cellFrame, data, _, _, realRow, _, _, button, ...)
-			if Util.Strings.Equal(C.Buttons.Right, button) then
-				--- @type LootLedger.Entry
-				LedgerActionMenu.entry = data[realRow].entry
-				DropDown.ToggleMenu(1, LedgerActionMenu, cellFrame, 0, 0)
+		["OnClick"] = function(_, cellFrame, data, _, _, realRow, column, _, button)
+			local row = data[realRow]
+			if not row then return false end
+			if button == C.Buttons.Right then
+				module:OpenActionsMenu(cellFrame, row.entry)
+				return true
+			elseif button == C.Buttons.Left and column == 1 and IsModifiedClick() then
+				HandleModifiedItemClick(row.entry.item)
+				return true
 			end
 
 			return false
@@ -127,13 +127,13 @@ function LootLedger:Populate(container)
 						entry = entry,
 						cols =
 							STCellBuilder()
-								:itemIconCell(entry.item)
+								:itemIconCell(entry.item, nil, true)
 								:cell(entry.item)
 								:cell(entry:FormattedTimestampAdded())
 								:cell(entry:GetStateDescription())
 								:cell(entry:GetEncounter():map(function(encounter) return AddOn.GetEncounterCreatures(encounter.encounterId) end):orElse(L['na']))
 								:playerColoredCellOrElse(entry:GetItemAward():map(function(a) return a.winner end):orElse(nil), L['na'])
-								:timerBarCell(250, 20,
+								:timerBarCell(TradeTimeColumnWidth, 20,
 									function(_, cellFrame, data, _, _, realRow, _, _, _, ...)
 										local cdb = cellFrame.cdb
 										--- @type LootLedger.Entry
@@ -171,119 +171,48 @@ function LootLedger:Populate(container)
 			end
 		)
 
-		st:SetData(rows)
-		st:SortData()
+		ST.SetDataKeepingSelection(st, rows, function(row) return row.entry.id end)
 	end
 end
 
 local RHLColorAwardLater, RHLColorToTrade = C.Colors.MageBlue, C.Colors.ShamanBlue
-local MenuRightClickAction = {
-	AddToLootSession = "ADD_TO_LOOT_SESSION",
-	Remove           = "REMOVE",
-}
-local MenuRightClickActionModifier = {
-	AwardLater = LootedItem.State.AwardLater,
-	Item       = "ITEM",
-	ToTrade    = LootedItem.State.ToTrade,
-}
-do
-	local LedgerActionMenuEntriesBuilder =
-		DropDown.EntryBuilder()
-			-- level 1
-			:nextlevel()
-				-- item section
-				:add():text(L['item']):title(true):checkable(false):disabled(true)
-					-- the item
-					:add():text(
-						function(_, entry, _)
-							return ItemUtil:ItemLinkToColor(entry.item) .. ItemUtil:ItemLinkToItemName(entry.item) .. "|r"
-						end
-					):arrow(true):checkable(false):value(MenuRightClickActionModifier.Item)
-				-- category section
-				:add():text(L['category']):title(true):checkable(false):disabled(true)
-					-- award later
-					:add():text(UIUtil.ColoredDecorator(RHLColorAwardLater):decorate(L['award_later']))
-						:arrow(true):checkable(false):value(MenuRightClickActionModifier.AwardLater)
-					-- to trade
-					:add():text(UIUtil.ColoredDecorator(RHLColorToTrade):decorate(L['trade']))
-						:arrow(true):checkable(false):value(MenuRightClickActionModifier.ToTrade)
-			-- level 2
-			:nextlevel()
-				:add():set('special', MenuRightClickAction.AddToLootSession)
-				:add():set('special', MenuRightClickAction.Remove)
 
-	LedgerActionMenuInitializer = DropDown.RightClickMenu(
-		Util.Functions.True,
-		LedgerActionMenuEntriesBuilder:build(),
-		function(info, menu, level, entry, value)
-			--- @type LootLedger
-			local self = menu.module
-			if entry.special == MenuRightClickAction.AddToLootSession then
-				info.text = L['add_to_loot_session']
-				info.icon = "Interface/ICONS/INV_Misc_Note_01"
-				info.disabled = not AddOn:MasterLooterModule():IsHandled()
-
-				local addFn = Util.Functions.Noop
-				if Util.Strings.Equal(value, MenuRightClickActionModifier.Item) then
-					addFn = function()
-						--- @type LootLedger.Entry
-						local llEntry = menu.entry
-						-- it's implicitly already on the ledger, so do not allow 'award later'
-						AddOn:MasterLooterModule():AddLootTableItemByGUID(llEntry.guid, true)
-					end
-				elseif Util.Objects.In(value, MenuRightClickActionModifier.AwardLater, MenuRightClickActionModifier.ToTrade) then
-					addFn = function()
-						local ML = AddOn:MasterLooterModule()
-						-- it's implicitly already on the ledger, so do not allow 'award later'
-						self:GetStorage():ForEach(
-							function(_, e)
-								if e then
-									if (value == MenuRightClickActionModifier.AwardLater and e:IsAwardLater()) or
-										(value == MenuRightClickActionModifier.ToTrade and e:IsToTrade())
-									then
-										ML:AddLootTableItemByGUID(e.guid, true)
-									end
-								end
-							end
-						)
-					end
-				end
-
-				info.func = function()
-					addFn()
-					MSA_HideDropDownMenu(1)
-				end
-
-				MSA_DropDownMenu_AddButton(info, level)
-			elseif entry.special == MenuRightClickAction.Remove then
-				info.text = L['remove']
-				info.icon = "Interface/BUTTONS/UI-GroupLoot-Pass-Up"
-				info.disabled = not AddOn:MasterLooterModule():IsHandled()
-
-				local removeFn = Util.Functions.Noop
-				if Util.Strings.Equal(value, MenuRightClickActionModifier.Item) then
-					removeFn = function()
-						self:GetStorage():Remove(menu.entry)
-					end
-				elseif Util.Objects.In(value, MenuRightClickActionModifier.AwardLater, MenuRightClickActionModifier.ToTrade) then
-					removeFn = function()
-						-- the value will be the same as the state used by LootedItem
-						self:GetStorage():RemoveByState(value)
-					end
-				end
-
-				info.func = function()
-					removeFn()
-					MSA_HideDropDownMenu(1)
-				end
-
-				MSA_DropDownMenu_AddButton(info, level)
-			end
-
-			DropDown.HideCheckButton(level, 1)
-			DropDown.HideCheckButton(level, 2)
+function LootLedger:OpenActionsMenu(owner, entry)
+	local masterLooter, storage = AddOn:MasterLooterModule(), self:GetStorage()
+	Theme.OpenContextMenu(owner, function(_, root)
+		local canManage = masterLooter:IsHandled()
+		local function AddAction(menu, label, action)
+			local button = Theme.StyleMenuText(menu:CreateButton(label, function()
+				if storage == self:GetStorage() and masterLooter:IsHandled() then action() end
+			end))
+			button:SetEnabled(canManage)
 		end
-	)
+
+		local function AddScope(label, state)
+			local menu = Theme.StyleMenuText(root:CreateButton(label))
+			AddAction(menu, L['add_to_loot_session'], function()
+				-- Ledger entries have already been deferred or assigned a winner.
+				if state then
+					storage:ForEach(function(_, item)
+						if item and item.state == state then masterLooter:AddLootTableItemByGUID(item.guid, true) end
+					end)
+				else
+					local item = storage:Get(entry.id)
+					if item then masterLooter:AddLootTableItemByGUID(item.guid, true) end
+				end
+			end)
+			AddAction(menu, L['remove'], function()
+				if state then storage:RemoveByState(state) else storage:Remove(entry) end
+			end)
+		end
+
+		Theme.StyleMenuText(root:CreateTitle(L['item']))
+		AddScope(ItemUtil:ItemLinkToItemName(entry.item) or C_Item.GetItemInfo(entry.item) or L['item'])
+		root:CreateDivider()
+		Theme.StyleMenuText(root:CreateTitle(L['category']))
+		AddScope(UIUtil.ColoredDecorator(RHLColorAwardLater):decorate(L['award_later']), LootedItem.State.AwardLater)
+		AddScope(UIUtil.ColoredDecorator(RHLColorToTrade):decorate(L['trade']), LootedItem.State.ToTrade)
+	end)
 end
 
 --[[ LootLedger.TradeTimesWindow START --]]
@@ -309,7 +238,8 @@ end
 function TradeTimesWindow:Get()
 	--Logging:Trace("Get(%s) : START", tostring(self.frame ~= nil))
 	if not self.frame then
-		local f = CreateFrame("Frame", AddOn:Qualify("TradeTimesWindow"), UIParent, Frame)
+		local f = CreateFrame("Frame", AddOn:Qualify("TradeTimesWindow"), UIParent)
+		f.cleoTheme = true
 		f:SetSize(250, 100 + TTHeaderHeight) --.408
 		f:SetPoint("CENTER", UIParent, "CENTER");
 		f:SetClampedToScreen(true)
@@ -319,47 +249,32 @@ function TradeTimesWindow:Get()
 		UIUtil.EmbedExtras(f, function() return Util.Tables.Get(AddOn.db.profile, "ui.LootLedger_TradeTimes") or {} end)
 		UIUtil.EmbedMinimizeSupport(f)
 
-		-- texture that goes behind title, differentiating it from rest of frame
-		-- also adds support for double-clicking to minimize/maximize frame and drag-n-drop
-		local titleTexture =
-			UI:New('Texture', f, 0, 0, 0, 0.6, "BACKGROUND")
-			  :AllPoints(f):Point("BOTTOM", f, "TOP", 0, -TTHeaderHeight)
-			  :SetMultipleScripts({
-	              OnMouseDown = function(self)
-	                  local frame = self:GetParent()
-	                  frame:StartMoving()
-	              end,
-	              OnMouseUp = function(self)
-	                  local frame = self:GetParent()
-	                  frame:StopMovingOrSizing()
-	                  frame:SavePosition()
-	                  frame:OnMouseUp()
-	              end
-	          })
-		titleTexture:EnableMouse(true)
-		f.titleTexture = titleTexture
-
-		-- title of the window
-		local title =
-			UI:New('Text', f, L["frame_trade_times"], 12)
-			  :Point("TOPLEFT", 5, -5):Color(1, 1, 1, 1):Left():Middle():Outline()
-		f.title = title
+		local header = CreateFrame("Frame", nil, f, "BackdropTemplate")
+		header:SetPoint("TOPLEFT")
+		header:SetPoint("TOPRIGHT")
+		header:SetHeight(TTHeaderHeight)
+		Theme.ApplyBackdrop(header, Theme.Surface)
+		header:EnableMouse(true)
+		header:SetScript("OnMouseDown", function() f:StartMoving() end)
+		header:SetScript("OnMouseUp", function()
+			f:StopMovingOrSizing()
+			f:SavePosition()
+			f:OnMouseUp()
+		end)
+		local accent = Theme.Fill(header, "ARTWORK", Theme.Accent)
+		accent:SetSize(2, 13)
+		accent:SetPoint("LEFT", 9, 0)
+		f.title = UI:New('Text', header, L["frame_trade_times"], 13):Point("LEFT", 18, 0)
 
 		-- this is where all the "stuff" goes, allowing for easy hiding
-		local content = CreateFrame("Frame", AddOn:Qualify("TradeTimesWindow", "Content"), f)
+		local content = CreateFrame("Frame", AddOn:Qualify("TradeTimesWindow", "Content"), f, "BackdropTemplate")
 		content:SetSize(250, 100)
 		content:SetToplevel(true)
 		content:EnableMouse(true)
-		-- put it right under the title bar (texture)
-		content:SetPoint("TOP", titleTexture, "BOTTOM")
-		content:SetPoint("LEFT", titleTexture, "LEFT")
-		content:SetPoint("RIGHT", titleTexture, "RIGHT")
+		content:SetPoint("TOPLEFT", header, "BOTTOMLEFT")
+		content:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT")
+		Theme.ApplyBackdrop(content)
 		f.content = content
-
-		-- texture that goes into the content, as background
-		local contentTexture =
-			UI:New('Texture', content, 0, 0, 0, 0.3, "BACKGROUND"):AllPoints(content)
-		f.contentTexture = contentTexture
 
 		-- resizing support
 		-- minWidth, minHeight [, maxWidth, maxHeight]
@@ -405,14 +320,14 @@ local RHLColorDefault, RHLColorMissing = C.Colors.ItemPoor, C.Colors.DeathKnight
 
 local TradeTimeRowAction = {
 	Hide             = "HIDE",
-	AddToLootSession = MenuRightClickAction.AddToLootSession
+	AddToLootSession = "ADD_TO_LOOT_SESSION",
 }
 
 local TradeTimeRowType = {
-	AwardLater = MenuRightClickActionModifier.AwardLater,
-	Item       = MenuRightClickActionModifier.Item,
+	AwardLater = LootedItem.State.AwardLater,
+	Item       = "ITEM",
 	Missing    = "MISSING",
-	ToTrade    = MenuRightClickActionModifier.ToTrade,
+	ToTrade    = LootedItem.State.ToTrade,
 }
 
 local TradeTimeRowActionsMenu, TradeTimeRowActionsMenuInitializer = nil, nil
@@ -454,7 +369,6 @@ do
 			local self = menu.module
 			if entry.special == TradeTimeRowAction.Hide then
 				info.text = L['hide']
-				info.icon = "Interface/BUTTONS/UI-GroupLoot-Pass-Up"
 
 				local hideFn = Util.Functions.Noop
 				if Util.Strings.Equal(value, TradeTimeRowType.Item) then
@@ -538,9 +452,10 @@ function TradeTimesWindow:CreateRow(parent, tradeTime)
 	countDownBar:Set("itemGUID", tradeTime.guid)
 	countDownBar:SetParent(frame)
 	countDownBar:SetDuration(tradeTime.remaining)
-	countDownBar:SetColor(0, 1, 0, 0.3)
-	countDownBar:SetFont(_G.GameFontNormalSmall:GetFont(), 12, "OUTLINE")
-	countDownBar:SetBackgroundColor(0, 0, 0, 0.3)
+	countDownBar:SetColor(unpack(Theme.Accent))
+	Theme.SetFont(countDownBar.candyBarLabel, 12)
+	Theme.SetFont(countDownBar.candyBarDuration, 12)
+	countDownBar:SetBackgroundColor(unpack(Theme.Raised))
 	countDownBar:SetLabel(" " .. tradeTime.link)
 	countDownBar:SetAllPoints(frame);
 	countDownBar:SetTimeVisibility(false)

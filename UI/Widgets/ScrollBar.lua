@@ -77,6 +77,7 @@ function ScrollBar:Create()
 			'Range', ScrollBar.Range,
 			'SetValue', ScrollBar.SetValue,
 			'SetTo', ScrollBar.SetValue,
+			'ScrollBy', ScrollBar.ScrollBy,
 			'GetValue', ScrollBar.GetValue,
 			'GetMinMaxValues',ScrollBar.GetMinMaxValues,
 			'SetMinMaxValues',ScrollBar.SetMinMaxValues,
@@ -231,31 +232,14 @@ function ScrollBar.UpdateSliderButtons(self)
 	return self
 end
 
+function ScrollBar.ScrollBy(self, amount)
+	local first, last = self:GetMinMaxValues()
+	return self:SetValue(max(first, min(last, self:GetValue() + amount)))
+end
+
 function ScrollBar.ButtonClick(self, up)
-	Logging:Trace("ButtonClick(%s)", tostring(up))
 	local scrollBar = self:GetParent()
-	if not scrollBar.GetMinMaxValues then
-		scrollBar = scrollBar.slider
-	end
-
-	local min, max = scrollBar:GetMinMaxValues()
-	local val = scrollBar:GetValue()
-	local clickRange = self:GetParent().clickRange
-
-	Logging:Trace("ButtonClick(%s) : %d, %d / %d, %d", tostring(up), min, max, val, clickRange)
-	if up then
-		if (val - clickRange) < min then
-			scrollBar:SetValue(min)
-		else
-			scrollBar:SetValue(val - clickRange)
-		end
-	else
-		if (val + clickRange) > max then
-			scrollBar:SetValue(max)
-		else
-			scrollBar:SetValue(val + clickRange)
-		end
-	end
+	scrollBar:ScrollBy(up and -scrollBar.clickRange or scrollBar.clickRange)
 end
 
 function ScrollBar.OnMouseDown(self, up)

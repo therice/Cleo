@@ -7,6 +7,7 @@ local Logging = AddOn:GetLibrary("Logging")
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type UI.DropDown
@@ -198,18 +199,9 @@ function Lists:LayoutConfigurationTab(tab)
 		return tab.configList:Selected()
 	end
 
-	-- background in which config dropdown and buttons are located
-	local bg =
-		UI:New('DecorationLine', tab, true,"BACKGROUND",-5)
-			:Point("TOPLEFT", tab.configList, 0, 20)
-            :Point("BOTTOMRIGHT",tab.configList,"TOPRIGHT",0, 0)
-
-	-- background (colored) which extends beyond the previous one
-	tab.banner =
-		UI:New('DecorationLine', tab, true, "BACKGROUND",-5)
-			:Point("TOPLEFT", bg, "TOPRIGHT", 0, 0)
-			:Point("BOTTOMRIGHT", tab, "TOPRIGHT", -2, -56)
-			:Color(0.25, 0.78, 0.92, 1, 0.50)
+	local tabBar = Theme.Fill(tab, "BACKGROUND", Theme.Surface)
+	tabBar:SetPoint("TOPLEFT", tab.configList, "TOPLEFT", 0, 20)
+	tabBar:SetPoint("BOTTOMRIGHT", tab, "TOPRIGHT", -2, -56)
 
 	-- vertical lines on right side of list
 	UI:New('DecorationLine', tab)
@@ -221,14 +213,13 @@ function Lists:LayoutConfigurationTab(tab)
 	MI.EmbedWidgets(self:GetName() .. "_Configuration", tab, function(frame, config)
 		self:UpdateMoreInfo(frame, config or SelectedConfiguration())
 	end)
-	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab.banner, "TOPRIGHT", -13, 4)
+	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab, "TOPRIGHT", -15, -30)
 
 	-- delete configuration
 	tab.delete =
-		UI:New('ButtonMinus', tab)
+		UI:New('ButtonClose', tab)
 	        :Point("TOPRIGHT", tab.configList, "TOPRIGHT", -5, 20)
 			:Tooltip(L["delete"])
-	        :Size(18,18)
 			:OnClick(
 				function(...)
 					module.OnDeleteConfigurationClick(SelectedConfiguration())
@@ -239,7 +230,6 @@ function Lists:LayoutConfigurationTab(tab)
 		UI:New('ButtonPlus', tab)
 			:Point("TOPRIGHT", tab.delete, "TOPRIGHT", -25, 0)
 			:Tooltip(L["add"])
-		    :Size(18,18)
 			:OnClick(
 				function(...)
 					-- create and persist new configuration
@@ -359,8 +349,8 @@ end
 
 function Lists:ExportFrame()
 	if not self.exportFrame then
-		local f = UI:Popup(UIParent, 'ExportConfigurationOrList', self:GetName(), L['frame_export_config_or_list'], 550, 450)
-		f.name = UI:New('Text', f.content):Size(200,15):Point("LEFT", f.banner, "LEFT", 20, 0):Color(C.Colors.White:GetRGB())
+		local f = UI:Popup(UIParent, 'ExportConfigurationOrList', self:GetName(), L['frame_export_config_or_list'], 550, 450, true)
+		f.name = UI:New('Text', f.content):Size(200,15):Point("LEFT", f.banner, "LEFT", 20, 0)
 
 		local detail =
 			UI:NewNamed('MultiLineEditBox', f.content, 'ExportDetail')
@@ -398,6 +388,72 @@ local EditDragType = {
 	Within = 1, -- within existing values (reorder)
 	Into   = 2, -- new addition to existing values (insert)
 }
+
+function Lists:RefreshAvailablePlayers(filter)
+	for _, tab in pairs({self.configAltsTab, self.listPriorityTab}) do
+		if tab[filter] and tab:IsVisible() then
+			tab:UpdateAvailablePlayers()
+		end
+	end
+end
+
+local PlayerRowsPerWheelStep = 5
+
+local function SetupPlayerRoster(scroll, displayRows, createEdit)
+	local players, edits = {}, {}
+
+	local function OnMouseWheel(_, delta)
+		scroll:ScrollBy(-delta * PlayerRowsPerWheelStep)
+	end
+
+	-- Keep wheel input active in the gaps between roster rows and beside the scrollbar.
+	local wheelArea = CreateFrame("Frame", nil, scroll:GetParent())
+	wheelArea:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT")
+	wheelArea:SetScript("OnMouseWheel", OnMouseWheel)
+	wheelArea:Hide()
+
+	local function Render()
+		local count = min(displayRows, #players)
+		local offset = min(floor(scroll:GetValue() + 0.5), #players - count)
+		for index = 1, count do
+			local edit = edits[index]
+			if not edit then
+				local x, y
+				edit, x, y = createEdit(index)
+				if index == 1 then wheelArea:SetPoint("TOPLEFT", x, y) end
+				edit:SetScript("OnMouseWheel", OnMouseWheel)
+				edits[index] = edit
+			end
+
+			local player = players[index + offset]
+			edit.player, edit.guid = player, player.guid
+			edit:SetText(player:GetAmbiguatedName())
+			edit:SetCursorPosition(1)
+			edit:Show()
+		end
+
+		for index = count + 1, #edits do
+			edits[index]:Hide()
+		end
+	end
+
+	scroll:Hide()
+	scroll.slider:SetValueStep(1)
+	scroll:SetScript("OnMouseWheel", OnMouseWheel)
+	scroll:OnChange(function()
+		scroll:UpdateButtons()
+		Render()
+	end)
+
+	return function(available)
+		players = available
+		local overflow = max(0, #players - displayRows)
+		scroll:SetMinMaxValues(0, overflow)
+		scroll:SetShown(overflow > 0)
+		wheelArea:SetShown(overflow > 0)
+		Render()
+	end
+end
 
 local ConfigAltsActionMenu
 
@@ -621,27 +677,27 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 			:SetMinMaxValues(0,1)
 			:SetValue(0)
 			:SetObey(true)
-			:OnChange(function() tab:UpdateAvailablePlayers() end)
-	tab.playersScroll:SetShown(false)
-	tab.playersScroll:SetScript(
-		"OnMouseWheel",
-		function(self, delta)
-			local min, max = self:GetMinMaxValues()
-			local val = self:GetValue()
-			if (val - delta) < min then
-				self:SetValue(min)
-			elseif (val - delta) > max then
-				self:SetValue(max)
-			else
-				self:SetValue(val - delta)
-			end
-		end
-	)
+
+	local setAvailablePlayers = SetupPlayerRoster(tab.playersScroll, rowsPerColumn - 3, function(index)
+		local playerEdit =
+			UI:New('EditBox', tab)
+				:Size(PlayerWidth, PlayerHeight)
+				:OnChange(function(self, userInput) EditOnChange(self, false, userInput) end)
+		playerEdit.index = index
+		local x, y = PriorityCoord(playerEdit, 5.5 * PlayerWidth, -PlayerHeight * 1.5)
+		playerEdit:Point("TOPLEFT", x, y)
+
+		playerEdit:SetEnabled(false)
+		playerEdit:SetMovable(true)
+		playerEdit:RegisterForDrag("LeftButton")
+		playerEdit:SetScript("OnDragStart", EditOnDragStart)
+		playerEdit:SetScript("OnDragStop", function(self) EditOnDragStop(self, EditDragType.Into) end)
+		return playerEdit, x, y
+	end)
 
 	tab.playersInGuild =
 		UI:New('Checkbox', tab, L["guild"], false)
 			:Point("TOPLEFT", PriorityCoord(tab.altEdits[1], (columns + 0.6) * PlayerWidth))
-			:TextSize(10)
 			:OnClick(
 				function(self)
 					self:GetParent().includeGuild = self:GetChecked()
@@ -653,7 +709,6 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 	tab.playersInRaid =
 		UI:New('Checkbox', tab, L["raid"], false)
 			:Point("LEFT", tab.playersInGuild, "RIGHT", 40, 0)
-			:TextSize(10)
 			:OnClick(
 				function(self)
 					self:GetParent().includeRaid = self:GetChecked()
@@ -771,11 +826,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 		end
 	end
 
-	-- this tracks player "edits" which aren't currently on the list (pure UI element)
-	tab.playerEdits = {}
 	tab.UpdateAvailablePlayers = function(self)
-		-- less 3 rows because of headers and footers
-		local displayRows = (rowsPerColumn - 3)
 		--- @type  table<string, Models.Player>
 		local allPlayers = AddOn:Players(self.includeRaid, self.includeGuild, true)
 		local players = self:ProcessPlayers()
@@ -799,60 +850,11 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 						return retain
 					end)
 				:Sort(function(p1, p2) return p1:GetName() < p2:GetName() end)()
-
-		-- update scroll (as needed)
-		local overflow = #available - displayRows
-		Logging:Trace(
-			"UpdateAvailablePlayers()[alt] : available(%d), rows(%d), overflow(%d)",
-			Util.Tables.Count(available), displayRows, overflow
-		)
-		if overflow > 0 then
-			self.playersScroll:SetMinMaxValues(0, overflow)
-		else
-			self.playersScroll:SetMinMaxValues(0, max(1, #available))
-		end
-
-		self.playersScroll:SetShown(overflow > 0 and true or false)
-
-		for index=1, min(displayRows, #available) do
-			local playerEdit = self.playerEdits[index]
-			-- create individual player slot (which can be dragged and dropped)
-			if not playerEdit then
-				playerEdit =
-					UI:New('EditBox', tab)
-						:Size(PlayerWidth, PlayerHeight)
-						:OnChange(function(self, userInput) EditOnChange(self, false, userInput) end)
-				self.playerEdits[index] = playerEdit
-				playerEdit.index = index
-				playerEdit:Point("TOPLEFT", PriorityCoord(playerEdit, (5.5*PlayerWidth), -(PlayerHeight * 1.5)))
-
-				local fontName, _, fontFlags = playerEdit:GetFont()
-				playerEdit:SetFont(fontName, 12, fontFlags)
-				playerEdit:SetEnabled(false)
-				playerEdit:SetMovable(true)
-				playerEdit:RegisterForDrag("LeftButton")
-				playerEdit:SetScript("OnDragStart", EditOnDragStart)
-				playerEdit:SetScript("OnDragStop", function(self) EditOnDragStop(self, EditDragType.Into) end)
-			end
-
-			local playerIndex = index + floor(self.playersScroll:GetValue() + 0.5)
-			if playerIndex > #available then playerIndex = index end
-			Logging:Trace("UpdateAvailablePlayers()[alt] : index=%d, playerIndex=%d, playerGuid=%s", index, playerIndex, tostring(available[playerIndex].guid))
-
-			playerEdit:SetText(available[playerIndex]:GetAmbiguatedName())
-			playerEdit.guid = available[playerIndex].guid
-			playerEdit:SetCursorPosition(1)
-			playerEdit:Show()
-		end
-
-		for index = #available + 1, #self.playerEdits do
-			self.playerEdits[index]:Hide()
-		end
+		setAvailablePlayers(available)
 	end
 
 	tab.SetFieldsEnabled = function(self, config)
 		local enabled = config and config:IsAdminOrOwner() or false
-		self.playersScroll:Hide()
 		self.playersInGuild:SetEnabled(enabled)
 		self.playersInRaid:SetEnabled(enabled)
 
@@ -866,6 +868,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 		if self:IsVisible() then
 			self:SetFieldsEnabled(configSupplier())
 			self:UpdatePlayers()
+			self:UpdateAvailablePlayers()
 		end
 	end
 
@@ -1095,10 +1098,9 @@ function Lists:LayoutListTab(tab)
 		)
 	end
 
-	-- wide bar in which buttons and drop down are located
-	UI:New('DecorationLine', tab, true, "BACKGROUND",-5)
-	  :Point("TOPLEFT", tab.lists, 0, 30)
-	  :Point("BOTTOMRIGHT",tab.lists,"TOPRIGHT",0, 0)
+	local listControls = Theme.Fill(tab, "BACKGROUND", Theme.Surface)
+	listControls:SetPoint("TOPLEFT", tab.lists, "TOPLEFT", 0, 30)
+	listControls:SetPoint("BOTTOMRIGHT", tab.lists, "TOPRIGHT", 0, 0)
 
 	--- @return Models.List.Configuration
 	local function SelectedConfiguration()
@@ -1113,10 +1115,9 @@ function Lists:LayoutListTab(tab)
 	end
 
 	tab.delete =
-		UI:New('ButtonMinus', tab)
+		UI:New('ButtonClose', tab)
 			:Point("TOPRIGHT", tab.lists, "TOPRIGHT", -5, 25)
 			:Tooltip(L["delete"])
-			:Size(18,18)
 			:OnClick(
 				function(...)
 					module.OnDeleteListClick(SelectedList())
@@ -1127,7 +1128,6 @@ function Lists:LayoutListTab(tab)
 		UI:New('ButtonPlus', tab)
 			:Point("TOPRIGHT", tab.delete, "TOPRIGHT", -25, 0)
 			:Tooltip(L["add"])
-			:Size(18,18)
 			:OnClick(
 				function(...)
 					local config = SelectedConfiguration()
@@ -1251,17 +1251,14 @@ function Lists:LayoutListTab(tab)
 		tab.listSettings.tabs[index]:Tooltip(description)
 	end
 
-	-- the background for configuration list tabs
-	tab.banner =
-		UI:New('DecorationLine', tab, true, "BACKGROUND",-5)
-			:Point("TOPLEFT", tab.listSettings, 0, 0)
-			:Point("BOTTOMRIGHT",tab,"TOPRIGHT", -2, -45)
-			:Color(0.25, 0.78, 0.92, 1, 0.50)
+	local tabBar = Theme.Fill(tab, "BACKGROUND", Theme.Surface)
+	tabBar:SetPoint("TOPLEFT", tab.listSettings, "TOPLEFT", 0, 20)
+	tabBar:SetPoint("BOTTOMRIGHT", tab, "TOPRIGHT", -2, -65)
 
 	MI.EmbedWidgets(self:GetName() .. "_List", tab, function(frame, list)
 		self:UpdateMoreInfo(frame, list or SelectedList())
 	end)
-	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab, "TOPRIGHT", -15, -41)
+	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab, "TOPRIGHT", -15, -30)
 
 	-- handles updates to a list, both via UI and external sources
 	tab.ListUpdated = function(self, _, detail)
@@ -1510,10 +1507,9 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 		self:ClearTooltip()
 
 		if isPriority then
-			if Util.Strings.IsSet(playerName) and Util.Objects.IsSet(playerGuid) then
-				priorities[index] = Player:Get(playerGuid)
-			else
-				priorities[index] = nil
+			if not tab.renderingPriorities then
+				priorities[index] =
+					Util.Strings.IsSet(playerName) and Util.Objects.IsSet(playerGuid) and Player:Get(playerGuid) or nil
 			end
 
 			-- if the player has alts, then color the border
@@ -1588,13 +1584,10 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 				self:SetScript("OnLeave", function() PlayerTooltip:Hide() end)
 			end
 
-			if tab:HasPendingChanges() then
-				tab.warning:Show()
-			else
-				tab.warning:Hide()
+			if not tab.renderingPriorities then
+				tab.warning:SetShown(tab:HasPendingChanges())
+				tab:UpdateAvailablePlayers()
 			end
-
-			tab:UpdateAvailablePlayers()
 		end
 	end
 
@@ -1618,7 +1611,6 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 								:AddXButton()
 								:TextInsets(25)
 								:BackgroundText(tostring(index), true)
-								:OnChange(function(self, userInput) EditOnChange(self, true, userInput) end)
 		tab.priorityEdits[index] = priorityEdit
 		priorityEdit.index = index
 		priorityEdit.xButton:Hide()
@@ -1628,17 +1620,11 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 				self:GetParent():Set(nil)
 			end
 		)
-		priorityEdit.Reset = function(self)
-			local otcFn = self:GetScript("OnTextChanged")
-			self:OnChange(nil)
-			self:Set(nil)
-			self:OnChange(otcFn)
-			self.guid = nil
-		end
 		priorityEdit.Set = function(self, text, guid)
 			Logging:Trace("Set()[priority] : %s / %s", tostring(text), tostring(guid))
-			self:SetText(text or "")
 			self.guid = guid
+			self:SetText(text or "")
+			EditOnChange(self, true)
 			if Util.Objects.IsEmpty(text) then
 				self.xButton:Hide()
 			else
@@ -1676,8 +1662,6 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 		priorityEdit:SetActive(true)
 	end
 
-	-- this tracks player "edits" which aren't currently on the list (pure UI element)
-	tab.playerEdits = {}
 	tab.playersScroll =
 		UI:New('ScrollBar', tab)
 			:Point("TOP", PriorityCoord(tab.priorityEdits[1], 0, -(PriorityHeight * 1.5)))
@@ -1687,28 +1671,35 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 			:SetMinMaxValues(0,1)
 			:SetValue(0)
 			:SetObey(true)
-			:OnChange(function() tab:UpdateAvailablePlayers() end)
 
-	tab.playersScroll:SetShown(false)
-	tab.playersScroll:SetScript(
-			"OnMouseWheel",
-			function(self, delta)
-				local min, max = self:GetMinMaxValues()
-				local val = self:GetValue()
-				if (val - delta) < min then
-					self:SetValue(min)
-				elseif (val - delta) > max then
-					self:SetValue(max)
-				else
-					self:SetValue(val - delta)
-				end
+	local setAvailablePlayers = SetupPlayerRoster(tab.playersScroll, rowsPerColumn - 3, function(index)
+		local playerEdit =
+			UI:New('EditBox', tab)
+				:Size(PriorityWidth, PriorityHeight)
+				:OnChange(function(self, userInput) EditOnChange(self, false, userInput) end)
+		playerEdit.index = index
+		local x, y = PriorityCoord(playerEdit, 4.5 * PriorityWidth, -PriorityHeight * 1.5)
+		playerEdit:Point("TOPLEFT", x, y)
+
+		playerEdit:SetEnabled(false)
+		playerEdit:SetMovable(true)
+		playerEdit:RegisterForDrag("LeftButton")
+		playerEdit:SetScript("OnDragStart", EditOnDragStart)
+		playerEdit:SetScript("OnDragStop", function(self) EditOnDragStop(self, EditDragType.Into) end)
+		playerEdit:SetScript("OnMouseDown", function(self, button)
+			if Util.Strings.Equal(C.Buttons.Right, button) then
+				PlayerActionsMenu.name = self:GetText()
+				PlayerActionsMenu.entry = self.player
+				PlayerActionsMenu.module = module
+				DropDown.ToggleMenu(1, PlayerActionsMenu, self)
 			end
-	)
+		end)
+		return playerEdit, x, y
+	end)
 
 	tab.playersInGuild =
 		UI:New('Checkbox', tab, L["guild"], false)
 			:Point("TOPLEFT", PriorityCoord(tab.priorityEdits[1], (columns + 0.5) * PriorityWidth))
-		    :TextSize(10)
 		    :OnClick(
 				function(self)
 					self:GetParent().includeGuild = self:GetChecked()
@@ -1720,7 +1711,6 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	tab.playersInRaid =
 		UI:New('Checkbox', tab, L["raid"], false)
 			:Point("LEFT", tab.playersInGuild, "RIGHT", 40, 0)
-			:TextSize(10)
 			:OnClick(
 				function(self)
 					self:GetParent().includeRaid = self:GetChecked()
@@ -1742,35 +1732,20 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 		Logging:Debug("UpdatePriorities(%s) : reload(%s)", list and list.id or 'nil', tostring(reload))
 
 		if reload then
-			self.prioritiesOrig, self.priorities = {}, {}
-			if list then
-				self.prioritiesOrig = list:GetPlayers()
-			end
+			self.prioritiesOrig = list and list:GetPlayers() or {}
+			self.priorities = Util.Tables.Copy(self.prioritiesOrig)
 		end
-
-		local priorityCount = reload and #self.prioritiesOrig or table.maxn(self.priorities)
-		Logging:Debug("UpdatePriorities(%s) : Count(%d)",  list and list.id or 'nil', priorityCount)
 
 		local reschedule = false
-
-		-- todo : if Unknown player then reschedule
-		for priority = 1, priorityCount do
-			-- reset it so potential change to previous value still fires the OnTextChanged event
-			self.priorityEdits[priority]:Reset()
-			local player = reload and self.prioritiesOrig[priority] or self.priorities[priority]
-			self.priorityEdits[priority]:Set(player and player:GetAmbiguatedName() or nil, player.guid)
-			Logging:Trace(
-				"UpdatePriorities(%s) : %d => %s/%s",
-				list and list.id or 'nil', priority,
-				tostring(player and player:GetName() or nil),
-				tostring(player and player.guid or nil)
-			)
-			reschedule = reschedule or (player and Util.Strings.Equal(player:GetShortName(), "Unknown"))
+		self.renderingPriorities = true
+		for priority, edit in ipairs(self.priorityEdits) do
+			local player = self.priorities[priority]
+			edit:Set(player and player:GetAmbiguatedName(), player and player.guid)
+			reschedule = reschedule or (player and player:IsUNK())
 		end
-
-		for priority = priorityCount + 1, #self.priorityEdits do
-			self.priorityEdits[priority]:Set(nil)
-		end
+		self.renderingPriorities = false
+		self.warning:SetShown(self:HasPendingChanges())
+		self:UpdateAvailablePlayers()
 
 		Logging:Trace("UpdatePriorities(%s) : reschedule(%s)", list and list.id or 'nil', tostring(reschedule))
 		if reschedule then
@@ -1795,39 +1770,45 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	--- @param rank number numeric rank of guild
 	--- @param modifier LibUtil.Optional if empty, only the specified rank. if present and true, that rank and any rank "higher", if present and false, that rank and any rank "lower"
 	tab.ClearAndPopulatePrioritiesViaGuild = function(self, rank, modifier)
+		local config = configSupplier()
+		if not listSupplier() or not config then return end
+
 		modifier = modifier or Util.Optional.empty()
-		local list = listSupplier()
-		if list then
-			Logging:Debug("ClearAndPopulatePrioritiesViaGuild(%d, %s)", tonumber(rank), tostring(modifier))
-			-- guild ranks are inverted, with highest rank having lowest number (e.g. guild mater) and lowest rank having highest number (e.g. noob)
-			self.priorities = {}
-			local priorities = {}
-			for name, _ in AddOn:GuildIterator() do
-				local sname = AddOn.Ambiguate(name)
-				local player = GuildStorage:GetMember(sname)
-				local index = player.rankIndex
-
-				if  (modifier:isEmpty() and index == rank) or
-					(modifier:ifPresent(function(v) if v then return index <= rank else return index >= rank end end)) then
-					--Logging:Debug("%s", Util.Objects.ToString(AddOn.Ambiguate(name)))
-					local resolved = configSupplier():ResolvePlayer(sname)
-					-- only add players which resolve to themselves (i.e. not an ALT) and make sure their level is
-					-- reasonable for raiding (in this case 71+)
-					if resolved and Util.Strings.Equal(resolved:GetShortName(), sname) and player.level >= 80 then
-						Util.Tables.Push(priorities, resolved)
-					end
+		local minimumLevel = GetMaxPlayerLevel()
+		local priorities, seen = {}, {}
+		for _, member in pairs(GuildStorage:GetMembers()) do
+			local index = member.rankIndex
+			-- A lower index indicates a higher guild rank.
+			local matchesRank = index and (index == rank or modifier:ifPresent(function(higher)
+				if higher then return index < rank end
+				return index > rank
+			end))
+			if matchesRank and (member.level or 0) >= minimumLevel then
+				local player = config:ResolvePlayer(member.name)
+				-- An alt resolves to its main, so compare identities against the roster entry.
+				if player and player:IsValid() and player.guid == member.guid and not seen[player.guid] then
+					priorities[#priorities + 1] = player
+					seen[player.guid] = true
 				end
-			end
-
-			if #priorities > 0 then
-				Util.Tables.Shuffle(priorities)
-				for _, player in pairs(priorities) do
-					Util.Tables.Push(self.priorities, player)
-				end
-
-				self:UpdatePriorities(false)
 			end
 		end
+
+		if #priorities == 0 then
+			AddOn:PrintWarning(format(L["no_eligible_guild_priorities"], minimumLevel))
+			return
+		end
+		if #priorities > #self.priorityEdits then
+			AddOn:PrintWarning(format(L["too_many_guild_priorities"], #priorities, #self.priorityEdits))
+			return
+		end
+
+		-- The Priority tab loads the saved list when it opens, so select it before editing.
+		if not self:IsShown() then
+			self:GetParent():SetTo(self.button.id)
+		end
+		Util.Tables.Shuffle(priorities)
+		self.priorities = priorities
+		self:UpdatePriorities(false)
 	end
 
 	tab.SavePriorities = function(self)
@@ -1935,8 +1916,6 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	end
 
 	tab.UpdateAvailablePlayers = function(self)
-		-- less 3 rows because of headers and footers
-		local displayRows = (rowsPerColumn - 3)
 		local config = configSupplier()
 		--- @type  table<string, Models.Player>
 		local allPlayers = AddOn:Players(self.includeRaid, self.includeGuild, true)
@@ -1961,63 +1940,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 					end
 				)
 				:Sort(function(p1, p2) return p1:GetName() < p2:GetName() end)()
-
-		-- update scroll (as needed)
-		local overflow = #available - displayRows
-		Logging:Trace("UpdateAvailablePlayers()[priority] : available(%d), rows(%d), overflow(%d)", Util.Tables.Count(available), displayRows, overflow)
-		if overflow > 0 then
-			self.playersScroll:SetMinMaxValues(0, overflow)
-		else
-			self.playersScroll:SetMinMaxValues(0, max(1, #available))
-		end
-
-		self.playersScroll:SetShown(overflow > 0 and true or false)
-
-		for index=1, min(displayRows, #available) do
-			local playerEdit = self.playerEdits[index]
-			-- create individual player slot (which can be dragged and dropped)
-			if not playerEdit then
-				Logging:Trace("UpdateAvailablePlayers()[priority] : creating player edit at index(%d)", index)
-				playerEdit =
-					UI:New('EditBox', tab)
-						:Size(PriorityWidth, PriorityHeight)
-						:OnChange(function(self, userInput) EditOnChange(self, false, userInput) end)
-				self.playerEdits[index] = playerEdit
-				playerEdit.index = index
-				playerEdit:Point("TOPLEFT", PriorityCoord(playerEdit, (4.5*PriorityWidth), -(PriorityHeight * 1.5)))
-				local fontName, _, fontFlags = playerEdit:GetFont()
-				playerEdit:SetFont(fontName, 12, fontFlags)
-				playerEdit:SetEnabled(false)
-				playerEdit:SetMovable(true)
-				playerEdit:RegisterForDrag("LeftButton")
-				playerEdit:SetScript("OnDragStart", EditOnDragStart)
-				playerEdit:SetScript("OnDragStop", function(self) EditOnDragStop(self, EditDragType.Into) end)
-			end
-
-			local playerIndex = index + floor(self.playersScroll:GetValue() + 0.5)
-			if playerIndex > #available then playerIndex = index end
-
-			Logging:Trace("UpdateAvailablePlayers()[priority] : index=%d, playerIndex=%d, playerGuid=%s", index, playerIndex, tostring(available[playerIndex].guid))
-			playerEdit:SetText(available[playerIndex]:GetAmbiguatedName())
-			playerEdit.guid = available[playerIndex].guid
-			playerEdit:SetCursorPosition(1)
-			playerEdit:SetScript(
-				"OnMouseDown",
-				function(self, button)
-					if Util.Strings.Equal(C.Buttons.Right, button) then
-						PlayerActionsMenu.name = self:GetText()
-						PlayerActionsMenu.entry = available[playerIndex]
-						PlayerActionsMenu.module = module
-						DropDown.ToggleMenu(1, PlayerActionsMenu, self)
-					end
-				end
-			)
-			playerEdit:Show()
-		end
-
-		for index = #available + 1, #self.playerEdits do
-			self.playerEdits[index]:Hide()
-		end
+		setAvailablePlayers(available)
 	end
 
 	--- @param self any
@@ -2025,7 +1948,6 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	--- @param list Models.List.List
 	tab.SetFieldsEnabled = function(self, config, list)
 		local enabled = (config and list) and config:IsAdminOrOwner()
-		self.playersScroll:Hide()
 		self.playersInGuild:SetEnabled(enabled)
 		self.playersInRaid:SetEnabled(enabled)
 
@@ -2271,8 +2193,7 @@ function AttendanceMeasure:Evaluate(...)
 			if stats then
 				for _, player in Util.Tables.Sparse.ipairs(priorities) do
 					local pstats = stats.players[AddOn.Ambiguate(player:GetShortName())]
-					local ppct = pstats and pstats.pct or 0
-					if ppct <= 0 and not Util.Tables.ContainsValue(evaluation, player) then
+					if (not pstats or pstats.count == 0) and not Util.Tables.ContainsValue(evaluation, player) then
 						Util.Tables.Push(evaluation, player)
 					end
 				end
@@ -2343,8 +2264,8 @@ local BulkActions = {
 
 function Lists:LayoutListPriorityBulkManageFrame(_, listSupplier)
 	local module = self
-	local f = UI:Popup(UIParent, 'BulkManageListPriorities', self:GetName(), L['frame_bulk_manage_list_priorities'], 450, 520)
-	f.list = UI:New('Text', f.content):Size(200,15):Point("LEFT", f.banner, "LEFT", 20, 0):Color(C.Colors.White:GetRGB())
+	local f = UI:Popup(UIParent, 'BulkManageListPriorities', self:GetName(), L['bulk_manage_priorities'], 450, 520, true)
+	f.list = UI:New('Text', f.content):Size(200,15):Point("LEFT", f.banner, "LEFT", 20, 0):Color(unpack(Theme.Text))
 
 	f.criteriaGroup =
 		UI:New('InlineGroup',f.content)

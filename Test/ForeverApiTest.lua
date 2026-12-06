@@ -125,6 +125,30 @@ insulate("Cleo on Forever", function()
         assert.equal("Alliance - PvE", addon.db.keys.factionrealm)
     end)
 
+    it("inserts chat links through the native AceGUI hooks", function()
+        local aceGUI = addon.Libs.AceGUI
+        local activeType
+        local widgetCount = stub(aceGUI, "GetWidgetCount", function(_, widgetType)
+            return widgetType == activeType and 1 or 0
+        end)
+        finally(function() widgetCount:revert() end)
+
+        local widgetNames = {EditBox = "AceGUI-3.0EditBox1", MultiLineEditBox = "MultiLineEditBox1Edit"}
+        for widgetType, name in pairs(widgetNames) do
+            activeType = widgetType
+            local previous, inserted = _G[name]
+            finally(function() _G[name] = previous end)
+            _G[name] = {
+                IsVisible = function() return true end,
+                HasFocus = function() return true end,
+                Insert = function(_, link) inserted = link end,
+            }
+
+            ChatFrameUtil.InsertLink("item:18832")
+            assert.equal("item:18832", inserted)
+        end
+    end)
+
     it("leaves loot handling disabled if the game rejects master loot", function()
         _G.UnitIsGroupLeaderVal = false
         addon:StartHandleLoot()

@@ -148,7 +148,7 @@ function LootAudit:LayoutInterface(container)
 			if button == C.Buttons.Left and row then
 				MI.Update(container, data, realrow)
 			elseif button == C.Buttons.Right then
-				MenuUtil.CreateContextMenu(cellFrame, function(_, root) self:BuildActionsMenu(root) end)
+				Theme.OpenContextMenu(cellFrame, function(_, root) self:BuildActionsMenu(root) end)
 			end
 
 			return false
@@ -187,7 +187,7 @@ function LootAudit:LayoutInterface(container)
 		:Point("RIGHT", container.moreInfoBtn, "LEFT", -8, 0)
 		:Size(82, 25)
 		:OnClick(function(button)
-			MenuUtil.CreateContextMenu(button, function(_, root) self:BuildActionsMenu(root) end)
+			Theme.OpenContextMenu(button, function(_, root) self:BuildActionsMenu(root) end)
 		end)
 
 	container.empty = UI:New('Text', st.frame, "", 14)
@@ -293,16 +293,17 @@ function LootAudit:BuildData(container)
 								:cell(""):DoCellUpdate(ST.DoCellUpdateFn(function (...) LootAudit.SetCellResponse(...) end))
 								:deleteCell(
 									function(_, d, r)
-										local name, num = d[r].entry.owner, d[r].num
-
-										--Logging:Trace("LootAudit : Deleting %s, %s", tostring(name), tostring(num))
-
+										local entry, num = d[r].entry, d[r].num
+										local name = entry.owner
 										local history = self:GetHistory()
-										history:del(name, num)
-										if #history:get(name) == 0 then
+										local records = history:get(name)
+										if not records or not records[num] or records[num].id ~= entry.id then return end
+										if #records == 1 then
 											history:del(name)
+										else
+											history:del(name, num)
 										end
-										self:BuildData(container)
+										self:OnHistoryChanged()
 									end
 								):build()
 					}
@@ -322,8 +323,7 @@ function LootAudit:BuildData(container)
 	for key, value in pairs(FilterSelection) do
 		if options[key][value] == nil then FilterSelection[key] = nil end
 	end
-	container.st:ClearSelection()
-	container.st:SetData(container.rows)
+	ST.SetDataKeepingSelection(container.st, container.rows, function(row) return row.entry.id end)
 	UpdateFilterControls(container)
 	UpdateEmptyState(container)
 	MI.Update(container)
@@ -491,7 +491,6 @@ function LootAudit:BuildActionsMenu(root)
 	for _, days in ipairs({7, 30, 60, 90, 120, 365}) do
 		Theme.StyleMenuText(deleteMenu:CreateButton(format(L["n_days"], days), function()
 			self:Delete(days)
-			self:RefreshData()
 		end))
 	end
 end

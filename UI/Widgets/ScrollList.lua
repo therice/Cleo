@@ -28,15 +28,20 @@ function ScrollList:Create()
 	local sl = CreateFrame("Frame", self.name, self.parent)
 	sl.frame = NativeUI:New('ScrollFrame', sl):Point(0, 0)
 
-	BaseWidget.LayerBorder(sl, 2, .24, .25, .30, 1)
-	BaseWidget.LayerBorder(sl, 1, 0, 0, 0, 1, 2, 1)
+	sl.cleoTheme = Theme.IsAppliedTo(self.parent)
+	if sl.cleoTheme then
+		BaseWidget.LayerBorder(sl, 1, unpack(Theme.Border))
+		Theme.Fill(sl, "BACKGROUND", Theme.Sidebar):SetAllPoints()
+	else
+		BaseWidget.LayerBorder(sl, 2, .24, .25, .30, 1)
+		BaseWidget.LayerBorder(sl, 1, 0, 0, 0, 1, 2, 1)
+	end
 
 	-- these are all reasonable defaults, but can be changed
 	sl.linesPerPage, sl.lineHeight, sl.linePaddingLeft, sl.scrollWidth = 1, 16, 7, 0
 	sl.fontName, sl.fontSize, sl.lineTexture, sl.ignoreBlend  = "GameFontNormalSmall", 12, BaseWidget.ResolveTexture('white'), true
 	sl.lineTextureHeight, sl.lineTextureColorHL, sl.lineTextureColorP = 24, DefaultHL, DefaultP
 	sl.enableHoverAnimation, sl.lineTextFormatter = true, nil
-	sl.cleoTheme = Theme.IsAppliedTo(self.parent)
 	if sl.cleoTheme then
 		sl.fontName = nil
 		sl.enableHoverAnimation = false

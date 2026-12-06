@@ -121,6 +121,29 @@ function ColoredDecorator:decorate(...)
     return U.RGBToHexPrefix(self.r, self.g, self.b) .. ColoredDecorator.super:decorate(...) .. "|r"
 end
 
+function U.QueueRefresh(module, refresh)
+    local frame = module.interfaceFrame
+    if module.refreshPending or not module:IsEnabled() or not frame or not frame:IsVisible() then return end
+
+    -- Multiple records can arrive before the next frame.
+    module.refreshPending = true
+    C_Timer.After(0, function()
+        module.refreshPending = nil
+        refresh(module)
+    end)
+end
+
+function U.IsDoubleClick(button, target)
+    local now = GetTime()
+    if button.lastClickTarget == target and button.lastClick and now - button.lastClick <= 0.5 then
+        button.lastClick, button.lastClickTarget = nil, nil
+        return true
+    end
+
+    button.lastClick, button.lastClickTarget = now, target
+    return false
+end
+
 --- Used to decorate LibDialog Popups
 function U.DecoratePopup(frame)
     -- basic fixup for the library provided frame
@@ -368,7 +391,7 @@ function U.IconFn()
     end
 end
 
-function U.ItemIconFn()
+function U.ItemIconFn(preserveOnClick)
     return function(frame, link, texture)
         if not texture and link then
             texture = select(5, C_Item.GetItemInfoInstant(link))
@@ -377,15 +400,16 @@ function U.ItemIconFn()
         if link then
             frame:SetScript("OnEnter", function() U:CreateHypertip(link, frame, "ANCHOR_RIGHT") end)
             frame:SetScript("OnLeave", function() U:HideTooltip() end)
-            frame:SetScript("OnClick", function()
-                if IsModifiedClick() then
-                    HandleModifiedItemClick(link)
-                end
-            end)
         else
             frame:SetScript("OnEnter", nil)
             frame:SetScript("OnLeave", nil)
-            frame:SetScript("OnClick", nil)
+        end
+        if not preserveOnClick then
+            frame:SetScript("OnClick", link and function()
+                if IsModifiedClick() then
+                    HandleModifiedItemClick(link)
+                end
+            end or nil)
         end
     end
 end

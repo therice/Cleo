@@ -654,11 +654,11 @@ function ML:StartSession()
 	self:AnnounceItems(announce)
 end
 
-function ML:EndSession()
+function ML:EndSession(aborted)
 	Logging:Debug("EndSession()")
 	self.oldLootTable = self.lootTable
 	self.lootTable = {}
-	self:Send(C.group, C.Commands.LootSessionEnd)
+	self:Send(C.group, C.Commands.LootSessionEnd, aborted)
 	self.running = false
 	self:CancelAllTimers()
 
@@ -814,40 +814,47 @@ function ML:AnnounceAward(winner, link, response, roll, session, changeAward, is
 	AddOn:SendAnnouncement(announcement, channel)
 end
 
+--- Resolve a configuration using the configured selection method.
+function ML:SelectConfiguration(onSelected, requireLists)
+	local service = AddOn:ListsModule():GetService()
+	local method = self:GetDbValue('lcSelectionMethod')
+	local selection = self.ListConfigSelectionMethod
+	if method == selection.Ask then
+		local configs = service:Configurations(true)
+		Util.Tables.Filter(configs, function(config)
+			return config:IsAdminOrOwner(AddOn.player) and (not requireLists or next(service:Lists(config.id)) ~= nil)
+		end)
+		if next(configs) then
+			self:PromptForConfigSelection(configs, onSelected)
+		else
+			onSelected(nil)
+		end
+	elseif method == selection.Default then
+		local configs = service:Configurations(true, true)
+		local config = Util.Tables.Count(configs) == 1 and select(2, next(configs)) or nil
+		onSelected(config)
+	else
+		local errMsg = format("Specified configuration selection method '%d' is not supported", method)
+		AddOn:PrintError(errMsg)
+		error(errMsg)
+	end
+end
+
 --- @param configId string the configuration id to activate, which overrides selection method. if nil, this is ignored
 function ML:OnHandleLootStart(configId)
 	Logging:Debug("OnHandleLootStart(%s)", tostring(configId))
+	if not self:IsHandled() then return end
 
-	if self:IsHandled() then
-		-- always grab the list service, it wouldn't affect any active configuration
-		local listService = AddOn:ListsModule():GetService()
-		local SelectionEnum = self.ListConfigSelectionMethod
-		local configSelectionMethod = self:GetDbValue('lcSelectionMethod')
-
-		if Util.Strings.IsSet(configId) then
-			local config = listService.Configuration:Get(configId)
-			if config then
-				self:ActivateConfiguration(config)
-			else
-				local errMsg = format("Specified configuration id '%s' is not available", configId)
-				AddOn:PrintError(errMsg)
-				error(errMsg)
-			end
-		elseif configSelectionMethod == SelectionEnum.Ask then
-			-- this will callback into ActivateConfiguration()
-			self:PromptForConfigSelection()
-		elseif configSelectionMethod == SelectionEnum.Default then
-			local configs = listService:Configurations(true, true)
-			local count = configs and Util.Tables.Count(configs) or -1
-			Logging:Trace("OnHandleLootStart() : %d viable configurations (should be 1)", count)
-			local config = (count == 1) and Util.Tables.Values(configs)[1] or nil
-			self:ActivateConfiguration(config)
-		else
-			Logging:Error("OnHandleLootStart() : Specified configuration selection method '%d' is not supported", configSelectionMethod)
-			local errMsg = format("Specified configuration selection method '%d' is not supported", configSelectionMethod)
+	if Util.Strings.IsSet(configId) then
+		local config = AddOn:ListsModule():GetService().Configuration:Get(configId)
+		if not config then
+			local errMsg = format("Specified configuration id '%s' is not available", configId)
 			AddOn:PrintError(errMsg)
 			error(errMsg)
 		end
+		self:ActivateConfiguration(config)
+	else
+		self:SelectConfiguration(function(config) self:ActivateConfiguration(config) end)
 	end
 end
 
@@ -1610,21 +1617,27 @@ function ML:RegisterAndAnnounceAward(award)
 end
 
 --- @param session number the loot session
-function ML:RegisterAndAnnounceLootedToBags(session)
+--- @param link string the resolved link for entries added by item ID
+function ML:RegisterAndAnnounceLootedToBags(session, link)
 	local lootEntry = self:GetLootTableEntry(session)
 	assert(lootEntry, format("no loot table entry available for session %d", session))
+	local item = ItemUtil:ContainsItemString(lootEntry.item) and lootEntry.item or link
+	local fromLootSlot = lootEntry:GetSlot():isPresent()
 	local ledgerEntry = LootLedgerEntry(
-		lootEntry.item,
+		item,
 		LootLedgerEntry.State.AwardLater,
 		lootEntry:GetItemGUID():orElse(nil)
 	):WithEncounter(AddOn.encounter)
 
 	AddOn:LootLedgerModule():GetStorage():Add(ledgerEntry)
 
-	-- item is from a loot slot, going to be (or has been) looted to ML
-	if lootEntry:GetSlot():isPresent() or self.running then
-		-- implicitly ML or this code path wouldn't run
-		self:AnnounceAward(AddOn.player:GetShortName(), lootEntry.item, L['item_looted_for_award_later'], nil, session)
+	if fromLootSlot or self.running then
+		self:AnnounceAward(AddOn.player:GetShortName(), item, L['item_looted_for_award_later'], nil, session)
+	else
+		AddOn:Print(format(L['item_added_to_award_later'], item))
+	end
+
+	if fromLootSlot then
 		-- this is called after the item has been looted to the ML's bags, so identify the corresponding ledger entry
 		-- and then update the loot entry's source
 		--
@@ -1635,8 +1648,8 @@ function ML:RegisterAndAnnounceLootedToBags(session)
 		-- therefore, do a manual invocation to update the entry's GUID with looted item
 		--- @type table<LootLedger.Entry>
 		local ledgerEntries = AddOn:LootLedgerModule():OnItemReceived({
-			id     = ItemUtil:ItemLinkToId(lootEntry.item),
-			link   = lootEntry.item,
+			id     = ItemUtil:ItemLinkToId(item),
+			link   = item,
 			count  = 1,
 			player = AddOn.player:GetName(),
 			when   = GetServerTime()
@@ -1659,9 +1672,6 @@ function ML:RegisterAndAnnounceLootedToBags(session)
 			Logging:Warn("RegisterAndAnnounceLootedToBags() : unable to update loot ledger entry with looted item, updated %s entries", #ledgerEntries)
 			error(format("unable to update loot ledger entry with looted item, updated entries count is %d", #ledgerEntries))
 		end
-	-- item is from a player and won't need to be updated later, as GUID was provided as part of LootLedgerEntry creation
-	else
-		AddOn:Print(format(L['item_added_to_award_later'], lootEntry.item))
 	end
 
 	if self.running then
@@ -1868,7 +1878,7 @@ function ML:Award(award, callback, ...)
 				return false
 			-- award later when added manually via '/cleo add'
 			else
-				self:RegisterAndAnnounceLootedToBags(session)
+				self:RegisterAndAnnounceLootedToBags(session, link)
 				self:AwardResult(false, session, nil, AS.Neutral.AwardLaterAlreadyInBags, callback, ...)
 				return false
 			end
@@ -1927,7 +1937,7 @@ function ML:Award(award, callback, ...)
 				AddOn.player:GetName(),
 				function(awarded, cause)
 					if awarded then
-						self:RegisterAndAnnounceLootedToBags(session)
+						self:RegisterAndAnnounceLootedToBags(session, link)
 						self:AwardResult(false, session, nil, AS.Neutral.AwardLaterFromBags, callback, unpack(args))
 					else
 						self:AwardResult(false, session, nil, cause, callback, unpack(args))
@@ -2133,7 +2143,8 @@ end
 function ML:Test(items, players)
 	Logging:Debug("Test(%d, %d)", #items, players and #players or -1)
 
-	AddOn:StartHandleLoot()
+	local activeConfiguration = AddOn:ListsModule():GetActiveConfiguration()
+	if not self:IsHandled() or not activeConfiguration then return end
 
 	for _, item in ipairs(items) do
 		self:AddLootTableItem(item, AddOn.Testing.LootSource)
@@ -2143,35 +2154,15 @@ function ML:Test(items, players)
 		AddOn:Print("Auto start isn't supported when testing")
 	end
 
-	-- if not in a group or raid, simulate a player joined event
+	-- Simulate the participants when testing alone.
 	if not IsInGroup() and not IsInRaid() then
-		local function SimulatePlayerJoinedEvent()
-			local activeConfiguration = AddOn:ListsModule():GetActiveConfiguration()
-			if activeConfiguration then
-				activeConfiguration:OnPlayerEvent(AddOn.player, true)
-
-				if Util.Objects.IsTable(players) then
-					self.testGroupMembers = players
-					for _, p in pairs(self.testGroupMembers) do
-						-- e.g. activeConfiguration:OnPlayerEvent("Avalona", true)
-						activeConfiguration:OnPlayerEvent(p, true)
-					end
-				end
-
-				return true
-			end
-
-			return false
-		end
-
-		local function PlayerJoinedEvent()
-			local eventGenerated = SimulatePlayerJoinedEvent()
-			if not eventGenerated then
-				AddOn:ScheduleTimer(PlayerJoinedEvent, 1)
+		activeConfiguration:OnPlayerEvent(AddOn.player, true)
+		if players then
+			self.testGroupMembers = players
+			for _, player in ipairs(players) do
+				activeConfiguration:OnPlayerEvent(player, true)
 			end
 		end
-
-		PlayerJoinedEvent()
 	end
 
 	AddOn:CallModule("LootSession")

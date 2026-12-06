@@ -52,7 +52,6 @@ function CustomItems:LayoutInterface(container)
 	container.add =
 		UI:New('ButtonAdd', container)
 	        :Point("TOPRIGHT", container.banner, "TOPRIGHT", -10, 0)
-	        :Size(18,18)
 			:Tooltip(L["add_item"])
 			:OnClick(
 				function(...)
@@ -125,18 +124,14 @@ function CustomItems:LayoutInterface(container)
 		line.level:Point("TOPLEFT", line.type, "TOPRIGHT", 15,-1):Size(125)
 
 		line.delete =
-			UI:New('ButtonTrash', line)
+			UI:New('ButtonClose', line)
 				:Point("TOPLEFT", line.level, "TOPRIGHT", 15,-1)
-				:Size(18,18)
 				:Tooltip(format(L["double_click_to_delete_this_entry"], L["item"]))
 				:OnClick(
 					function(self)
-						if self.lastClick and GetTime() - self.lastClick <= 0.5 then
-							self.lastClick = nil
-							local item = self:GetParent().item
-							if item then CustomItems.OnDeleteItemClick(item) end
-						else
-							self.lastClick = GetTime()
+						local item = self:GetParent().item
+						if item and UIUtil.IsDoubleClick(self, item.id) then
+							CustomItems.OnDeleteItemClick(item)
 						end
 					end
 				)
@@ -250,11 +245,36 @@ function CustomItems:GetAddItemFrame()
 			UI:New('EditBox', f.content, nil, true)
 				:Size(fieldWidth, 22)
 				:Point(fieldX, -14)
-				:TextInsets(8, 22, 0, 0)
+				:TextInsets(8, 44, 0, 0)
 				:Tooltip(L["item_add_search_desc"])
 				:AddSearchIcon()
-				:OnChange(function() f:Query() end)
+				:OnChange(function()
+					f.add:EnableDisable()
+					f:Query()
+				end)
 		Label(f.query, L["item_id"])
+
+		local randomize = CreateFrame("Button", nil, f.query)
+		f.query.randomize = randomize
+		randomize:SetSize(20, 20)
+		randomize:SetPoint("RIGHT", f.query.insideIcon, "LEFT", -4, 0)
+		Theme.Fill(randomize, "HIGHLIGHT", Theme.Hover):SetAllPoints()
+		-- Draw two crossing arrows to match the theme's line icons.
+		for _, y in ipairs({4, -4}) do
+			Theme.Stroke(randomize, "CENTER", -6, -y, -4, -y, Theme.Text)
+			Theme.Stroke(randomize, "CENTER", -4, -y, 3, y, Theme.Text)
+			Theme.Stroke(randomize, "CENTER", 3, y, 6, y, Theme.Text)
+			Theme.Stroke(randomize, "CENTER", 6, y, 4, y + 2, Theme.Text)
+			Theme.Stroke(randomize, "CENTER", 6, y, 4, y - 2, Theme.Text)
+		end
+		randomize:SetScript("OnEnter", function(self)
+			UIUtil.ShowTooltip(self, nil, L["randomize"], L["item_random_desc"])
+		end)
+		randomize:SetScript("OnLeave", function() UIUtil:HideTooltip() end)
+		randomize:SetScript("OnClick", function()
+			local itemId = AddOn.Testing.SampleItems(1)[1]
+			if itemId then f.query:SetText(tostring(itemId)) end
+		end)
 
 		local itemIconFn = UIUtil.ItemIconFn()
 		f.icon =
@@ -331,6 +351,7 @@ function CustomItems:GetAddItemFrame()
 		f.add.EnableDisable = function(self)
 			local f = self:GetParent():GetParent()
 			local enable =
+				f.item.id == tonumber(f.query:GetText()) and
 				Util.Strings.IsSet(f.name:GetText()) and
 				f.quality:HasValue() and
 				f.type:HasValue() and
@@ -363,6 +384,7 @@ function CustomItems:GetAddItemFrame()
 					Logging:Debug("Query()")
 
 					local function query(id, success)
+						if id ~= tonumber(self.query:GetText()) then return end
 						Logging:Debug("query(%d) : result=%s", id, tostring(success))
 
 						-- non-nil success that is false, means callback failed

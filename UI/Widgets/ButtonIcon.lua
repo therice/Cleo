@@ -82,7 +82,36 @@ function ButtonIcon:initialize(parent, name, type, texture)
     self.texture = texture or DefaultTexture
 end
 
+local function CreateAddRemoveButton(self, isAdd)
+    local button = CreateFrame("Button", self.name, self.parent)
+    button:SetSize(20, 20)
+
+    local hover = Theme.Fill(button, "HIGHLIGHT", Theme.Hover)
+    hover:SetAllPoints()
+    button:SetHighlightTexture(hover, "BLEND")
+
+    local color = isAdd and Theme.Accent or Theme.Text
+    local horizontal = Theme.Stroke(button, "CENTER", -6, 0, 6, 0, color)
+    local vertical = isAdd and Theme.Stroke(button, "CENTER", 0, -6, 0, 6, color)
+    local function SetIconOpacity(alpha)
+        horizontal:SetColorTexture(color[1], color[2], color[3], alpha)
+        if vertical then
+            vertical:SetColorTexture(color[1], color[2], color[3], alpha)
+        end
+    end
+    button:SetScript("OnEnable", function() SetIconOpacity(1) end)
+    button:SetScript("OnDisable", function() SetIconOpacity(0.4) end)
+
+    BaseWidget.Mod(button, 'Tooltip', ButtonIcon.SetTooltip)
+    return button
+end
+
 function ButtonIcon:Create()
+    local isAdd = self.metadata == TypeMetadata[Type.Plus]
+    if isAdd or self.metadata == TypeMetadata[Type.Minus] then
+        return CreateAddRemoveButton(self, isAdd)
+    end
+
     local b = CreateFrame("Button", self.name, self.parent)
     b.NormalTexture = b:CreateTexture(nil,"ARTWORK")
     b.NormalTexture:SetTexture(self.texture)
@@ -124,18 +153,6 @@ function ButtonIcon:Create()
         b.DisabledTexture:SetVertexColor(unpack(self.metadata[5]))
         b.DisabledTexture:SetTexCoord(unpack(self.metadata[1]))
         b:SetDisabledTexture(b.DisabledTexture)
-    end
-
-    local addOrRemove = self.metadata == TypeMetadata[Type.Plus] or self.metadata == TypeMetadata[Type.Minus]
-    if addOrRemove and Theme.IsAppliedTo(self.parent) then
-        b:SetSize(20, 20)
-        b.NormalTexture:ClearAllPoints()
-        b.NormalTexture:SetPoint("CENTER")
-        b.NormalTexture:SetSize(12, 12)
-        b.NormalTexture:SetVertexColor(unpack(Theme.Muted))
-
-        b.HighlightTexture:SetColorTexture(unpack(Theme.Hover))
-        b:SetHighlightTexture(b.HighlightTexture, "BLEND")
     end
 
     BaseWidget.Mod(

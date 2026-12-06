@@ -117,6 +117,42 @@ describe("MasterLooter", function()
 			assert(module:IsEnabled())
 		end)
 
+		it("defers a bag item from an active allocation using its existing GUID", function()
+			LM.db = NewAceDb(ListDataComplete)
+			LM:InitializeService()
+			PlayerEnteredWorld()
+			assert.is_true(module:IsHandled())
+			local items = AddOn.Package("Models.Item")
+			local storage = AddOn:LootLedgerModule():GetStorage()
+			local guid = "Item-1-0-0000000000000001"
+			local _, link = C_Item.GetItemInfo(18832)
+			local previousSend, announceAwards = module.Send, module.db.profile.announceAwards
+			local notified, result
+			module.Send = function(_, target, command, session, player)
+				if command == C.Commands.LootedToBags then notified = {target, session, player} end
+			end
+			module.db.profile.announceAwards = false
+			finally(function()
+				module.Send = previousSend
+				module.db.profile.announceAwards = announceAwards
+				local entry = storage:GetByItemGUID(guid)
+				if entry then storage:Remove(entry) end
+				module.running = false
+				module:ClearLootTable()
+			end)
+
+			module:ClearLootTable()
+			module:AddLootTableItem(link, items.PlayerLootSource(AddOn.player.guid, guid))
+			module.running = true
+			module:Award(items.DeferredItemAward(1, link), function(_, _, _, status) result = status end)
+
+			assert.equals(module.AwardStatus.Neutral.AwardLaterAlreadyInBags, result)
+			assert.same({C.group, 1, AddOn.player:GetName()}, notified)
+			local entry = storage:GetByItemGUID(guid)
+			assert.is_true(entry:IsAwardLater())
+			assert.equals(link, entry.item)
+		end)
+
 		it("announces items without global escapePatternSymbols", function()
 			local db = NewAceDb(ListDataComplete)
 			LM.db = db

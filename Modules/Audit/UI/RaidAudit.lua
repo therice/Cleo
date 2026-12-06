@@ -128,27 +128,10 @@ function RA:LayoutInterface(container)
 end
 
 function RA:Refresh()
-	if not self:IsEnabled() then
-		return
-	end
-
-	local ok, msg = pcall(
-		function()
-			if self.interfaceFrame then
-				if self.raidTab:IsVisible() then
-					self.raidTab:Refresh()
-				end
-
-				if self.raidStatsTab:IsVisible() then
-					self.raidStatsTab:Refresh()
-				end
-			end
-		end
-	)
-
-
-	if not ok then
-		Logging:Error("Refresh() : %s", tostring(msg))
+	if self:IsEnabled() and self.interfaceFrame and self.interfaceFrame:IsVisible() then
+		self.raidTab:Refresh()
+		self.raidStatsTab:Refresh()
+		self.playerStatsTab:Refresh()
 	end
 end
 
@@ -178,22 +161,13 @@ local RaidScrollColumns =
 			:column(""):width(20)                                                               -- 10 (delete icon)
 		:build()
 
-local RaidFilterSelection = {
-	dates = nil,
-	instance = nil,
-	encounter = nil,
-	Clear = function(self)
-		self.dates = nil
-		self.instance = nil
-		self.encounter = nil
-	end
-}
+local RaidFilterSelection = {date = nil, instance = nil, encounterId = nil}
 
 local RaidDateFilterColumns, RaidInstanceFilterColumns, RaidEncounterFilterColumns =
 	ST.ColumnBuilder()
 		:column(L['date']):width(80)
 	    :sort(STColumnBuilder.Descending):defaultsort(STColumnBuilder.Descending)
-	    :comparesort(ST.SortFn(function(row) return Util.Tables.Max(row.timestamps) end))
+	    :comparesort(ST.SortFn(function(row) return row.timestamp end))
 		:build(),
 	ST.ColumnBuilder():column(L['instance']):width(125):sort(STColumnBuilder.Ascending):build(),
 	ST.ColumnBuilder():column(L['encounter']):width(250):sort(STColumnBuilder.Ascending):build()
@@ -236,7 +210,7 @@ function RA:LayoutRaidTab(tab)
 	tab.date:RegisterEvents({
       ["OnClick"] = function(_, _, data, _, row, realrow, _, _, button, ...)
           if button == C.Buttons.Left and row then
-              RaidFilterSelection.dates = data[realrow].timestamps or nil
+              RaidFilterSelection.date = data[realrow][1]
 	          raidTab:Update()
           end
           return false
@@ -244,7 +218,7 @@ function RA:LayoutRaidTab(tab)
 	})
 
 	tab.dateClear = ST.AddFilterClear(tab.date, L["date"], function()
-		RaidFilterSelection.dates = nil
+		RaidFilterSelection.date = nil
 		tab.date:ClearSelection()
 		raidTab:Update()
 	end)
@@ -309,8 +283,8 @@ function RaidTab:FilterFunc(_, row)
 	local function SelectionFilter(entry)
 		local include = true
 
-		if Util.Tables.IsSet(RaidFilterSelection.dates) then
-			include = Util.Tables.ContainsValue(RaidFilterSelection.dates, entry.timestamp)
+		if RaidFilterSelection.date then
+			include = row.date == RaidFilterSelection.date
 		end
 
 		if include and Util.Objects.IsSet(RaidFilterSelection.instance) then
@@ -337,10 +311,12 @@ function RaidTab:BuildData()
 	for row, entryData in cpairs(RA:GetHistory(true)) do
 		--- @type Models.Audit.RaidRosterRecord
 		local entry = RaidRosterRecord:reconstitute(entryData)
+		local date = entry:FormattedDate()
 		Logging:Debug("BuildData() : %s / %s", Util.Objects.ToString(row), tostring(entry:IsValid()))
 		container.rows[row] = {
 			num = row,
 			entry = entry,
+			date = date,
 			cols =
 				STCellBuilder()
 					:classAndPlayerIconColoredNameCell(unpack(entry.actor))
@@ -353,43 +329,39 @@ function RaidTab:BuildData()
 					:cell(""):DoCellUpdate(ST.DoCellUpdateFn(function(...) RaidTab.SetCellResult(...) end))
 					:deleteCell(
 						function(_, d, r)
-							local num = d[r].num
-							Logging:Debug("RaidHistory : Deleting %s", tostring(num))
+							local selectedRow = d[r]
 							local history = RA:GetHistory()
-							history:del(num)
-							tremove(d, r)
-							for _, v in pairs(d) do
-								if v.num >= num then
-									v.num = v.num - 1
-								end
-							end
-							container.st:SortData()
+							local record = history:get(selectedRow.num)
+							if not record or record.id ~= selectedRow.entry.id then return end
+							Logging:Debug("RaidHistory : Deleting %s", tostring(selectedRow.num))
+							history:del(selectedRow.num)
+							RA:OnHistoryChanged()
 						end
 					)
 				:build()
 		}
 
-		local fmtDate = entry:FormattedDate()
-		if not Util.Tables.ContainsKey(tsData, fmtDate) then
-			tsData[fmtDate] = {entry:FormattedDate(), timestamps = {}}
-		end
-		Util.Tables.Push(tsData[fmtDate].timestamps, entry.timestamp)
-
-		local instanceName = entry:GetInstanceName()
-		if not Util.Tables.ContainsKey(instanceData, instanceName) then
-			instanceData[instanceName] = {instanceName, instanceId = entry.instanceId}
+		if not tsData[date] or tsData[date].timestamp < entry.timestamp then
+			tsData[date] = {date, timestamp = entry.timestamp}
 		end
 
-		local encounterName = entry:GetEncounterName()
-		if not Util.Tables.ContainsKey(encounterData, encounterName) then
-			encounterData[encounterName] = {encounterName, encounterId = entry.encounterId}
+		if not instanceData[entry.instanceId] then
+			instanceData[entry.instanceId] = {entry:GetInstanceName(), instanceId = entry.instanceId}
+		end
+
+		if not encounterData[entry.encounterId] then
+			encounterData[entry.encounterId] = {entry:GetEncounterName(), encounterId = entry.encounterId}
 		end
 	end
 
-	container.st:SetData(container.rows)
-	container.date:SetData(Util.Tables.Values(tsData), true)
-	container.instance:SetData(Util.Tables.Values(instanceData), true)
-	container.encounter:SetData(Util.Tables.Values(encounterData), true)
+	if RaidFilterSelection.date and not tsData[RaidFilterSelection.date] then RaidFilterSelection.date = nil end
+	if RaidFilterSelection.instance and not instanceData[RaidFilterSelection.instance] then RaidFilterSelection.instance = nil end
+	if RaidFilterSelection.encounterId and not encounterData[RaidFilterSelection.encounterId] then RaidFilterSelection.encounterId = nil end
+	ST.SetDataKeepingSelection(container.st, container.rows, function(row) return row.entry.id end)
+	ST.SetDataKeepingSelection(container.date, Util.Tables.Values(tsData), function(row) return row[1] end, true)
+	ST.SetDataKeepingSelection(container.instance, Util.Tables.Values(instanceData), function(row) return row.instanceId end, true)
+	ST.SetDataKeepingSelection(container.encounter, Util.Tables.Values(encounterData), function(row) return row.encounterId end, true)
+	MI.Update(container)
 end
 
 
@@ -465,7 +437,6 @@ RaidTab.RaidRightClickMenu = DropDown.RightClickMenu(
 				info.arg1 = days
 				info.func = function(_, ageInDays)
 					self:Delete(ageInDays)
-					self:Refresh()
 				end
 				MSA_DropDownMenu_AddButton(info, level)
 				info = MSA_DropDownMenu_CreateInfo()
@@ -591,7 +562,6 @@ end
 function RaidStatsTab:Refresh()
 	if self.tab:IsVisible() then
 		self:BuildData()
-		self:Update()
 	end
 end
 
@@ -771,7 +741,6 @@ end
 function PlayerStatsTab:Refresh()
 	if self.tab:IsVisible() then
 		self:BuildData()
-		self:Update()
 	end
 end
 

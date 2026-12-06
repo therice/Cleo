@@ -449,6 +449,100 @@ describe("Lists", function()
 			end)
 		end)
 
+		it("randomizes Forever guild mains in the selected rank range", function()
+			AddOn:PrepareForLaunch()
+			local service = lists:GetService()
+			local previousPlayer = AddOn.player
+			local previousMenuValue = _G.MSA_DROPDOWNMENU_MENU_VALUE
+			WoWAPI_SetUnitName("player", "Mira", "Vale", "Player-1-00000001")
+			AddOn.player = Player:Get("player")
+
+			local roster, players = {}, {}
+			local function AddMember(name, index, rank, level)
+				local guid = format("Player-1-%08d", index)
+				local player = Player(guid, name, "WARRIOR")
+				roster[name] = {name = name, guid = guid, rankIndex = rank, level = level}
+				players[name], players[guid], players[player:ForTransmit()] = player, player, player
+				return player
+			end
+			local captain = AddMember("Arin Vale", 201, 1, 60)
+			local officer = AddMember("Bela Vale", 202, 2, 60)
+			local recruit = AddMember("Cato Vale", 203, 3, 60)
+			local alt = AddMember("Dara Vale", 204, 2, 60)
+			AddMember("Eli Vale", 205, 1, 59)
+
+			local originalGet = Player.Get
+			local get = stub(Player, "Get", function(self, key) return players[key] or originalGet(self, key) end)
+			local guild = AddOn:GetLibrary("GuildStorage")
+			local members = stub(guild, "GetMembers").returns(roster)
+			local config = service.Configuration:Create()
+			config:SetAlternates(officer, alt)
+			service.Configuration:Add(config)
+			local list = service.List:Create(config.id)
+			list:SetPlayers(recruit)
+			service.List:Add(list)
+
+			local buttons, warning = {}, nil
+			local captureMenu = stub(_G, "MSA_DropDownMenu_AddButton", function(info)
+				buttons[#buttons + 1] = {text = info.text, func = info.func}
+			end)
+			local printWarning = stub(AddOn, "PrintWarning", function(_, message) warning = message end)
+			finally(function()
+				get:revert()
+				members:revert()
+				captureMenu:revert()
+				printWarning:revert()
+				_G.MSA_DROPDOWNMENU_MENU_VALUE = previousMenuValue
+				service.List:Remove(list, false)
+				service.Configuration:Remove(config, false)
+				WoWAPI_SetUnitName("player")
+				AddOn.player = previousPlayer
+			end)
+
+			local tab, priority = lists.listTab, lists.listPriorityTab
+			tab.config:SetList(service:Configurations())
+			tab.config:SetViaKey(config.id)
+			tab.lists:SetTo(1)
+			tab.listSettings:SetTo(priority.button.id)
+			priority:Update()
+			tab.listSettings:SetTo(lists.listEquipmentTab.button.id)
+
+			local function ChooseRank(rank, qualifier)
+				buttons = {}
+				_G.MSA_DROPDOWNMENU_MENU_VALUE = {"RANK", rank}
+				lists.ListActionsMenuInitializer({entry = list, module = lists}, 4)
+				local option = buttons[Util.Tables.FindFn(buttons, function(button)
+					return button.text:find(AddOn.Locale[qualifier], 1, true)
+				end)]
+				assert.is_not_nil(option)
+				option.func()
+			end
+
+			ChooseRank(2, "this_rank_and_higher")
+			assert.is_true(priority:IsShown())
+			assert.is_true(priority:HasPendingChanges())
+			local draft = priority:GetPriorities()
+			local names = {}
+			for index, player in ipairs(draft) do
+				names[#names + 1] = player:GetName()
+				assert.equals(player:GetName(), priority.priorityEdits[index]:GetText())
+			end
+			assert.same({captain:GetName(), officer:GetName()}, Util.Tables.Sort(names))
+			assert.equals(recruit.guid, list:GetPlayer(1).guid)
+
+			ChooseRank(2, "this_rank_only")
+			assert.equals(1, #priority:GetPriorities())
+			assert.equals(officer.guid, priority:GetPriorities()[1].guid)
+			ChooseRank(2, "this_rank_and_lower")
+			assert.equals(2, #priority:GetPriorities())
+			assert.is_true(Util.Tables.ContainsValue(priority:GetPriorities(), recruit))
+
+			draft = priority:GetPriorities()
+			ChooseRank(4, "this_rank_only")
+			assert.equals(format(AddOn.Locale["no_eligible_guild_priorities"], 60), warning)
+			assert.is_true(draft == priority:GetPriorities())
+		end)
+
 		it("clears General after deleting the selected configuration", function()
 			AddOn:PrepareForLaunch()
 			local config = lists:GetService().Configuration:Create()
