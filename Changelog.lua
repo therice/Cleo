@@ -2,6 +2,8 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.0.0 (2026-12-06)
+
 2026.2.1 (2026-06-11)
 * allow shaman shields with preferred armor filtering a88db19
 
