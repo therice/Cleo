@@ -388,7 +388,7 @@ function Dropdown.CloseSecondLevel(level)
 end
 
 function Dropdown.Update(self, elapsed)
-	-- the showTimer and isCounting attributes are provided by Blizzard API
+	-- The embedded dropdown library starts and stops this timer.
 	if (not self.showTimer or not self.isCounting) then return end
 	if (self.showTimer < 0) then
 		self:Hide()
@@ -412,8 +412,8 @@ local function CreateTemplate(id)
 	template.Background:SetPoint("TOPLEFT")
 	template.Background:SetPoint("BOTTOMRIGHT")
 
-	template:SetScript("OnEnter", function(self, motion) UIDropDownMenu_StopCounting(self, motion) end)
-	template:SetScript("OnLeave", function(self, motion) UIDropDownMenu_StartCounting(self, motion) end)
+	template:SetScript("OnEnter", function(self, motion) MSA_DropDownMenu_StopCounting(self, motion) end)
+	template:SetScript("OnLeave", function(self, motion) MSA_DropDownMenu_StartCounting(self, motion) end)
 	template:SetScript("OnClick", function(self) self:Hide() end)
 	template:SetScript("OnShow",
 	                   function(self)
@@ -423,7 +423,7 @@ local function CreateTemplate(id)
 		                   end
 	                   end
 	)
-	template:SetScript("OnHide", function(self) UIDropDownMenu_StopCounting(self) end)
+	template:SetScript("OnHide", function(self) MSA_DropDownMenu_StopCounting(self) end)
 	template:SetScript("OnUpdate", Dropdown.Update)
 
 	return template
@@ -467,7 +467,7 @@ local function CreateTemplateMenuButton(parent, id)
 			"OnEnter",
 			function(self)
 				self.Highlight:Show()
-				UIDropDownMenu_StopCounting(self:GetParent())
+				MSA_DropDownMenu_StopCounting(self:GetParent())
 				-- todo : ELib.ScrollDropDown.OnButtonEnter(self)
 				Dropdown.CloseSecondLevel(self.Level)
 			end
@@ -476,7 +476,7 @@ local function CreateTemplateMenuButton(parent, id)
 			"OnLeave",
 			function(self)
 				self.Highlight:Hide()
-				UIDropDownMenu_StartCounting(self:GetParent())
+				MSA_DropDownMenu_StartCounting(self:GetParent())
 				-- todo
 				-- ELib.ScrollDropDown.OnButtonLeave(self)
 			end
@@ -611,8 +611,8 @@ local function CreateTemplateButtons(index, level)
 				end
 			end
 	)
-	ddButton.checkButton:SetScript("OnEnter", function(self)  UIDropDownMenu_StopCounting(self:GetParent():GetParent()) end)
-	ddButton.checkButton:SetScript("OnLeave", function(self)  UIDropDownMenu_StartCounting(self:GetParent():GetParent()) end)
+	ddButton.checkButton:SetScript("OnEnter", function(self)  MSA_DropDownMenu_StopCounting(self:GetParent():GetParent()) end)
+	ddButton.checkButton:SetScript("OnLeave", function(self)  MSA_DropDownMenu_StartCounting(self:GetParent():GetParent()) end)
 	ddButton.checkButton:Hide()
 	ddButton.radioButton:Hide()
 	ddButton.Level = level
@@ -771,8 +771,8 @@ for i = 1, 2 do
 				ReloadTemplates()
 			end
 	)
-	template.Slider:SetScript("OnEnter", function(self) UIDropDownMenu_StopCounting(self:GetParent()) end)
-	template.Slider:SetScript("OnLeave", function(self) UIDropDownMenu_StartCounting(self:GetParent()) end)
+	template.Slider:SetScript("OnEnter", function(self) MSA_DropDownMenu_StopCounting(self:GetParent()) end)
+	template.Slider:SetScript("OnLeave", function(self) MSA_DropDownMenu_StartCounting(self:GetParent()) end)
 	template:SetScript(
 			"OnMouseWheel",
 			function(self, delta)

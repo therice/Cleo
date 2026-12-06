@@ -20,14 +20,15 @@ function AddOn:SubscribeToEvents()
     for event, method in pairs(self.Events) do
         Logging:Trace("SubscribeToEvents(%s) : %s", self:GetName(), event)
         events[event] = function(evt, ...)
-            local args, callable = {...}, (Util.Objects.IsSet(self.player) and self.player:IsValid())
+            local args, argCount = {...}, select("#", ...)
+            local callable = Util.Objects.IsSet(self.player) and self.player:IsValid()
             Logging:Trace("HandleEvent(%s) : Event(%s) / PlayerValid(%s)", self:GetName(), evt, tostring(callable))
 
             if callable then
-                self[method](self, evt, unpack(args))
+                self[method](self, evt, unpack(args, 1, argCount))
             else
                 Logging:Warn("HandleEvent(%s) : Rescheduling Event(%s)", self:GetName(), evt)
-                AddOn.Timer.Schedule(function() self:ScheduleTimer(function() events[event](evt, unpack(args)) end, 0.5) end)
+                C_Timer.After(0, function() self:ScheduleTimer(function() events[event](evt, unpack(args, 1, argCount)) end, 0.5) end)
             end
         end
     end
@@ -59,12 +60,12 @@ function AddOn:PlayerEnteringWorld(_, isLogin, isReload)
     self:NewMasterLooterCheck()
     -- if we have not yet handled the initial entering world event
     if initialLoad then
-        AddOn.Timer.Schedule(function() AddOn.Timer.After(2, function() self:UpdatePlayerData() end) end)
+        C_Timer.After(0, function() C_Timer.After(2, function() self:UpdatePlayerData() end) end)
 
         if not self:IsMasterLooter() and Util.Objects.IsSet(self.masterLooter) then
             Logging:Debug("Player '%s' entering world (initial load)", tostring(self.player))
-            AddOn.Timer.Schedule(function() AddOn.Timer.After(4, function() self:Send(self.masterLooter, C.Commands.Reconnect) end) end)
-            AddOn.Timer.Schedule(function() AddOn.Timer.After(5, function()  self:Send(self.masterLooter, C.Commands.PlayerInfo, self:GetPlayerInfo()) end) end)
+            C_Timer.After(0, function() C_Timer.After(4, function() self:Send(self.masterLooter, C.Commands.Reconnect) end) end)
+            C_Timer.After(0, function() C_Timer.After(5, function()  self:Send(self.masterLooter, C.Commands.PlayerInfo, self:GetPlayerInfo()) end) end)
         end
 
         initialLoad = false
@@ -117,8 +118,9 @@ end
 --- @param self AddOn
 local function DispatchEncounterEvent(self)
     -- only dispatch the encounter if it's set and we are the master looter w/ cleo is handling loot
-    if self.encounter and (self.encounter ~= Encounter.None) and self:MasterLooterModule():IsHandled() then
-        self:ScheduleTimer(function() AddOn:RaidAuditModule():OnEncounterEvent(self.encounter) end, 2)
+    local encounter = self.encounter
+    if encounter and encounter ~= Encounter.None and self:MasterLooterModule():IsHandled() then
+        self:ScheduleTimer(function() AddOn:RaidAuditModule():OnEncounterEvent(encounter) end, 2)
     end
 end
 
@@ -151,7 +153,6 @@ function AddOn:RaidInstanceEnter(_, ...)
     if Util.Objects.IsEmpty(self.masterLooter) and UnitIsGroupLeader(C.player) then
         if ML:GetDbValue('usage.whenLeader') then
             if ML:GetDbValue('usage.state') == ML.UsageType.Always then
-                self.masterLooter = self.player
                 self:StartHandleLoot()
             elseif ML:GetDbValue('usage.state') == ML.UsageType.Ask then
                 Dialog:Spawn(C.Popups.ConfirmUsage)

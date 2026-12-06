@@ -15,6 +15,24 @@ local Player
 --- @type Core.Message
 local Message
 
+local function ContainerItemInfo(itemID)
+	local name, link, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(itemID)
+	return {
+		iconFileID = icon,
+		stackCount = 1,
+		isLocked = false,
+		quality = quality,
+		isReadable = false,
+		hasLoot = false,
+		hyperlink = link,
+		isFiltered = false,
+		hasNoValue = false,
+		itemID = itemID,
+		isBound = false,
+		itemName = name,
+	}
+end
+
 insulate("LootLedger (Module)", function()
 	setup(function()
 		AddOnName, AddOn = loadfile("Test/TestSetup.lua")(true, 'Modules_LootLedger')
@@ -323,11 +341,11 @@ insulate("LootLedger (Watcher)", function()
                  end,
             })
 
-			SendChatMessage("Fluffy-Bunny receives loot: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|rx2.", "LOOT")
-			SendChatMessage("Bad-Bunny receives loot: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|r.", "LOOT")
-			SendChatMessage("You receive loot: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|rx2.", "LOOT")
-			SendChatMessage("You receive loot: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|r.", "LOOT")
-			SendChatMessage("This is not a loot message: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|r.", "LOOT")
+			WoWAPI_FireEvent("CHAT_MSG_LOOT", "Fluffy-Bunny receives loot: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|rx2.")
+			WoWAPI_FireEvent("CHAT_MSG_LOOT", "Bad-Bunny receives loot: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|r.")
+			WoWAPI_FireEvent("CHAT_MSG_LOOT", "You receive loot: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|rx2.")
+			WoWAPI_FireEvent("CHAT_MSG_LOOT", "You receive loot: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|r.")
+			WoWAPI_FireEvent("CHAT_MSG_LOOT", "This is not a loot message: |cffa335ee|Hitem:59117:::::::::::::::::|h[ItemName59117]|h|r.")
 
 			assert.equal(2, itemCount)
 
@@ -382,13 +400,13 @@ insulate("LootLedger (TradeTimes)", function()
 			AddOn.Testing.LootLedger.TradeTimes:SetItems(59117, 65030, 69884, 69885)
 			local containerItemInfo = {
 				[1] = {
-					[4] = {nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:59117:::::::::::::::::|h[Item59117]|h|r", nil, nil, 59117}
+					[4] = ContainerItemInfo(59117)
 				},
 				[3] = {
-					[9] = {nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:65030:::::::::::::::::|h[Item65030]|h|r", nil, nil, 65030}
+					[9] = ContainerItemInfo(65030)
 				},
 				[4] = {
-					[2] = {nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:69884:::::::::::::::::|h[Item69884]|h|r", nil, nil, 69884}
+					[2] = ContainerItemInfo(69884)
 				},
 			}
 
@@ -396,7 +414,7 @@ insulate("LootLedger (TradeTimes)", function()
 			C_Container.GetContainerItemInfo = function(container, slot)
 				local c = containerItemInfo[container]
 				if c and c[slot] then
-					return unpack(c[slot])
+					return c[slot]
 				end
 
 				return _GetContainerItemInfo(container, slot)
@@ -420,9 +438,9 @@ insulate("LootLedger (TradeTimes)", function()
 
 			C_Item.GetItemID = function(location)
 				local container, slot = location.bagID, location.slotIndex
-				local itemId = select(10, _G.C_Container.GetContainerItemInfo(container, slot))
-				if itemId then
-					return tonumber(itemId)
+				local info = C_Container.GetContainerItemInfo(container, slot)
+				if info then
+					return info.itemID
 				end
 
 				return _GetItemID(location)
@@ -460,7 +478,7 @@ insulate("LootLedger (TradeTimes)", function()
 				assert(not t:HasExpired())
 			end
 
-			containerItemInfo[1][5] = {nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:69885:::::::::::::::::|h[Item69885]|h|r", nil, nil, 69885}
+			containerItemInfo[1][5] = ContainerItemInfo(69885)
 			messageCount = 0
 			WoWAPI_FireEvent(AddOn.Constants.Events.BagUpdateDelayed)
 			while not as.finished() do
@@ -605,15 +623,15 @@ insulate("LootLedger (Module)", function()
 
 			local containerItemInfo = {
 				[1] = {
-					[4] = { nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:159117:::::::::::::::::|h[Item15917]|h|r", nil, nil, 15917 },
-					[5] = { nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:159117:::::::::::::::::|h[Item15917]|h|r", nil, nil, 15917 }
+					[4] = ContainerItemInfo(15917),
+					[5] = ContainerItemInfo(15917)
 				},
 				[3] = {
-					[9] = { nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:159118:::::::::::::::::|h[Item15918]|h|r", nil, nil, 15918 }
+					[9] = ContainerItemInfo(15918)
 				},
 				[4] = {
-					[1] = { nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:159117:::::::::::::::::|h[Item15917]|h|r", nil, nil, 15917 },
-					[2] = { nil, nil, nil, nil, nil, nil, "|cffa335ee|Hitem:159119:::::::::::::::::|h[Item15919]|h|r", nil, nil, 15919 }
+					[1] = ContainerItemInfo(15917),
+					[2] = ContainerItemInfo(15919)
 				},
 			}
 
@@ -621,7 +639,7 @@ insulate("LootLedger (Module)", function()
 			C_Container.GetContainerItemInfo = function(container, slot)
 				local c = containerItemInfo[container]
 				if c and c[slot] then
-					return unpack(c[slot])
+					return c[slot]
 				end
 
 				return _GetContainerItemInfo(container, slot)
@@ -650,10 +668,10 @@ insulate("LootLedger (Module)", function()
 
 			C_Item.GetItemID = function(location)
 				local container, slot = location.bagID, location.slotIndex
-				local itemId = select(10, _G.C_Container.GetContainerItemInfo(container, slot))
+				local info = C_Container.GetContainerItemInfo(container, slot)
 
-				if itemId then
-					return tonumber(itemId)
+				if info then
+					return info.itemID
 				end
 
 				return _GetItemID(location)

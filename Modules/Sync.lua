@@ -237,14 +237,22 @@ function Sync:SyncDataReceived(sender, type, data)
 	end
 end
 
-function Sync:SendBulk(target, command, ...)
+function Sync:SendBulk(target, command, syncType, data)
+	local failed = false
 	Comm():Send {
 		prefix = C.CommPrefixes.Sync,
 		target = target,
 		command = command,
-		data = {...},
+		data = {syncType, data},
 		prio = 'BULK',
-		callback =  self.OnDataTransmit,
-		callbackarg = self
+		callback = function(_, sent, total, didSend)
+			if failed then return end
+			if didSend == false then
+				failed = true
+				AddOn:PrintWarning(format(L["sync_error"], syncType, target:GetName()))
+				return
+			end
+			self:OnDataTransmit(sent, total)
+		end
 	}
 end

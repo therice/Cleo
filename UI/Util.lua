@@ -335,7 +335,7 @@ function U.ActionTypeDecorator(actionType)
 end
 
 function U.ItemQualityDecorator(rarity)
-    return ColoredDecorator(GetItemQualityColor(rarity))
+    return ColoredDecorator(C_Item.GetItemQualityColor(rarity))
 end
 
 function U.ClassIconFn()
@@ -364,7 +364,7 @@ end
 function U.ItemIconFn()
     return function(frame, link, texture)
         if not texture and link then
-            texture = select(5, GetItemInfoInstant(link))
+            texture = select(5, C_Item.GetItemInfoInstant(link))
         end
         frame:SetNormalTexture(texture or "Interface/ICONS/INV_Misc_QuestionMark.png")
         if link then

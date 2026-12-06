@@ -300,7 +300,7 @@ function LA:GetItemStatus(item)
 
 	local text = ""
 	if GameTooltip:NumLines() > 1 then
-		local line = getglobal(GameTooltip:GetName() .. 'TextLeft2')
+		local line = _G[GameTooltip:GetName() .. 'TextLeft2']
 		local t = line:GetText() or ""
 		--Logging:Warn("GetItemStatus() : %s", t)
 		if Util.Strings.IsSet(t) then
@@ -480,8 +480,11 @@ function LA:SetCellResponse(_, frame, data, _, _, realrow, _, _, _, ...)
 	local cresponse = self:GetCandidateResponse(self.session, name)
 	local response = AddOn:GetResponse(cresponse.response)
 	local text = response.text
-	if (IsInInstance() and select(4, UnitPosition("player")) ~= select(4, UnitPosition(Ambiguate(name, "short")))) or
-		((not IsInInstance()) and UnitPosition(Ambiguate(name, "short")) ~= nil) then
+	local unit = AddOn:FindGroupUnit(name)
+	local playerMap = select(4, UnitPosition("player"))
+	local candidateMap = unit and select(4, UnitPosition(unit))
+	if AddOn.CanRead(playerMap) and AddOn.CanRead(candidateMap)
+		and playerMap and candidateMap and playerMap ~= candidateMap then
 		text = text.." ("..L["out_of_instance"]..")"
 	end
 	frame.text:SetText(text)

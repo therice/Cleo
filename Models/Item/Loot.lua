@@ -89,7 +89,7 @@ function CreatureLootSource.FromCurrent(slot)
 	assert(slot <= numLootItems, format("%d is not a valid loot slot (%d available)", slot, numLootItems))
 
 	local guid = GetLootSourceInfo(slot)
-	assert(guid ~= nil, "loot slot source could not be obtained")
+	assert(AddOn:IsCreatureGUID(guid), "loot slot source could not be obtained")
 
 	return CreatureLootSource(guid, slot)
 end
@@ -603,23 +603,13 @@ end
 ---@param name string
 ---@return Models.Item.LootAllocateResponse
 function LootAllocateEntry:GetCandidateResponse(name)
-	--Logging:Debug("GetCandidateResponse(%s) : %s", tostring(name), Util.Objects.ToString(self.candidates))
+	local response = self.candidates[name]
+	if response then return response end
 
-	-- when the entry is added to the table, it's implicitly using the same player name as the key
-	-- could use either one really, but using the key for consistency
-	--
-	-- simpler approach is just to use the following code, but trying to sort out cross realm stuff
-	-- which this could be implicated in causing
-	--
-	-- local lar = self.candidates[name]
-	--
-	-- also, the function below which uses Ambiguate if not an exact match will cause problems
-	-- if you end up with two players with same short name but on different realms
 	local _, lar = Util.Tables.FindFn(
 		self.candidates,
 		function(_, candidateName)
-			return  Util.Strings.Equal(candidateName, name) or
-					Util.Strings.Equal(Ambiguate(candidateName, "short"), Ambiguate(name, "short"))
+			return AddOn.UnitIsUnit(candidateName, name)
 		end,
 		true
 	)
@@ -737,8 +727,10 @@ local SupplementalAttributes = {
 
 -- minimal attributes needed for encounter representation
 local EncounterAttributes = {
-	Id         = 'id',
-	InstanceId = 'instanceId'
+	Id           = 'id',
+	Name         = 'name',
+	InstanceId   = 'instanceId',
+	InstanceName = 'instanceName',
 }
 
 local AwardAttributes = {
@@ -837,8 +829,10 @@ function LootedItem:WithEncounter(encounter)
 		-- could just 'toTable' the encounter itself, but has an additional
 		-- 3-4 fields which are not needed for award path taken from a looted item
 		self.supplemental[SupplementalAttributes.Encounter] = {
-			[EncounterAttributes.InstanceId] = encounter.instanceId,
-			[EncounterAttributes.Id]         = encounter.id,
+			[EncounterAttributes.Id]           = encounter.id,
+			[EncounterAttributes.Name]         = encounter.name,
+			[EncounterAttributes.InstanceId]   = encounter.instanceId,
+			[EncounterAttributes.InstanceName] = encounter.instanceName,
 		}
 	end
 

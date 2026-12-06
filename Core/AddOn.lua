@@ -65,7 +65,7 @@ function AddOn:OnInitialize()
     -- the master looter (Player)
     self.masterLooter = nil
     -- capture looting method for later required checks
-    self.lootMethod = AddOn.C_PartyInfo.GetLootMethod() or _G.Enum.LootMethod.Freeforall
+    self.lootMethod = C_PartyInfo.GetLootMethod() or _G.Enum.LootMethod.Freeforall
     -- does addon handle loot?
     self.handleLoot = false
     -- are we currently engaged in combat
@@ -110,7 +110,7 @@ function AddOn:OnEnable()
     -- isn't always available on initial login, so reschedule
     if not piAvailable then
         Logging:Warn("OnEnable(%s) : Rescheduling enable due to missing player information", self:GetName())
-        AddOn.Timer.Schedule(function() self:ScheduleTimer(function() self:OnEnable() end, 1) end)
+        C_Timer.After(0, function() self:ScheduleTimer(function() self:OnEnable() end, 1) end)
         return
     end
 
@@ -145,7 +145,7 @@ function AddOn:OnEnable()
     Logging:Debug("OnEnable(%s) : %s", self:GetName(), tostring(self.player))
 
     -- purge expired player cache entries
-    AddOn.Timer.Schedule(function() AddOn.Timer.After(2, function() Player.MaintainCache() end) end)
+    C_Timer.After(0, function() C_Timer.After(2, function() Player.MaintainCache() end) end)
 
     local configSupplements, lpadSupplements = {}, {}
     for name, module in self:IterateModules() do
@@ -177,13 +177,13 @@ function AddOn:OnEnable()
 
     -- this filters out any responses to whispers related to addon
     local ChatMsgWhisperInformFilter = function(_, event, msg, player, ...)
-        return strfind(msg, "[[" .. self:GetName() .. "]]:")
+        return AddOn.CanRead(msg) and strfind(msg, "[[" .. self:GetName() .. "]]:")
     end
-    ChatFrame_AddMessageEventFilter("CHAT_MSG_WHISPER_INFORM", ChatMsgWhisperInformFilter)
+    ChatFrameUtil.AddMessageEventFilter("CHAT_MSG_WHISPER_INFORM", ChatMsgWhisperInformFilter)
 
     -- this filters (and captures) relevant messages related to attempting to contact individual players
     local ChatMsgFilter = function(f, event, msg, player, ...)
-        if msg:match(string.format(ERR_CHAT_PLAYER_NOT_FOUND_S, "(.+)")) then
+        if AddOn.CanRead(msg) and msg:match(string.format(ERR_CHAT_PLAYER_NOT_FOUND_S, "(.+)")) then
             local regex = gsub(ERR_CHAT_PLAYER_NOT_FOUND_S, "%%s", "(.+)")
             local _, _, character = strfind(msg, regex)
             --Logging:Trace("%s - %s", msg, character)
@@ -195,7 +195,7 @@ function AddOn:OnEnable()
         return false, msg, player, ...
     end
 
-    ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", ChatMsgFilter)
+    ChatFrameUtil.AddMessageEventFilter("CHAT_MSG_SYSTEM", ChatMsgFilter)
 end
 
 function AddOn:OnDisable()

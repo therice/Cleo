@@ -91,13 +91,12 @@ function LootRecord.FromItemAward(itemAward)
 
 	-- in the case of awarding an item via 'award later', the encounter was captured when looted and then re-attached
 	-- when award was created (see LootedItem:GetItemAward())
-	if itemAward.encounter then
-		loot.instance = itemAward.encounter.instanceId
-		loot.encounterId = itemAward.encounter.id
-	-- this should have been populated via AddOn:EncounterEnd()
-	elseif AddOn.encounter then
-		loot.instanceId = AddOn.encounter.instanceId
-		loot.encounterId = AddOn.encounter.id
+	local encounter = itemAward.encounter or AddOn.encounter
+	if encounter then
+		loot.instanceId = encounter.instanceId
+		loot.instanceName = encounter.instanceName
+		loot.encounterId = encounter.id
+		loot.encounterName = encounter.name
 	end
 
 	-- will not have config or list populated
@@ -123,7 +122,9 @@ function LootRecord.FromAutoAward(item, winner, reason)
 	-- the loot dropping from an encounter, no need to check award for this supplemental information
 	if AddOn.encounter then
 		record.instanceId = AddOn.encounter.instanceId
+		record.instanceName = AddOn.encounter.instanceName
 		record.encounterId = AddOn.encounter.id
+		record.encounterName = AddOn.encounter.name
 	end
 
 	return record
@@ -212,7 +213,7 @@ function LootStatisticsEntry:initialize()
 end
 
 function LootStatisticsEntry:AddRaid(entry)
-	local instanceId = entry.instanceId
+	local instanceId = entry.instanceId or entry.instance
 	-- not all awards will be from a raid
 	if instanceId then
 		if not self.raids[instanceId] then

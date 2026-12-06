@@ -296,8 +296,9 @@ function LootAudit:BuildData(container)
 				-- some strange corruption, where the entry's encounter id is a table instead of string/number
 				-- just ignore them in results
 				if not Util.Objects.IsTable(entry.encounterId) then
-					local instanceName = LibEncounter:GetMapName(entry.instanceId) or "N/A"
-					local droppedBy = AddOn.GetEncounterCreatures(entry.encounterId) or L['unknown']
+					local instanceId = entry.instanceId or entry.instance
+					local instanceName = entry.instanceName or LibEncounter:GetMapName(instanceId) or "N/A"
+					local droppedBy = AddOn.GetEncounterCreatures(entry.encounterId) or entry.encounterName or L['unknown']
 					local player = AddOn.Ambiguate(entry.owner)
 					container.rows[row] = {
 						rownum = row,   -- this is the index in the rows table
@@ -348,7 +349,7 @@ function LootAudit:BuildData(container)
 					Util.Tables.Push(tsData[fmtDate].timestamps, entry.timestamp)
 
 					if not Util.Tables.ContainsKey(instanceData, instanceName) then
-						instanceData[instanceName] = {instanceName, instanceId = entry.instanceId}
+						instanceData[instanceName] = {instanceName, instanceId = instanceId}
 					end
 
 					if not Util.Tables.ContainsKey(droppedByData, droppedBy) then
@@ -441,7 +442,7 @@ function LootAudit:FilterFunc(_, row)
 		end
 
 		if include and Util.Objects.IsNumber(FilterSelection.instance) then
-			include = entry.instanceId == FilterSelection.instance
+			include = (entry.instanceId or entry.instance) == FilterSelection.instance
 		end
 
 		if include and Util.Objects.IsNumber(FilterSelection.encounterId) then

@@ -439,7 +439,7 @@ function ScrollList.LineOnDragEnd(self)
 	if parent.OnDragFunction then
 		local swapLine
 		for _, line in ipairs(parent.List) do
-			if line ~= self and line:IsShown() and MouseIsOver(line) then
+			if line ~= self and line:IsShown() and line:IsMouseOver() then
 				swapLine = line
 				break
 			end

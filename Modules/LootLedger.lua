@@ -210,7 +210,7 @@ end
 function LootLedger:ScheduleStorageValidation()
 	-- don't validate during testing, it can interfere with test outcomes
 	if not AddOn._IsTestContext() then
-		AddOn.Timer.Schedule(function()
+		C_Timer.After(0, function()
 			-- if there is an existing schedule to perform storage validation, which has not yet fired, then cancel it
 			if self.timer then
 				AddOn:CancelTimer(self.timer)
@@ -442,6 +442,7 @@ end
 
 --- @see LootLedger#OnItemReceived
 function Watcher:OnChatMessageLoot(message)
+	if not AddOn.CanRead(message) then return end
 	local isHandled = LootLedger:IsHandled()
 	Logging:Debug("OnChatMessageLoot(handled=%s) : %s", tostring(isHandled), tostring(message))
 
@@ -506,7 +507,7 @@ function TradeTime:initialize(id, guid, link, measured, remaining)
 	self.id = id
 	self.guid = guid
 	self.link = link
-	self.texture = select(5, GetItemInfoInstant(link))
+	self.texture = select(5, C_Item.GetItemInfoInstant(link))
 	self.measured = measured
 	self.remaining = remaining
 end

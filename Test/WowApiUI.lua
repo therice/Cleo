@@ -31,6 +31,10 @@ function FrameClass:New(name)
 
 end
 
+function FrameClass:IsMouseOver()
+    return false
+end
+
 function FrameClass:IsObjectType(type)
     return self.type == type
 end
@@ -607,7 +611,11 @@ function WoWAPI_FireEvent(event,...)
     end
 end
 
+local updatingFrames = false
 function WoWAPI_FireUpdate(forcedTime)
+    -- Frame updates requested by a callback wait for the next frame.
+    if updatingFrames then return end
+    updatingFrames = true
     if forcedTime then  _time = forcedTime end
     local now = GetTime()
     for _,frame in pairs(frames) do
@@ -617,10 +625,15 @@ function WoWAPI_FireUpdate(forcedTime)
             if now == 0 then frame.timer = 0 end
             _G.arg1 = now - frame.timer
             --print('OnUpdate(' .. tostring(frame:GetName()  or "NO_NAME").. ') => ' .. tostring(now - frame.timer))
-            frame.scripts.OnUpdate(frame, now - frame.timer)
+            local ok, err = pcall(frame.scripts.OnUpdate, frame, now - frame.timer)
             frame.timer = now
+            if not ok then
+                updatingFrames = false
+                error(err, 0)
+            end
         end
     end
+    updatingFrames = false
 end
 
 function PanelTemplates_TabResize() end

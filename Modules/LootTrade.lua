@@ -177,12 +177,8 @@ function LootTrade:OnTradeShow(...)
 	wipe(self.items)
 	-- capture trade target via UI
 	local target = _G.TradeFrameRecipientNameText and _G.TradeFrameRecipientNameText:GetText() or nil
-	if not Util.Strings.IsSet(target) then
-		-- https://warcraft.wiki.gg/wiki/UnitId
-		target = "NPC"
-	end
-
 	self.target = AddOn:UnitName(target)
+	if not self.target then return end
 	local items = { }
 	AddOn:LootLedgerModule():GetStorage():ForEach(
 		function(_, entry)
@@ -212,11 +208,12 @@ end
 --- @param targetAccepted number target has agreed to the trade (1) or not (0)
 function LootTrade:OnTradeAcceptUpdate(playerAccepted, targetAccepted)
 	Logging:Debug("OnTradeAcceptUpdate()")
+	wipe(self.items)
+	if not AddOn.CanRead(playerAccepted) or not AddOn.CanRead(targetAccepted) then return end
 	if playerAccepted == 1 or targetAccepted == 1 then
-		wipe(self.items)
 		for i = 1, _G.MAX_TRADE_ITEMS - 1 do
 			local link = GetTradePlayerItemLink(i)
-			if ItemUtil:ContainsItemString(link) then
+			if AddOn.CanRead(link) and ItemUtil:ContainsItemString(link) then
 				Util.Tables.Push(self.items, link)
 			end
 		end
@@ -231,7 +228,7 @@ end
 function LootTrade:OnUIInfoMessage(errorType, _)
 	Logging:Debug("OnUIInfoMessage()")
 	-- 'trade complete', remove items from ledger that were traded
-	if errorType == _G.LE_GAME_ERR_TRADE_COMPLETE then
+	if self.target and AddOn.CanRead(errorType) and errorType == _G.LE_GAME_ERR_TRADE_COMPLETE then
 		for _, link in pairs(self.items) do
 			--- @type table<LootLedger.Entry>
 			local items= {}
@@ -280,6 +277,7 @@ function LootTrade:OnUIInfoMessage(errorType, _)
 			end
 		end
 
+		wipe(self.items)
 		self:Refresh()
 	end
 end
@@ -313,14 +311,15 @@ function LootTrade:AddItemsToTradeWindow(items)
 						return
 					end
 
-					local link = select(7, AddOn:GetContainerItemInfo(bag, slot))
-					if AddOn.ItemIsItem(link, entry.item) then
+					local info = C_Container.GetContainerItemInfo(bag, slot)
+					local link = info and info.hyperlink
+					if AddOn.CanRead(link) and AddOn.ItemIsItem(link, entry.item) then
 						Logging:Trace("AddItemToTradeWindow() : trading %s from bag=%d/slot=%d", tostring(entry.item), bag, slot)
 						ClearCursor()
-						AddOn.C_Container.PickupContainerItem(bag, slot)
+						C_Container.PickupContainerItem(bag, slot)
 						ClickTradeButton(index)
 					else
-						Logging:Warn("AddItemToTradeWindow() : %s in bag=%d/slot=%d is not %s", tostring(link), bag, slot, tostring(entry.item))
+						Logging:Warn("AddItemToTradeWindow() : %s in bag=%d/slot=%d is not %s", AddOn.CanRead(link) and tostring(link) or "?", bag, slot, tostring(entry.item))
 						AddOn:PrintWarning(format(L['item_to_trade_changed'], tostring(entry.item)))
 					end
 				end,

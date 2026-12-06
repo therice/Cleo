@@ -1175,7 +1175,7 @@ end
 
 -- Use Blizzard's inspect tool
 function Self.Inspect(t)
-    UIParentLoadAddOn("Blizzard_DebugTools")
+    C_AddOns.LoadAddOn("Blizzard_DebugTools")
     DisplayTableInspectorWindow(t)
 end
 

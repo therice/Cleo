@@ -28,6 +28,13 @@ jobs:
         with:
           args: "--no-color"
           path: ${{ github.workspace }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: ForeverLint
+        run: |
+          python -m pip install forever-lint==0.2.0
+          forever-lint . --libs
   test:
     name: Test
     runs-on: ubuntu-latest

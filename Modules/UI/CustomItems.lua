@@ -168,7 +168,7 @@ function CustomItems:LayoutInterface(container)
 				itemId,
 				function(_, _)
 					-- https://wowpedia.fandom.com/wiki/ItemMixin#Methods
-					local name, link, _, _, _, _, _, _, _, texture = GetItemInfo(itemId)
+					local name, link, _, _, _, _, _, _, _, texture = C_Item.GetItemInfo(itemId)
 					line.item = {
 						id = tonumber(itemId),
 						link= link,
@@ -357,7 +357,7 @@ function CustomItems:GetAddItemFrame()
 							return
 						end
 
-						local name, link, quality, ilvl, _, _, subType, _, equipLoc, texture = GetItemInfo(id)
+						local name, link, quality, ilvl, _, _, subType, _, equipLoc, texture = C_Item.GetItemInfo(id)
 						Logging:Trace(
 								"%s => %s, %s, %s, %s, %s, %s",
 								tostring(id), tostring(link), tostring(quality), tostring(ilvl),

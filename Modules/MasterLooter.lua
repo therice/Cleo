@@ -37,8 +37,6 @@ local MasterLooterDb = AddOn.Require('MasterLooterDb')
 local ItemUtil = AddOn:GetLibrary('ItemUtil')
 --- @type Models.Item.ContainerItem
 local ContainerItem = AddOn.Package('Models.Item').ContainerItem
--- handles to globals
-local SendChatMessage = _G.SendChatMessage
 
 --- @class MasterLooter
 local ML = AddOn:NewModule("MasterLooter", "AceEvent-3.0", "AceBucket-3.0", "AceTimer-3.0", "AceHook-3.0")
@@ -504,10 +502,9 @@ function ML:ConfigTableChanged(msg)
 	end
 end
 
-function ML:OnChatMessageWhisper(...)
-	Logging:Trace("OnChatMessageWhisper() : %s", Util.Objects.ToString({...}))
+function ML:OnChatMessageWhisper(msg, sender)
+	if not AddOn.CanRead(msg) or not AddOn.CanRead(sender) then return end
 	if self:IsHandled() and self:GetDbValue('acceptWhispers') then
-		local msg, sender = ...
 		if Util.Strings.Equal(msg, '!help') then
 			self:SendWhisperHelp(sender)
 		elseif Util.Strings.Equal(msg, '!items') then
@@ -520,24 +517,24 @@ end
 
 function ML:SendWhisperHelp(target)
 	Logging:Trace("SendWhisperHelp(%s)", target)
-	SendChatMessage(L["whisper_guide_1"], C.Channels.Whisper, nil, target)
+	C_ChatInfo.SendChatMessage(L["whisper_guide_1"], C.Channels.Whisper, nil, target)
 	local msg, db = nil, self.db.profile
 	for i = 1, db.buttons.numButtons do
 		msg = "[" .. C.name .. "]: ".. db.buttons[i]["text"] .. ":  "
 		msg = msg .. "" .. db.buttons[i]["whisperKey"]
-		SendChatMessage(msg, C.Channels.Whisper, nil, target)
+		C_ChatInfo.SendChatMessage(msg, C.Channels.Whisper, nil, target)
 	end
-	SendChatMessage(L["whisper_guide_2"], C.Channels.Whisper, nil, target)
+	C_ChatInfo.SendChatMessage(L["whisper_guide_2"], C.Channels.Whisper, nil, target)
 end
 
 function ML:SendWhisperItems(target)
 	Logging:Trace("SendWhisperHelp(%s)", target)
-	SendChatMessage(L["whisper_items"], C.Channels.Whisper, nil, target)
+	C_ChatInfo.SendChatMessage(L["whisper_items"], C.Channels.Whisper, nil, target)
 	if #self.lootTable == 0 then
-		SendChatMessage(L["whisper_items_none"], C.Channels.Whisper, nil, target)
+		C_ChatInfo.SendChatMessage(L["whisper_items_none"], C.Channels.Whisper, nil, target)
 	else
 		for session, item in pairs(self.lootTable) do
-			SendChatMessage(format("[%d] : %s", session, tostring(item:GetItem().link)), C.Channels.Whisper, nil, target)
+			C_ChatInfo.SendChatMessage(format("[%d] : %s", session, tostring(item:GetItem().link)), C.Channels.Whisper, nil, target)
 		end
 	end
 end
@@ -597,7 +594,7 @@ function ML:GetItemsFromMessage(msg, sender)
 	end
 
 	AddOn:Print(format(L["item_response_ack_from_s"], link, AddOn.Ambiguate(sender)))
-	SendChatMessage(
+	C_ChatInfo.SendChatMessage(
 			format(L["whisper_item_ack"],
 			       AddOn.GetItemTextWithCount(link, count),
 			       AddOn:GetResponse(response).text
@@ -1011,73 +1008,55 @@ end
 -- This is fired when looting begins, but before the loot window is shown.
 -- Loot functions like GetNumLootItems will be available until LOOT_CLOSED is fired.
 -- boolean
-function ML:OnLootReady(...)
-	--Logging:Debug("OnLootReady() : %s", Util.Objects.ToString({...}))
-	if self:IsHandled() then
-		wipe(self.lootSlots)
+function ML:OnLootReady()
+	if not self:IsHandled() then return end
+	self:CancelLootOpenRetry()
+	wipe(self.lootSlots)
 
-		if not IsInInstance() then
-			return
-		end
+	self.lootOpen = IsInInstance() and GetNumLootItems() > 0
+	if self.lootOpen then self:ProcessLootSlots() end
+end
 
-		if GetNumLootItems() <= 0 then
-			return
-		end
-
-		self.lootOpen = true
-		self:ProcessLootSlots(
-			function(...)
-				local args = {...}
-				return self:ScheduleTimer(function() self:OnLootReady(unpack(args)) end, 0)
-			end,
-			...
-		)
+function ML:CancelLootOpenRetry()
+	if self.lootOpenRetry then
+		self:CancelTimer(self.lootOpenRetry)
+		self.lootOpenRetry = nil
 	end
 end
 
--- Fires when a corpse is looted, after LOOT_READY.
--- Documentation says it should be autoLoot (boolean), isFromItem (boolean)
--- However, from testing it's only one argument which is autoLoot (verified to be one argument - boolean on 12.15.24)
-function ML:OnLootOpened(...)
-	-- Logging:Debug("OnLootOpened() : %s", Util.Objects.ToString({...}))
-	if self:IsHandled() then
-		self.lootOpen = true
+function ML:ReadOpenedLoot(attempt)
+	if not self.lootOpen or not self:IsHandled() then return end
 
-		local rescheduled =
-			self:ProcessLootSlots(
-				function(...)
-					-- failure processing loot slots, go no further
-					local autoLoot, attempt = ...
-					if not attempt then
-						attempt = 1
-					else
-						attempt = attempt + 1
-					end
-
-					return self:ScheduleTimer(function() self:OnLootOpened(autoLoot, attempt) end, attempt / 10)
-				end,
-				...
-			)
-
-		-- we made it through the loot slots (not rescheduled) so we can continue
-		-- to processing the loot table
-		if Util.Objects.IsNil(rescheduled) then
-			wipe(self.lootQueue)
-			if not InCombatLockdown() then
-				self:BuildLootTable()
-			else
-				AddOn:Print(L['cannot_start_loot_session_in_combat'])
-			end
+	if not self:ProcessLootSlots() then
+		if attempt < 5 then
+			self.lootOpenRetry = self:ScheduleTimer(function()
+				self.lootOpenRetry = nil
+				self:ReadOpenedLoot(attempt + 1)
+			end, attempt / 10)
+			return
 		end
+		AddOn:PrintWarning(L["some_loot_unavailable"])
+	end
+
+	wipe(self.lootQueue)
+	if InCombatLockdown() then
+		AddOn:Print(L["cannot_start_loot_session_in_combat"])
+	else
+		self:BuildLootTable()
 	end
 end
 
--- Fired when a player ceases looting a corpse.
--- Note that this will fire before the last CHAT_MSG_LOOT event for that loot.
-function ML:OnLootClosed(...)
-	if self:IsHandled() then
-		self.lootOpen = false
-	end
+-- LOOT_OPENED passes (autoLoot, isFromItem). Retry state is maintained by the timer.
+function ML:OnLootOpened()
+	if not self:IsHandled() then return end
+	self:CancelLootOpenRetry()
+	self.lootOpen = true
+	self:ReadOpenedLoot(1)
+end
+
+function ML:OnLootClosed()
+	self:CancelLootOpenRetry()
+	self.lootOpen = false
 end
 
 -- Fired when loot is removed from a corpse.
@@ -1161,64 +1140,43 @@ function ML:GetLootSlot(slot)
 	return self.lootSlots and self.lootSlots[slot] or nil
 end
 
---- @param onFailure function a function to be invoked should a loot slot be unhandled
---- @return table the value returned from 'onFailure' or nil if all loot slots are handled
-function ML:ProcessLootSlots(onFailure, ...)
-	local numItems = GetNumLootItems()
-	Logging:Debug("ProcessLootSlots(count=%d)", numItems)
-	if numItems > 0 then
-		-- iterate through the available items, tracking each individual loot slot
-		for slot = 1, numItems do
-			-- see if we have already added it, because of callbacks
-			local lootSlotInfo = self:GetLootSlot(slot)
-			local missing = (lootSlotInfo == nil and LootSlotHasItem(slot))
-			local itemChanged = (lootSlotInfo ~= nil and not AddOn.ItemIsItem(lootSlotInfo:GetItemLink(), GetLootSlotLink(slot)))
+function ML:ProcessLootSlots()
+	local complete = true
+	for slot = 1, GetNumLootItems() do
+		local slotInfo = self:GetLootSlot(slot)
+		local hasItem = LootSlotHasItem(slot)
+		local link = GetLootSlotLink(slot)
+		if slotInfo and (not AddOn.CanRead(link) or not link or not AddOn.ItemIsItem(slotInfo:GetItemLink(), link)) then
+			self.lootSlots[slot] = nil
+			slotInfo = nil
+		end
 
-			if missing or itemChanged then
-				Logging:Debug(
-				"ProcessLootSlots(slot=%d, missing=%s, itemChanged=%s): attempting to (re)add info for %s",
-					slot, tostring(missing), tostring(itemChanged), (missing and "<missing>" or tostring(lootSlotInfo.item))
-				)
-
-				if not self:AddLootSlot(slot, ...) then
-					Logging:Warn("ProcessLootSlots(slot=%d) : uncached item in loot table, invoking 'onFailure' (function) ...", slot)
-					return onFailure(...)
-				end
-			end
+		if not slotInfo and hasItem and not self:AddLootSlot(slot) then
+			complete = false
 		end
 	end
+	return complete
 end
 
 --- @param slot number the loot slot index
 --- @return boolean indicating if loot slot was handled (not necessarily added to loot slots, i.e. currency or blacklisted)
-function ML:AddLootSlot(slot, ...)
-	Logging:Debug("AddLootSlot(slot=%d)", slot)
-	-- https://wow.gamepedia.com/API_GetLootSlotInfo
+function ML:AddLootSlot(slot)
 	local texture, name, quantity, currencyId, quality = GetLootSlotInfo(slot)
-	if texture then
-		-- return's the link for item at specified slot
-		-- https://wow.gamepedia.com/API_GetLootSlotLink
-		local link = GetLootSlotLink(slot)
-		--[[
-		Logging:Trace(
-			"AddLootSlot(slot=%d) : link=%s, texture=%s, name=%s, quantity=%s, currencyId=%s, quality=%s",
-			slot, tostring(link), tostring(texture), tostring(name), tostring(quantity), tostring(currencyId), tostring(quality)
-		)
-		--]]
-		if currencyId then
-			Logging:Trace("AddLootSlot(slot=%d) : ignoring %s as it's currency", slot, tostring(link))
-		elseif not AddOn:IsItemBlacklisted(link) then
-			local lootSlotInfo = LootSlotInfo(slot, name, link, quantity, quality)
-			self.lootSlots[slot] = lootSlotInfo
-			Logging:Trace("AddLootSlot(slot=%d) : added %s to loot table",
-			              slot, function() return Util.Objects.ToString(lootSlotInfo) end
-			)
-		end
+	if not AddOn.CanRead(texture) or not texture or not AddOn.CanRead(currencyId) then return false end
+	if currencyId then return true end
 
-		return true
+	local link = GetLootSlotLink(slot)
+	if not AddOn.CanRead(link) or not link or not AddOn.CanRead(name)
+		or not AddOn.CanRead(quantity) or not AddOn.CanRead(quality) or quality == nil then
+		return false
 	end
 
-	return false
+	if not AddOn:IsItemBlacklisted(link) then
+		local guid = GetLootSourceInfo(slot)
+		if not AddOn:IsCreatureGUID(guid) then return false end
+		self.lootSlots[slot] = LootSlotInfo(slot, name, link, quantity, quality)
+	end
+	return true
 end
 
 function ML:UpdateLootSlots()
@@ -1239,8 +1197,9 @@ function ML:UpdateLootSlots()
 			if not ltEntry.awarded and not processedLootSessions[session] then
 				-- this will create a loot source for the entry's slot based upon the currently targeted source's loot
 				-- it may not necessarily be the same source, which we need to verify before updating anything
-				local source = CreatureLootSource.FromCurrent(slot)
-				if AddOn.ItemIsItem(item, ltEntry.item) and ltEntry:IsFromSource(source) then
+				if AddOn.CanRead(item) and AddOn.ItemIsItem(item, ltEntry.item)
+					and AddOn:IsCreatureGUID(GetLootSourceInfo(slot))
+					and ltEntry:IsFromSource(CreatureLootSource.FromCurrent(slot)) then
 					local changed, previousSlot = ltEntry:SetSlot(slot)
 					if changed then
 						Logging:Debug("UpdateLootSlots(session=%d) : item %s previously at slot=%d, now at slot=%d", session, ltEntry.item, previousSlot, slot)
@@ -1390,10 +1349,10 @@ function ML:GetLootTableForTransmit(overrideSent)
 end
 
 function ML:HookLootButton(slot)
-	local lootButton = getglobal("LootButton".. slot)
+	local lootButton = _G["LootButton".. slot]
 	-- ElvUI
-	if getglobal("ElvLootSlot".. slot) then
-		lootButton = getglobal("ElvLootSlot".. slot)
+	if _G["ElvLootSlot".. slot] then
+		lootButton = _G["ElvLootSlot".. slot]
 	end
 
 	local hooked = self:IsHooked(lootButton, "OnClick")
@@ -1413,7 +1372,7 @@ function ML:LootOnClick(button)
 
 	local slot
 
-	if getglobal("ElvLootFrame") then
+	if _G["ElvLootFrame"] then
 		slot = tonumber(button:GetID())
 	else
 		slot = tonumber(button.slot)
@@ -1455,7 +1414,7 @@ function ML:ShouldAddItem(item, quality)
 	-- item is not BOE or auto-adding of BOE is enabled
 	if item then
 		if self.db.profile.autoAdd and
-			(IsEquippableItem(item) or self.db.profile.autoAddNonEquipable) and
+			(C_Item.IsEquippableItem(item) or self.db.profile.autoAddNonEquipable) and
 			(quality and quality >= GetLootThreshold()) then
 			addItem = self.db.profile.autoAddBoe or not AddOn.IsItemBoe(item)
 		end
@@ -1539,25 +1498,17 @@ function ML:CanGiveLoot(item, slot, winner)
 			return false, AS.Failure.QualityBelowThreshold
 		end
 
-		local shortName = Ambiguate(winner, "short"):lower()
-		-- winner is not in the group
-		if not UnitInParty(shortName) and not UnitInRaid(shortName) then
-			return false, AS.Failure.NotInGroup
-		end
+		local unit = AddOn:FindGroupUnit(winner)
+		if not unit then return false, AS.Failure.NotInGroup end
 
-		-- winner is offline
-		if not UnitIsConnected(shortName) then
+		local connected = UnitIsConnected(unit)
+		if AddOn.CanRead(connected) and not connected then
 			return false, AS.Failure.Offline
 		end
 
 		-- ML leaves the instance during a session
 		if not IsInInstance() then
 			return false, AS.Failure.MLNotInInstance
-		end
-
-		-- winner not in the same instance as ML
-		if select(4, UnitPosition(Ambiguate(winner, "short"))) ~= select(4, UnitPosition("player")) then
-			return false, AS.Failure.OutOfInstance
 		end
 
 		local found = false
@@ -1569,8 +1520,8 @@ function ML:CanGiveLoot(item, slot, winner)
 		end
 
 		if not found then
-			local bindType = select(14, GetItemInfo(item))
-			if bindType ~= LE_ITEM_BIND_ON_ACQUIRE then
+			local bindType = select(14, C_Item.GetItemInfo(item))
+			if bindType ~= Enum.ItemBind.OnAcquire then
 				return false, AS.Failure.NotBop
 			else
 				return false, AS.Failure.NotMLCandidate
@@ -1584,14 +1535,14 @@ end
 
 -- Do we have free space in our bags to hold this item?
 function ML:HaveFreeSpaceForItem(item)
-	local itemFamily = GetItemFamily(item)
-	local equipSlot = select(4, GetItemInfoInstant(item))
+	local itemFamily = C_Item.GetItemFamily(item) or 0
+	local equipSlot = select(4, C_Item.GetItemInfoInstant(item))
 	if equipSlot == "INVTYPE_BAG" then
 		itemFamily = 0
 	end
 
 	for bag = BACKPACK_CONTAINER, NUM_BAG_SLOTS do
-		local freeSlots, bagFamily = AddOn.C_Container.GetContainerNumFreeSlots(bag)
+		local freeSlots, bagFamily = C_Container.GetContainerNumFreeSlots(bag)
 		if freeSlots and freeSlots > 0 and (bagFamily == 0 or bit.band(itemFamily, bagFamily) > 0) then
 			return true
 		end
@@ -2024,7 +1975,7 @@ function ML:ShouldAutoAward(item, quality)
 			return false
 		end
 
-		local isEquippable = IsEquippableItem(item)
+		local isEquippable = C_Item.IsEquippableItem(item)
 		Logging:Trace(
 			"IsEligibleItem(%d) : isEquippable=%s, autoAwardType=%s",
 			itemId, tostring(isEquippable), tostring(db.autoAwardType)

@@ -17,7 +17,7 @@ local Date = AddOn.Package('Models').Date
 local DateFormat = AddOn.Package('Models').DateFormat
 
 -- e.g. Player-4372-0232E2F9
-local GUIDPatternPremable, GUIDPatternRemainder = "Player%-", "%d?%d?%d?%d%-%x%x%x%x%x%x%x%x"
+local GUIDPatternPremable, GUIDPatternRemainder = "Player%-", "%d+%-%x%x%x%x%x%x%x%x"
 local GUIDPattern = GUIDPatternPremable .. GUIDPatternRemainder
 local cache
 
@@ -88,8 +88,14 @@ local function Get(guid)
 end
 
 local function GUID(name)
-    for guid, player in pairs(AddOn.db.global.cache.player) do
-        if Util.Strings.Equal(Ambiguate(player.name, "short"), name) or Util.Strings.Equal(player.name, name) then
+    for guid, player in pairs(AddOn.db.global.cache.player or {}) do
+        local matches
+        if RegionalUniqueNamesEnabled() then
+            matches = AddOn.UnitIsUnit(player.name, name)
+        else
+            matches = Util.Strings.Equal(Ambiguate(player.name, "short"), name) or Util.Strings.Equal(player.name, name)
+        end
+        if matches then
             return guid
         end
     end
@@ -101,9 +107,11 @@ function Player:initialize(guid, name, class, realm)
     self.guid = guid
     self.name = name and AddOn:UnitName(name) or nil
     self.class = class
+    self.timestamp = -1
+    if RegionalUniqueNamesEnabled() then return end
+
 	-- normalize the realm name in case it was passed in with spaces
     self.realm = realm and gsub(realm, " ", "")
-    self.timestamp = -1
 
 	if Util.Strings.IsSet(self.name) and Util.Strings.IsSet(self.realm) and not Util.Strings.EndsWith(self.name, self.realm) then
 		Logging:Warn("Player(%s, %s) : realm doesn't match name, updating to reflect specified realm", tostring(self.name), tostring(self.realm))
@@ -115,12 +123,13 @@ function Player:initialize(guid, name, class, realm)
 end
 
 function Player:IsValid()
-    return Util.Objects.IsSet(self.guid) and Util.Objects.IsSet(self.name) and Util.Objects.IsSet(self.class) and Util.Objects.IsSet(self.realm)
+    return Util.Objects.IsSet(self.guid) and Util.Objects.IsSet(self.name) and Util.Objects.IsSet(self.class)
+        and (RegionalUniqueNamesEnabled() or Util.Objects.IsSet(self.realm))
 end
 
 --- @return boolean indicating if player is 'Unknown'
 function Player:IsUNK()
-   return Util.Strings.Equal(self:GetShortName(), 'Unknown') or Util.Strings.Equal(Ambiguate(self:GetName(), "short"):lower(), _G.UNKNOWNOBJECT:lower())
+   return Util.Strings.Equal(self:GetShortName(), 'Unknown') or Util.Strings.Equal(self:GetShortName(), _G.UNKNOWNOBJECT)
 end
 
 function Player:GetName()
@@ -128,6 +137,7 @@ function Player:GetName()
 end
 
 function Player:GetShortName()
+    if RegionalUniqueNamesEnabled() then return AddOn.Ambiguate(self.name) end
     return Ambiguate(self.name, "short")
 end
 
@@ -173,7 +183,9 @@ function Player:__eq(o)
 end
 
 function Player.Available()
-    local guid = UnitGUID(Ambiguate("player", "short"))
+    local guid = UnitGUID("player")
+    if not AddOn.CanRead(guid) or not guid then return false end
+    if RegionalUniqueNamesEnabled() then return AddOn:UnitName("player") ~= nil end
     local _, _, _, _, _, name = GetPlayerInfoByGUID(guid)
     return Util.Objects.IsSet(name)
 end
@@ -190,6 +202,16 @@ function Player.Create(guid, info)
     -- the client has encountered the queried GUID.
     -- localizedClass, englishClass, localizedRace, englishRace, sex, name, realm
     local _, class, _, _, _, name, realm = GetPlayerInfoByGUID(guid)
+    if not AddOn.CanRead(name) then name = nil end
+    if not AddOn.CanRead(class) then class = nil end
+    if RegionalUniqueNamesEnabled() then
+        name = info and info.name or name
+        class = info and (info.classTag or info.class) or class
+        if Util.Strings.IsEmpty(name) then return nil end
+        local player = Player(guid, name, class)
+        if player:IsValid() then Put(player) end
+        return player
+    end
     --Logging:Debug("Create(%s) : info query -> class=%s, name=%s, realm=%s", guid, tostring(class), tostring(name), tostring(realm))
 
     -- if the name is not set, means the query did not complete. likely because the player was not
@@ -225,24 +247,40 @@ function Player:Get(input)
     local guid, info
     --Logging:Trace("Get(%s)", tostring(input))
 
+    if not AddOn.CanRead(input) then return nil end
     if Util.Strings.IsSet(input) then
         guid = Player.ParseGUID(input)
         --Logging:Trace("Get(%s) : guid=%s", tostring(input), tostring(guid))
 
         if Util.Objects.IsNil(guid) then
-	        local name = Ambiguate(input, "short")
-            -- For players: Player-[server ID]-[player UID] (Example: "Player-976-0002FD64")
-            guid = UnitGUID(name)
+            local regional = RegionalUniqueNamesEnabled()
+            local name, unit
+            if regional then
+                name = AddOn:UnitName(input)
+                if not name then return nil end
+                unit = AddOn:FindGroupUnit(name)
+            else
+                name = Ambiguate(input, "short")
+                unit = name
+            end
+            if unit then
+                guid = UnitGUID(unit)
+                if not AddOn.CanRead(guid) then guid = nil end
+                if guid and regional then
+                    local _, class = UnitClass(unit)
+                    info = {name = AddOn:UnitName(unit), class = AddOn.CanRead(class) and class or nil}
+                end
+            end
             --Logging:Trace("Get(%s)[UnitGUID] : name=%s / guid=%s", tostring(input), tostring(name), tostring(guid))
             -- GUID(s) are only available for people we're grouped with
             -- so attempt a few other approaches if not available
             --
             -- via existing cached players
             if Util.Strings.IsEmpty(guid) then
-                guid = GUID(name)
+                guid = name and GUID(name) or nil
 	            --Logging:Trace("Get(%s)[GUID] : name=%s / guid=%s", tostring(input), tostring(name), tostring(guid))
                 -- last attempt is try via the guild
-                if Util.Strings.IsEmpty(guid) then
+                if name and Util.Strings.IsEmpty(guid) then
                     -- fully qualify the name for guild query
                     info = GuildStorage:GetMember(AddOn:UnitName(name))
                     if info then guid = info.guid end
@@ -261,6 +299,12 @@ function Player:Get(input)
                     class = c,
                 }
             end
+        elseif RegionalUniqueNamesEnabled() then
+            local unit = UnitTokenFromGUID(guid)
+            if AddOn.CanRead(unit) and unit then
+                local _, class = UnitClass(unit)
+                info = {name = AddOn:UnitName(unit), class = AddOn.CanRead(class) and class or nil}
+            end
         end
     else
         error(format("'%s' (%s) is an invalid player", Util.Objects.ToString(input), type(input)), 2)
@@ -272,7 +316,11 @@ function Player:Get(input)
         Logging:Warn("Get(%s) : unable to determine GUID", tostring(input))
     end
 
-    return Get(guid) or Player.Create(guid, info)
+    local cached = Get(guid)
+    if cached and (not info or not RegionalUniqueNamesEnabled() or AddOn.UnitIsUnit(info.name, cached.name)) then
+        return cached
+    end
+    return Player.Create(guid, info)
 end
 
 --- @return Models.Player
@@ -317,7 +365,9 @@ function Player.IsUnknown(p)
 end
 
 function Player.Unknown(guid)
-    return Player(Player.ParseGUID(guid), 'Unknown', 'DEATHKNIGHT', select(2, UnitFullName("player")))
+    local realm
+    if not RegionalUniqueNamesEnabled() then realm = select(2, UnitFullName("player")) end
+    return Player(Player.ParseGUID(guid), 'Unknown', 'DEATHKNIGHT', realm)
 end
 
 function Player.ToggleCache()

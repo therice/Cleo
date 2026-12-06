@@ -1,6 +1,5 @@
---[[ $Id: CallbackHandler-1.0.lua 25 2022-12-12 15:02:36Z nevcairiel $ ]]
+--[[ $Id: CallbackHandler-1.0.lua 1298 2022-12-12 15:10:10Z nevcairiel $ ]]
 local MAJOR, MINOR = "CallbackHandler-1.0", 8
---- @class CallbackHandler
 local CallbackHandler = LibStub:NewLibrary(MAJOR, MINOR)
 
 if not CallbackHandler then return end -- No upgrade needed
@@ -125,7 +124,7 @@ function CallbackHandler.New(_self, target, RegisterName, UnregisterName, Unregi
 
 
 		if events[eventname][self] or registry.recurse<1 then
-			-- if registry.recurse<1 then
+		-- if registry.recurse<1 then
 			-- we're overwriting an existing entry, or not currently recursing. just set it.
 			events[eventname][self] = regfunc
 			-- fire OnUsed callback?

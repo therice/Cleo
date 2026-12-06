@@ -36,7 +36,7 @@ function RaidRosterRecord:initialize(instant)
 end
 
 function RaidRosterRecord:GetInstanceName()
-	return LibEncounter:GetMapName(self.instanceId) or "N/A"
+	return self.instanceName or LibEncounter:GetMapName(self.instanceId) or "N/A"
 end
 
 function RaidRosterRecord:GetEncounterName()
@@ -73,6 +73,7 @@ function RaidRosterRecord.For(encounter)
 
 	if encounter then
 		roster.instanceId = encounter.instanceId
+		roster.instanceName = encounter.instanceName
 		roster.encounterId = encounter.id
 		roster.encounterName = encounter.name
 		roster.encounterDifficultyId = encounter.difficultyId
@@ -260,6 +261,7 @@ function RaidStatistics:initialize()
 	--- extra stuff in case encounter cannot be looked up from id
 	--- @type table<number, string>
 	self.encountersAppendix = {}
+	self.instanceNames = {}
 end
 
 --- @param record Models.Audit.RaidRosterRecord
@@ -267,6 +269,7 @@ function RaidStatistics:_AddRaidIfNotPresent(record)
 	if record then
 		local instanceId, encounterId, success, ts =
 			record.instanceId, record.encounterId, record.success, record.timestamp
+		if record.instanceName then self.instanceNames[instanceId] = record.instanceName end
 		-- each raid has an instance id, which is key for occurrences
 		if Util.Objects.IsNil(self.raids[instanceId])then
 			self.raids[instanceId] = {}
@@ -400,7 +403,8 @@ function RaidStatistics:GetTotals(intervalInDays)
 
 
 	for instance, encounters in pairs(raids) do
-		local instanceStats= NewStats()
+		local instanceStats = NewStats()
+		instanceStats.name = self.instanceNames[instance]
 		stats.instances[instance] = instanceStats
 		stats.instances[instance]['encounters'] = {}
 

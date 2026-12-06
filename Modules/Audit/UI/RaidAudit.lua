@@ -671,8 +671,8 @@ function RaidStatsTab:BuildData(intervalInDays)
 	local row, instanceData, encounterData, raidStats = 1, {}, {}, RA:GetRaidStatistics(intervalInDays)
 
 	local function AddRow(instanceId, encounterId, stats)
-		local instanceName, encounterName =
-			LibEncounter:GetMapName(instanceId), (encounterId and stats.name or L["all"])
+		local instanceName = raidStats.instances[instanceId].name or LibEncounter:GetMapName(instanceId)
+		local encounterName = encounterId and stats.name or L["all"]
 
 		if instanceName and not Util.Tables.ContainsKey(instanceData, instanceName) then
 			instanceData[instanceName] = {instanceName, instanceId = instanceId}

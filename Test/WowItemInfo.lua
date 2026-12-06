@@ -1,9 +1,9 @@
--- https://wowwiki.fandom.com/wiki/API_GetItemInfo
+-- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/ItemDocumentation.lua
 -- https://wowwiki.fandom.com/wiki/ItemString
 --
 -- itemName, itemLink, itemRarity, itemLevel, itemMinLevel, itemType, itemSubType, itemStackCount,
 -- itemEquipLoc, itemIcon, itemSellPrice, typeId, subTypeId, bindType, expacID, itemSetID
--- isCraftingReagent
+-- isCraftingReagent, itemDescription
 --
 -- itemLink - e.g. |cFFFFFFFF|Hitem:12345::::::::::::::::::|h[Item Name]|h|r
 -- itemType : Localized name of the item’s class/type.
@@ -37,7 +37,8 @@ local Items = {
         1, --bindType
         3, --expacID (https://wowpedia.fandom.com/wiki/LE_EXPANSION)
         nil, --setID
-        false --isCraftingReagent
+        false, --isCraftingReagent
+        "" --itemDescription
     },
     [21232] = {
         'Imperial Qiraji Armaments',
@@ -86,24 +87,26 @@ local function ItemInfo(item)
     return id, Items[id] or {}
 end
 
-_G.GetItemInfo = function(item)
+function C_Item.GetItemInfo(item)
     local id, info = ItemInfo(item)
-    -- print(tostring(item) .. ' -> ' .. tostring(id))
-    if info and #info > 0 then
-        return unpack(info)
+    if not id or id <= 0 then
+        return
+    end
+    if #info > 0 then
+        return unpack(info, 1, 18)
     else
         local itemName = "ItemName" .. id
         return itemName, "|cffa335ee|Hitem:" .. id .. format(":::::::::::::::::|h[%s]|h|r", itemName),
-                4, 70, 60,  "Weapon", 'One-Handed Swords', 1, "INVTYPE_WEAPON", 0, 0, 2, 7, nil --[[ bindType --]], 3, nil, false
+                4, 70, 60,  "Weapon", 'One-Handed Swords', 1, "INVTYPE_WEAPON", 0, 0, 2, 7, nil --[[ bindType --]], 3, nil, false, ""
     end
 end
 
 -- itemID, itemType, itemSubType, itemEquipLoc, icon, itemClassID, itemSubClassID
 -- GetItemInfoInstant(itemID or "itemString" or "itemName" or "itemLink")
 -- https://wow.gamepedia.com/API_GetItemInfoInstant
-_G.GetItemInfoInstant = function(item)
+function C_Item.GetItemInfoInstant(item)
     local id, info = ItemInfo(item)
-    if id > 0 then
+    if id and id > 0 then
         return id,
         info and info[6] or nil,
         info and info[7] or nil,

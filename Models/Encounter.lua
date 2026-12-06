@@ -36,9 +36,10 @@ function Encounter:initialize(...)
     --      instanceID, instanceGroupSize, LfgDungeonID = GetInstanceInfo()
     --
     -- only set the instance id if there is an encounter id
-    if self.id then
-        local _, _, _, _, _, _, _, instanceId = GetInstanceInfo()
-        self.instanceId = tonumber(instanceId)
+    if self.id and self.id ~= 0 then
+        local instanceName, _, _, _, _, _, _, instanceId = GetInstanceInfo()
+        if AddOn.CanRead(instanceName) then self.instanceName = instanceName end
+        if AddOn.CanRead(instanceId) then self.instanceId = tonumber(instanceId) end
     end
 end
 

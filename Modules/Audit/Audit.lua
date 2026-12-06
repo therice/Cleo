@@ -13,7 +13,7 @@ local Audit = AddOn:NewModule("Audit")
 
 function Audit:OnEnable()
 	Logging:Debug("OnEnable(%s)", self:GetName())
-	AddOn.Timer.Schedule(function() AddOn.Timer.After(5, function() self:AutoPurge() end) end)
+	C_Timer.After(0, function() C_Timer.After(5, function() self:AutoPurge() end) end)
 end
 
 function Audit:EnableOnStartup()

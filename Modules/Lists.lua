@@ -71,7 +71,7 @@ function Lists:OnEnable()
 	self:SubscribeToComms()
 	self:RegisterMessage(C.Messages.ModeChanged, "OnModeChange")
 	self:RegisterMessage(C.Messages.ResourceRequestCompleted, "OnResourceRequestCompleted")
-	AddOn.Timer.Schedule(function() AddOn.Timer.After(3, function() self:ValidateConfigurations() end) end)
+	C_Timer.After(0, function() C_Timer.After(3, function() self:ValidateConfigurations() end) end)
 end
 
 function Lists:OnDisable()

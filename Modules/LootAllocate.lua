@@ -530,7 +530,7 @@ function LA:OnRollsReceived(session, rolls)
 
 	Util.Tables.Sort(candidates, function(c1, c2) return c1 > c2  end)
 
-	for _, roll in pairs(rolls) do
+	for _, roll in ipairs(rolls) do
 		local candidate = tremove(candidates)
 		if not candidate then
 			break

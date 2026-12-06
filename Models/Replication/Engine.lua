@@ -252,7 +252,7 @@ function Replica:LocalMemberUpdated(localOrigin)
 			if AddOn._IsTestContext() then
 				self:StartElection()
 			else
-				AddOn.Timer.After(2, function() self:StartElection() end)
+				C_Timer.After(2, function() self:StartElection() end)
 			end
 		end
 	end
@@ -802,7 +802,7 @@ function Engine:QueryPeers(processor)
 
 	if Util.Objects.IsFunction(processor) then
 		-- 5 seconds should be sufficient to get responses from peers via PeerQuery
-		AddOn.Timer.After(
+		C_Timer.After(
 			5,
 			function()
 				processor(self.peers)

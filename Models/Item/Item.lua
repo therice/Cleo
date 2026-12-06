@@ -25,9 +25,9 @@ Example Item(s) via GetItemInfo
     equipLoc = INVTYPE_CHEST,
     subType = Leather,
     texture = 132635,
-    typeId = 4, -- LE_ITEM_CLASS_ARMOR
-    subTypeId = 2, -- LE_ITEM_ARMOR_LEATHER
-    bindType=  1 -- 0 - none; 1 - on pickup; 2 - on equip (LE_ITEM_BIND_ON_EQUIP); 3 - on use; 4 - quest
+    typeId = 4, -- Enum.ItemClass.Armor
+    subTypeId = 2, -- Enum.ItemArmorSubclass.Leather
+    bindType=  1 -- 0 - none; 1 - on pickup; 2 - on equip (Enum.ItemBind.OnEquip); 3 - on use; 4 - quest
     classes = 4294967295,
 },
 {
@@ -73,7 +73,7 @@ local function ItemQuery(item, callback)
 
 	local function Query()
 		local name, link, rarity, ilvl, _, type, subType, _, equipLoc, texture, _, typeId, subTypeId, bindType =
-			GetItemInfo(item)
+			C_Item.GetItemInfo(item)
 
 		if name then
 			local id = link and ItemUtil:ItemLinkToId(link)
@@ -137,7 +137,7 @@ end
 
 --- @return boolean
 function Item:IsBoe()
-	return self.bindType == LE_ITEM_BIND_ON_EQUIP
+	return self.bindType == Enum.ItemBind.OnEquip
 end
 
 --- @return boolean
@@ -175,7 +175,7 @@ function Item:GetEquipmentLocation()
 			if items and Util.Tables.Count(items) > 0 then
 				--Logging:Debug("GetEquipmentLocation(%s) : using token based equipment location", tostring(self.equipLoc))
 				-- they will all have the same equipment location, just grab the 1st one
-				local _, _, _, equipLoc = GetItemInfoInstant(items[1])
+				local _, _, _, equipLoc = C_Item.GetItemInfoInstant(items[1])
 				return equipLoc
 			end
 		end
@@ -202,23 +202,23 @@ end
 
 --- @return string
 function Item:GetTypeText()
-	if Util.Strings.IsSet(self.equipLoc) and getglobal(self.equipLoc) then
+	if Util.Strings.IsSet(self.equipLoc) and _G[self.equipLoc] then
 		local typeId = self.typeId
 		local subTypeId = self.subTypeId
 		if self.equipLoc ~= "INVTYPE_CLOAK" and
 			(
-				not (typeId == LE_ITEM_CLASS_MISCELLANEOUS and subTypeId == LE_ITEM_MISCELLANEOUS_JUNK) and
-				not (typeId == LE_ITEM_CLASS_ARMOR and subTypeId == LE_ITEM_ARMOR_GENERIC) and
-				not (typeId == LE_ITEM_CLASS_WEAPON and subTypeId == LE_ITEM_WEAPON_GENERIC)
+				not (typeId == Enum.ItemClass.Miscellaneous and subTypeId == Enum.ItemMiscellaneousSubclass.Junk) and
+				not (typeId == Enum.ItemClass.Armor and subTypeId == Enum.ItemArmorSubclass.Generic) and
+				not (typeId == Enum.ItemClass.Weapon and subTypeId == Enum.ItemWeaponSubclass.Generic)
 			) then
-			return getglobal(self.equipLoc) .. (self.subType and (", " .. self.subType) or "")
+			return _G[self.equipLoc] .. (self.subType and (", " .. self.subType) or "")
 		else
-			return getglobal(self.equipLoc)
+			return _G[self.equipLoc]
 		end
 	elseif ItemUtil:IsTokenBasedItem(self.id) then
 		local equipLocs = {}
 		for _, equipLoc in pairs(ItemUtil:GetTokenBasedItemLocations(self.id)) do
-			Util.Tables.Push(equipLocs, getglobal(Util.Strings.Upper(equipLoc)))
+			Util.Tables.Push(equipLocs, _G[Util.Strings.Upper(equipLoc)])
 		end
 		return Util.Tables.Concat(Util.Tables.Unique(equipLocs), ",")
 	else

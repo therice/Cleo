@@ -15,8 +15,6 @@ local Mode = Util.Memoize.Memoize(function() return AddOn.ImportPackage('Core').
 local Player = AddOn.ImportPackage('Models').Player
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
--- handles to globals
-local SendChatMessage = _G.SendChatMessage
 
 --- @class VersionCheck
 local VersionCheck = AddOn:NewModule("VersionCheck", "AceTimer-3.0")
@@ -30,7 +28,7 @@ function VersionCheck:OnInitialize()
 	self.transientCommSubscriptions = {}
 	self.Send = Comm():GetSender(C.CommPrefixes.Version)
 
-	AddOn.Timer.Schedule(function() AddOn:ScheduleTimer(function() if IsInGuild() then self:SendGuildVersionPing() end end, 10) end)
+	C_Timer.After(0, function() AddOn:ScheduleTimer(function() if IsInGuild() then self:SendGuildVersionPing() end end, 10) end)
 end
 
 function VersionCheck:OnEnable()
@@ -56,7 +54,7 @@ function VersionCheck:Query(target)
 	self:ClearEntries()
 
 	if Util.Strings.Equal(C.guild, target) then
-		GuildRoster()
+		C_GuildInfo.GuildRoster()
 		for i = 1, GetNumGuildMembers() do
 			local name, _, _,_,_,_,_,_, online,_, class = GetGuildRosterInfo(i)
 			if Util.Objects.IsSet(name) and online then
@@ -255,7 +253,7 @@ function VersionCheck:DisplayOutOfDateClients()
 			end
 		end
 	elseif IsInGuild() then
-		GuildRoster()
+		C_GuildInfo.GuildRoster()
 		for i = 1, GetNumGuildMembers() do
 			local name, _, _,_,_,_,_,_, online = GetGuildRosterInfo(i)
 			if Util.Objects.IsSet(name) and online and not AddOn.UnitIsUnit(name, C.player) and not versions[name] then
@@ -278,7 +276,7 @@ function VersionCheck:NotifyIfNotInstalled(player)
 		player = AddOn:UnitName(player)
 		local versions = VersionCheck.Versions()
 		if Util.Objects.IsSet(versions) and not versions[player] then
-			SendChatMessage(L["whisper_not_installed"], C.Channels.Whisper, nil, player)
+			C_ChatInfo.SendChatMessage(L["whisper_not_installed"], C.Channels.Whisper, nil, player)
 		end
 	end
 end

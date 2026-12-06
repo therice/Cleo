@@ -40,6 +40,15 @@ function AddOn:IsInNonInstance()
     end
 end
 
+function AddOn.CanRead(value)
+    return not _G.issecretvalue or not _G.issecretvalue(value)
+end
+
+local function RegionalPlayerName(name)
+    if not AddOn.CanRead(name) or Util.Strings.IsEmpty(name) then return nil end
+    return (name:match("^([^-]+)") or name):match("^%s*(.-)%s*$")
+end
+
 ---
 --- https://warcraft.wiki.gg/wiki/API_Ambiguate
 ---
@@ -58,7 +67,11 @@ end
 --- @param name string|Models.Player the player name
 --- @return string the player's name with the realm stripped if on same realm, otherwise it will have realm included
 function AddOn.Ambiguate(name)
+    if not AddOn.CanRead(name) then return nil end
     if Util.Objects.IsTable(name) then name = name.name end
+    if RegionalUniqueNamesEnabled() then
+        return RegionalPlayerName(name)
+    end
     if Util.Objects.IsEmpty(name) then error("name not specified") end
 
 	local ambiguated = Ambiguate(name, "none")
@@ -72,8 +85,23 @@ end
 -- @param u Any unit, except those that include '-' like "name-target".
 -- @return Titlecased "unitName-realmName"
 function AddOn:UnitName(u)
+    if not AddOn.CanRead(u) or Util.Strings.IsEmpty(u) then return nil end
+    if RegionalUniqueNamesEnabled() then
+        local name, surname = UnitNameUnmodified(u)
+        if not self.CanRead(name) or not self.CanRead(surname) then return nil end
+        if Util.Strings.IsSet(name) and name ~= _G.UNKNOWNOBJECT then
+            if Util.Strings.IsSet(surname) and not name:find(" ", 1, true) then
+                name = name .. " " .. surname
+            end
+            return RegionalPlayerName(name)
+        end
+        if u == C.player or u == "NPC" or u:match("^raid%d+$") or u:match("^party%d+$") then
+            return nil
+        end
+        return RegionalPlayerName(u)
+    end
+
     Logging:Trace("UnitName(%s)", tostring(u))
-    if Util.Objects.IsEmpty(u) then return nil end
 
     local function qualify(name, realm)
         --Logging:Debug("UnitName.qualify(%s, %s)", tostring(name), tostring(realm))
@@ -142,9 +170,15 @@ end
 -- Blizz UnitIsUnit() doesn't know how to compare unit-realm with unit.
 -- Seems to be because unit-realm isn't a valid unit id.
 function AddOn.UnitIsUnit(unit1, unit2)
+    if not AddOn.CanRead(unit1) or not AddOn.CanRead(unit2) then return false end
     if Util.Objects.IsTable(unit1) then unit1 = unit1.name end
     if Util.Objects.IsTable(unit2) then unit2 = unit2.name end
     if not unit1 or not unit2 then return false end
+
+    if RegionalUniqueNamesEnabled() then
+        local first, second = AddOn:UnitName(unit1), AddOn:UnitName(unit2)
+        return first ~= nil and second ~= nil and Util.Utf8.Utf8Lower(first) == Util.Utf8.Utf8Lower(second)
+    end
 
     -- Remove realm names, if any
     if strfind(unit1, "-", nil, true) ~= nil then
@@ -160,10 +194,30 @@ function AddOn.UnitIsUnit(unit1, unit2)
     return UnitIsUnit(unit1:lower(), unit2:lower())
 end
 
+function AddOn:FindGroupUnit(name)
+    if self.UnitIsUnit(name, C.player) then return C.player end
+    local inRaid = IsInRaid()
+    local prefix = inRaid and "raid" or "party"
+    local count = GetNumGroupMembers() - (inRaid and 0 or 1)
+    for index = 1, count do
+        local unit = prefix .. index
+        if self.UnitIsUnit(name, unit) then return unit end
+    end
+end
+
 function AddOn:UnitClass(name)
     local player = Player:Get(name)
     if player and Util.Strings.IsSet(player.class) then return player.class end
-    return select(2, UnitClass(Ambiguate(name, "short")))
+    local unit
+    if RegionalUniqueNamesEnabled() then
+        unit = self:FindGroupUnit(name)
+    else
+        unit = Ambiguate(name, "short")
+    end
+    if unit then
+        local _, class = UnitClass(unit)
+        if self.CanRead(class) then return class end
+    end
 end
 
 --- The link of same item generated from different players, or if two links are generated between player spec switch, are NOT the same
@@ -231,7 +285,7 @@ local GUIDPreamble = "^%a+%-.*"
 
 --- @return boolean true if the passed string is a GUID, otherwise false
 function AddOn:IsGUID(guid)
-    if Util.Strings.IsEmpty(guid) then
+    if not AddOn.CanRead(guid) or Util.Strings.IsEmpty(guid) then
         return false
     end
 
@@ -247,7 +301,8 @@ function AddOn:GetGUIDType(guid)
     return nil
 end
 
-local CreatureGUIDPattern = "Creature%-0%-%d+-%d+-%d+-%d+%-%x%x%x%x%x%x%x%x%x%x"
+-- Forever obfuscates the server and spawn portions. Only the creature ID is interpreted.
+local CreatureGUIDPattern = "^Creature%-0%-[^%-]+%-%d+%-%d+%-%d+%-[^%-]+$"
 local PetGUIDPattern= CreatureGUIDPattern:gsub("Creature", "Pet")
 local GameObjectGUIDPattern= CreatureGUIDPattern:gsub("Creature", "GameObject")
 local VehicleGUIDPattern= CreatureGUIDPattern:gsub("Creature", "Vehicle")
@@ -262,7 +317,7 @@ local VehicleGUIDPattern= CreatureGUIDPattern:gsub("Creature", "Vehicle")
 --- where unitType is one of "Creature", "Pet", "GameObject", "Vehicle"
 ---
 function AddOn:IsCreatureGUID(guid)
-    if Util.Strings.IsEmpty(guid) then
+    if not AddOn.CanRead(guid) or Util.Strings.IsEmpty(guid) then
         return false
     end
 
@@ -328,7 +383,7 @@ local BlacklistedItemClasses = {
 
 function AddOn:IsItemBlacklisted(item)
     if not item then return false end
-    local _, _, _, _, _, itemClassId, itemsubClassId = GetItemInfoInstant(item)
+    local _, _, _, _, _, itemClassId, itemsubClassId = C_Item.GetItemInfoInstant(item)
     if not (itemClassId and itemsubClassId) then return false end
     if BlacklistedItemClasses[itemClassId] then
         if  BlacklistedItemClasses[itemClassId].all or
@@ -341,15 +396,15 @@ end
 
 function AddOn.IsItemBindType(item, bindType)
     if not item then return false end
-    return select(14, GetItemInfo(item)) == bindType
+    return select(14, C_Item.GetItemInfo(item)) == bindType
 end
 
 function AddOn.IsItemBoe(item)
-    return AddOn.IsItemBindType(item, LE_ITEM_BIND_ON_EQUIP)
+    return AddOn.IsItemBindType(item, Enum.ItemBind.OnEquip)
 end
 
 function AddOn.IsItemBop(item)
-    return AddOn.IsItemBindType(item, LE_ITEM_BIND_ON_ACQUIRE)
+    return AddOn.IsItemBindType(item, Enum.ItemBind.OnAcquire)
 end
 
 local IGNORED_ITEM_SLOTS = {INVSLOT_BODY, INVSLOT_TABARD}
@@ -364,23 +419,14 @@ local function GetAverageItemLevel()
     return avgItemLevelEquipped
 end
 
-local enchanting_localized_name
+local EnchantingSkillLineID = 333
+
 --- @return boolean, number, number
 function AddOn:GetPlayerInfo()
     Logging:Trace("GetPlayerInfo()")
-    if not enchanting_localized_name then
-        enchanting_localized_name = GetSpellInfo(7411)
-    end
-
-    local enchanter, enchanterLvl = false, 0
-    for i = 1, GetNumSkillLines() do
-        -- Cycle through all lines under "Skill" tab on char
-        local skillName, _, _, skillRank  = GetSkillLineInfo(i)
-        if Util.Strings.Equal(skillName, enchanting_localized_name) then
-            enchanter, enchanterLvl = true, skillRank
-            break
-        end
-    end
+    local skill = C_SkillInfo.GetSkillLineInfoByID(EnchantingSkillLineID)
+    local enchanterLvl = skill and skill.rank or 0
+    local enchanter = enchanterLvl > 0
 
     local avgItemLevel = GetAverageItemLevel()
     return enchanter, enchanterLvl, avgItemLevel
@@ -394,7 +440,7 @@ function AddOn:UpdatePlayerGear(startSlot, endSlot)
         if not IsIgnoredItemSlot(i) then
             local link = GetInventoryItemLink("player", i)
             if link then
-                local name = GetItemInfo(link)
+                local name = C_Item.GetItemInfo(link)
                 if name then
                     self.playerData.gear[i] = link
                 else
@@ -431,25 +477,25 @@ function AddOn:GetPlayersGear(link, equipLoc, current)
             local items = {true, true}
             -- at most two equipment slots
             for i = 1, 2 do
-                items[i] = GetInventoryItemLink(C.player, GetInventorySlotInfo(equipLocs[i]))
+                items[i] = GetInventoryItemLink(C.player, C_PaperDollInfo.GetInventorySlotInfo(equipLocs[i]))
             end
             return unpack(items)
         elseif equipLocs[1] == "Weapon" then
-            return GetInventoryItemLink(C.player, GetInventorySlotInfo("MainHandSlot")), GetInventoryItemLink(C.player, GetInventorySlotInfo("SecondaryHandSlot"))
+            return GetInventoryItemLink(C.player, C_PaperDollInfo.GetInventorySlotInfo("MainHandSlot")), GetInventoryItemLink(C.player, C_PaperDollInfo.GetInventorySlotInfo("SecondaryHandSlot"))
         else
-            return GetInventoryItemLink(C.player, GetInventorySlotInfo(equipLocs[1]))
+            return GetInventoryItemLink(C.player, C_PaperDollInfo.GetInventorySlotInfo(equipLocs[1]))
         end
     end
 
     local gearSlots = ItemUtil:GetGearSlots(equipLoc)
     if not gearSlots then return nil, nil end
     -- index 1 will always have a value if returned
-    local item1, item2 = GetInventoryItemLink(C.player, GetInventorySlotInfo(gearSlots[1])), nil
+    local item1, item2 = GetInventoryItemLink(C.player, C_PaperDollInfo.GetInventorySlotInfo(gearSlots[1])), nil
     if not item1 and gearSlots['or'] then
-        item1 = GetInventoryItemLink(C.player, GetInventorySlotInfo(gearSlots['or']))
+        item1 = GetInventoryItemLink(C.player, C_PaperDollInfo.GetInventorySlotInfo(gearSlots['or']))
     end
     if gearSlots[2] then
-        item2 = GetInventoryItemLink(C.player, GetInventorySlotInfo(gearSlots[2]))
+        item2 = GetInventoryItemLink(C.player, C_PaperDollInfo.GetInventorySlotInfo(gearSlots[2]))
     end
     return item1, item2
 end
@@ -457,7 +503,7 @@ end
 
 function AddOn:GetItemLevelDifference(item, g1, g2)
     if not g1 and g2 then error("You can't provide g2 without g1 in GetItemLevelDifference()") end
-    local _, link, _, ilvl, _, _, _, _, equipLoc = GetItemInfo(item)
+    local _, link, _, ilvl, _, _, _, _, equipLoc = C_Item.GetItemInfo(item)
     if not g1 then
         g1, g2 = self:GetPlayersGear(link, equipLoc, self.playerData.gear)
     end
@@ -466,16 +512,16 @@ function AddOn:GetItemLevelDifference(item, g1, g2)
     if Util.Objects.In(equipLoc, "INVTYPE_TRINKET", "INVTYPE_FINGER") then
         local itemId = ItemUtil:ItemLinkToId(link)
         if itemId == ItemUtil:ItemLinkToId(g1) then
-            local ilvl1 = select(4, GetItemInfo(g1))
+            local ilvl1 = select(4, C_Item.GetItemInfo(g1))
             return ilvl - ilvl1
         elseif g2 and itemId == ItemUtil:ItemLinkToId(g2) then
-            local ilvl2 = select(4, GetItemInfo(g2))
+            local ilvl2 = select(4, C_Item.GetItemInfo(g2))
             return ilvl - ilvl2
         end
     end
 
     local diff = 0
-    local g1diff, g2diff = g1 and select(4, GetItemInfo(g1)), g2 and select(4, GetItemInfo(g2))
+    local g1diff, g2diff = g1 and select(4, C_Item.GetItemInfo(g1)), g2 and select(4, C_Item.GetItemInfo(g2))
     if g1diff and g2diff then
         diff = g1diff >= g2diff and ilvl - g2diff or ilvl - g1diff
     elseif g1diff then
@@ -512,7 +558,7 @@ local GuildRanks = Util.Memoize.Memoize(
     function()
         local ranks = {}
         if IsInGuild() then
-            GuildRoster()
+            C_GuildInfo.GuildRoster()
             for i = 1, GuildControlGetNumRanks() do
                 ranks[GuildControlGetRankName(i)] = i
             end
@@ -580,25 +626,6 @@ function AddOn:PrintError(msg)
     AddOn:Print(format(L["error_x"], msg))
 end
 
----
---- Based upon which usage/implementation of GetContainerItemInfo which is supported, normalizes the return
---- type to be unpacked attributes
----
---- @see AddOn.C_Container
---- @see GetContainerItemInfo
---- @see C_Container.GetContainerItemInfo
-function AddOn:GetContainerItemInfo(bag, slot)
-    local result = { AddOn.C_Container.GetContainerItemInfo(bag, slot) }
-    if Util.Objects.IsTable(result[1])  then
-        local info = result[1]
-        return info.iconFileID, info.stackCount, info.isLocked, info.quality, info.isReadable, info.hasLoot,
-                info.hyperlink, info.isFiltered, info.hasNoValue, info.itemID, info.isBound
-
-    else
-        return unpack(result)
-    end
-end
-
 local TooltipFrameNameFormat = AddOn.TooltipFrame:GetName().."TextLeft%d"
 local TradeTimeRemainingPattern = BIND_TRADE_TIME_REMAINING:gsub("%%s", ".*")
 
@@ -632,7 +659,7 @@ end
 function AddOn:GetTooltipItemTradeTimeRemaining(tooltip)
     local text, isBound = nil, false
     for i = 1, tooltip:NumLines() or 0 do
-        local line = getglobal(TooltipFrameNameFormat:format(i))
+        local line = _G[TooltipFrameNameFormat:format(i)]
         if line and line.GetText then
             text = line:GetText() or ""
             --Logging:Trace("GetTooltipItemTradeTimeRemaining() : Text=%s", text)
@@ -692,21 +719,14 @@ function AddOn:GetInventoryItemTradeTimeRemaining(bag, slot)
         end
     )
 
-    -- in test mode, return a random amount
-    if self:TestModeEnabled() then
-        local quality = select(4, self:GetContainerItemInfo(bag, slot))
-        -- only do for epic and legendary items
-        if Util.Objects.In(quality, 4, 5) then
-            timeRemainingInSecs = random(1800, 7200)
-        end
-    end
-
-    -- if specific items are being tested, return a random amount
-    if self.Testing.LootLedger.TradeTimes:HasItems() then
-        local itemId = select(10, self:GetContainerItemInfo(bag, slot))
-        itemId = tonumber(itemId)
-
-        if self.Testing.LootLedger.TradeTimes:ContainsItem(itemId) then
+    -- Simulate a trade window during testing for high-quality or explicitly selected items.
+    local testMode = self:TestModeEnabled()
+    local tradeTimes = self.Testing.LootLedger.TradeTimes
+    local hasTestItems = tradeTimes:HasItems()
+    if testMode or hasTestItems then
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if info and ((testMode and Util.Objects.In(info.quality, Enum.ItemQuality.Epic, Enum.ItemQuality.Legendary))
+            or (hasTestItems and tradeTimes:ContainsItem(info.itemID))) then
             timeRemainingInSecs = random(1800, 7200)
         end
     end
@@ -726,7 +746,7 @@ function AddOn:ForEachItemInBags(fn)
     local finished = false
     for bag = BACKPACK_CONTAINER, NUM_BAG_SLOTS do
         --Logging:Trace("ForEachItemInBags(bag=%d)", bag)
-        for slot = 1, self.C_Container.GetContainerNumSlots(bag) do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
             --Logging:Trace("ForEachItemInBags(bag=%d,slot=%d)", bag, slot)
             local itemLocation = ItemLocation:CreateFromBagAndSlot(bag, slot)
             if itemLocation and C_Item.DoesItemExist(itemLocation) then
@@ -767,7 +787,6 @@ function AddOn:FindItemsInBags(item, skipSoulBoundCheck)
     self:ForEachItemInBags(
         function(location, bag, slot)
             local bagItemId, bagItemLink = C_Item.GetItemID(location), C_Item.GetItemLink(location)
-            -- local _, _, _, _, _, _, bagItemLink, _, _, bagItemId = self:GetContainerItemInfo(bag, slot)
             Logging:Trace("FindItemsInBags(%d,%d) : %s / %s", tostring(bag), tostring(slot), tostring(bagItemId), tostring(bagItemLink))
             if (
                 -- isn't the item we are looking for (id)
