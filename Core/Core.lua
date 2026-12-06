@@ -257,49 +257,7 @@ function AddOn:RegisterChatCommands()
             {
                 {'add', },
                 L['chat_commands_add'],
-                function(...)
-                    local args = { ...}
-                    Logging:Trace("ChatCommand(add) : %s, isMasterLooter=%s", Util.Objects.ToString(args), tostring(self.masterLooter))
-
-                    if self:MasterLooterModule():IsHandled()  then
-                        local function IsEligibleItemQuality(location)
-                            return Util.Objects.In(C_Item.GetItemQuality(location), 4, 5)
-                        end
-
-                        local locatedItems
-                        if Util.Objects.In(Util.Strings.Lower(args[1]), "all", "bags") then
-                            locatedItems = self:FindItemsInBagsWithTradeTimeRemaining(
-                            -- only consider epic and legendary
-                            -- may want to also consider limiting to items which aren't BOE
-                                function(location, _, _)
-                                    -- documentation says should be able to use Enum.ItemQuality, but it's inconsistent
-                                    -- e.g.It uses Standard instead of Common, Good instead of Uncommon
-                                    -- therefore use the constants for Epic (4) and Legendary (5)
-                                    --
-                                    -- Patch 9.0.1 (2020-10-13): Renamed Standard, Good, Superior fields to Common, Uncommon, Rare
-                                    return IsEligibleItemQuality(location)
-                                end
-                            )
-                        else
-                            local items = AddOn:SplitItemLinks(args)
-                            locatedItems = self:FindItemsInBagsWithTradeTimeRemaining(
-                                function(location, _, _)
-                                    local bagItemLink = C_Item.GetItemLink(location)
-                                    return IsEligibleItemQuality(location) and
-                                        Util.Tables.FindFn(items, function(i) return self.ItemIsItem(i, bagItemLink) end)
-                                end
-                            )
-                        end
-
-                        Logging:Trace("ChatCommand(add all) : items=%s", Util.Objects.ToString(locatedItems))
-
-                        for _, containerItem in pairs(locatedItems) do
-                            AddOn:MasterLooterModule():AddLootTableItemFromContainer(containerItem)
-                        end
-                    else
-                        self:Print(L["command_must_be_master_looter"])
-                    end
-                end
+                function(...) self:AddBagItems(...) end
             },
             {
                 {'trade'},
@@ -307,6 +265,49 @@ function AddOn:RegisterChatCommands()
                 function(...) self:LootTradeModule():Show(true) end
             }
     )
+end
+
+function AddOn:AddBagItems(...)
+    local masterLooter = self:MasterLooterModule()
+    if not masterLooter:IsHandled() and GetNumGroupMembers() > 0 then
+        return self:Print(L["command_must_be_master_looter"])
+    end
+
+    local args = {...}
+    local all = Util.Objects.In(Util.Strings.Lower(args[1]), "all", "bags")
+    local links = not all and self:SplitItemLinks(args)
+    if links and #links == 0 then
+        return self:Print(L["chat_commands_add"])
+    end
+
+    local function AddItems(configId)
+        -- A player can join a group while the solo configuration picker is open.
+        if configId and GetNumGroupMembers() > 0 then
+            return self:Print(L["command_must_be_master_looter"])
+        end
+        if configId and not self.Testing:EnableAndBecomeMasterLooter(configId) then return end
+
+        local items = self:FindItemsInBagsWithTradeTimeRemaining(function(location)
+            if not Util.Objects.In(C_Item.GetItemQuality(location), Enum.ItemQuality.Epic, Enum.ItemQuality.Legendary) then return false end
+            if all then return true end
+            local link = C_Item.GetItemLink(location)
+            return Util.Tables.FindFn(links, function(item) return self.ItemIsItem(item, link) end)
+        end)
+        if #items == 0 then
+            if configId then self.Testing:ResignMasterLooterAndDisable() end
+            return self:Print(L["add_no_matching_bag_items"])
+        end
+
+        for _, item in ipairs(items) do
+            masterLooter:AddLootTableItemFromContainer(item)
+        end
+    end
+
+    if masterLooter:IsHandled() then
+        AddItems()
+    else
+        self.Testing:SelectConfiguration(AddItems)
+    end
 end
 
 function AddOn:IsMasterLooter(unit)
@@ -323,7 +324,7 @@ function AddOn:GetMasterLooter()
     --                and nil if the master looter isn't in the player's party or master looting is not used.
     -- mlRaidId     : Returns index of the master looter in the raid (corresponding to a raidX unit), or nil if the player
     --                is not in a raid or master looting is not used.
-    local lootMethod, mlPartyId, mlRaidId = AddOn.C_PartyInfo.GetLootMethod()
+    local lootMethod, mlPartyId, mlRaidId = C_PartyInfo.GetLootMethod()
     self.lootMethod = lootMethod
     Logging:Debug(
         "GetMasterLooter() : lootMethod='%s', mlPartyId=%s, mlRaidId=%s",
@@ -362,7 +363,8 @@ function AddOn:GetMasterLooter()
         end
 
         Logging:Debug("GetMasterLooter() : ML is '%s'", tostring(name))
-        return IsMasterLooter(), Player:Get(name)
+        if name then return IsMasterLooter(), Player:Get(name) end
+        return false, nil
     end
 
     Logging:Warn("GetMasterLooter() : Unsupported loot method '%s'", tostring(self.lootMethod))
@@ -374,12 +376,12 @@ function AddOn:NewMasterLooterCheck()
 
     local oldMl, oldLm = self.masterLooter, self.lootMethod
     _, self.masterLooter = self:GetMasterLooter()
-    self.lootMethod = AddOn.C_PartyInfo.GetLootMethod()
+    self.lootMethod = C_PartyInfo.GetLootMethod()
 
     -- ML is set, but it's not valid or an unknown player
     if Util.Objects.IsSet(self.masterLooter) and (not self.masterLooter:IsValid() or Player.IsUnknown(self.masterLooter)) then
         Logging:Warn("NewMasterLooterCheck() : Unknown Master Looter")
-        AddOn.Timer.Schedule(function() AddOn.Timer.After(1, function() self:NewMasterLooterCheck() end) end)
+        C_Timer.After(0, function() C_Timer.After(1, function() self:NewMasterLooterCheck() end) end)
         return
     end
 
@@ -460,10 +462,23 @@ end
 --- @param ... any list of arguments that will be passed to constituent functions
 function AddOn:StartHandleLoot(...)
     Logging:Debug("StartHandleLoot()")
-    local lootMethod = AddOn.C_PartyInfo.GetLootMethod()
-    if lootMethod ~= _G.Enum.LootMethod.Masterlooter and GetNumGroupMembers() > 0 then
-        self:Print(L["changing_loot_method_to_ml"])
-	    AddOn.C_PartyInfo.SetLootMethod(2, self.Ambiguate(self.player:GetName()))
+    if self.handleLoot then return end
+    if GetNumGroupMembers() > 0 then
+        local lootMethod = C_PartyInfo.GetLootMethod()
+        if lootMethod ~= _G.Enum.LootMethod.Masterlooter then
+            self:Print(L["changing_loot_method_to_ml"])
+            if not C_PartyInfo.SetLootMethod(_G.Enum.LootMethod.Masterlooter, self.Ambiguate(self.player)) then
+                self:PrintWarning(L["cannot_enable_master_loot"])
+                return
+            end
+        end
+
+        local isMasterLooter, masterLooter = self:GetMasterLooter()
+        if not isMasterLooter or not masterLooter or not masterLooter:IsValid() then
+            self:PrintWarning(L["cannot_enable_master_loot"])
+            return
+        end
+        self.masterLooter = masterLooter
     end
 
     local ML, lootThreshold = self:MasterLooterModule(), GetLootThreshold()
@@ -478,6 +493,8 @@ function AddOn:StartHandleLoot(...)
     self:CallModule(ML:GetName())
     ML:NewMasterLooter(self.masterLooter)
     ML:OnHandleLootStart(...)
+    if not self.handleLoot then return end
+
     -- sending as message instead of comms to target/group, as only currently consumed
     -- by master looter. recipients will need to evaluate whether to handle based upon
     -- current state of loot management
@@ -533,10 +550,17 @@ function AddOn:UpdateGroupMembers()
     local group, groupCount, name = {}, GetNumGroupMembers(), nil
 	Logging:Trace("UpdateGroupMembers() : current count is %d, group members count is %d", Util.Tables.Count(self.group), groupCount)
 
-    for i = 1, groupCount do
-        name = GetRaidRosterInfo(i)
-        if Util.Objects.IsSet(name) then
-            group[self:UnitName(name)] = true
+    local regionalNames = RegionalUniqueNamesEnabled()
+    local inRaid = IsInRaid()
+    local count = regionalNames and not inRaid and groupCount - 1 or groupCount
+    for i = 1, count do
+        if regionalNames then
+            name = self:UnitName((inRaid and "raid" or "party") .. i)
+        else
+            name = self:UnitName(GetRaidRosterInfo(i))
+        end
+        if name then
+            group[name] = true
         else
             Logging:Debug("UpdateGroupMembers(%d) : raid roster info (at slot) not yet available", i)
         end
@@ -545,9 +569,8 @@ function AddOn:UpdateGroupMembers()
     -- make sure we are present in the group, no reason we should be omitted
     -- this is just a "safety net"
     -- e.g. {'Jackburtón-Atiesh' = true}
-    if self.player then
-        group[self:UnitName(self.player:GetName())] = true
-    end
+    name = self.player and self:UnitName(self.player:GetName())
+    if name then group[name] = true end
 
     --Logging:Debug("%s", Util.Objects.ToString(group))
 
@@ -879,6 +902,7 @@ function AddOn:OnLootTableReceived(lt)
     -- these references may be augmented with additional attributes as needed
     -- but nothing else, by default, except the item reference
     self.lootTable = processed
+    self.lootSessionMasterLooter = self.masterLooter
 
     -- received LootTable without having received MasterLooterDb, well we should ask them for it...
     if not self:HaveMasterLooterDb() then
@@ -948,12 +972,13 @@ function AddOn:OnLootTableAddReceived(lt)
     self:SendMessage(C.Messages.LootTableAddition, processed)
 end
 
-function AddOn:OnLootSessionEnd()
+function AddOn:OnLootSessionEnd(sender, aborted)
     if not self.enabled then return end
-    self:Print(format(L["player_ended_session"], self.Ambiguate(self.masterLooter:GetName())))
+    self:Print(format(L["player_ended_session"], self.Ambiguate(sender)))
     self:LootModule():Disable()
-    self:LootAllocateModule():EndSession(false)
+    self:LootAllocateModule():EndSession(aborted == true)
     self.lootTable = {}
+    self.lootSessionMasterLooter = nil
 end
 
 function AddOn:OnReRollReceived(sender, lt)
@@ -975,6 +1000,7 @@ function AddOn:OnReRollReceived(sender, lt)
     self:DoAutoPass(processed)
     self:SendLootAck(processed)
 
+    self.lootSessionMasterLooter = self.masterLooter
     self:CallModule("Loot")
     self:LootModule():ReRoll(processed)
 end

@@ -99,6 +99,7 @@ function Loot:OnResponseReceived(session, candidate, data)
 end
 
 function Loot:OnChatMessage(msg)
+	if not AddOn.CanRead(msg) then return end
 	--Logging:Debug("OnChatMessage() : %s", msg)
 	local name, roll, low, high = msg:match(RANDOM_ROLL_PATTERN)
 	roll, low, high = tonumber(roll), tonumber(low), tonumber(high)
@@ -109,7 +110,7 @@ function Loot:OnChatMessage(msg)
 	--]]
 
 	if name and low == 1 and high == 100 and
-		AddOn.UnitIsUnit(Ambiguate(name, "short"), "player") and
+		AddOn.UnitIsUnit(name, "player") and
 		self.awaitingRolls[1]
 	then
 		local el = self.awaitingRolls[1]

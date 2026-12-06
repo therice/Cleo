@@ -3,6 +3,7 @@ local _, AddOn = ...
 local Util =  AddOn:GetLibrary("Util")
 --- @type UI.Native
 local NativeUI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 --- @class UI.Widgets.Text
@@ -12,12 +13,15 @@ function Text:initialize(parent, name, text, size, font)
     BaseWidget.initialize(self, parent, name)
     self.text = text or ""
     self.size = size or 12
-    self.font = font or "GameFontNormalSmall"
+    self.font = font
 end
 
 function Text:Create()
-    local text = self.parent:CreateFontString(nil, "ARTWORK", self.font)
-    if self.size then
+    local text = self.parent:CreateFontString(nil, "ARTWORK", self.font or "GameFontNormalSmall")
+    if not self.font and Theme.IsAppliedTo(self.parent) then
+        Theme.SetFont(text, self.size, self.size >= 18)
+        text:SetTextColor(unpack(Theme.Text))
+    else
         local font = text:GetFont()
         if font then text:SetFont(font, self.size) end
     end

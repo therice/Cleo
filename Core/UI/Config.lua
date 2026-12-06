@@ -5,6 +5,7 @@ local L = AddOn.Locale
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 
 local function LayoutGeneralConfig(container)
 	container:Tooltip(L["general_desc"])
@@ -66,12 +67,13 @@ function AddOn:ApplyConfiguration(supplements)
 		local sorted = Util.Tables.Sort(Util.Tables.Keys(supplements))
 		-- add a new module section to the launchpad
 		local _, config = self.launchpad:AddModule(L["configuration"], L["configuration"], true)
-		-- add grey decoration line for tab names
-		local dl = UI:New('DecorationLine', config, true,"BACKGROUND",-5):Point("TOPLEFT",config,0,-16):Point("BOTTOMRIGHT",config,"TOPRIGHT", -2,-36)
+		local banner = Theme.Fill(config, "BACKGROUND", Theme.Surface)
+		banner:SetPoint("TOPLEFT", config, "TOPLEFT", 1, -16)
+		banner:SetPoint("BOTTOMRIGHT", config, "TOPRIGHT", -2, -36)
 		-- add enable/disable button
 		config.enable =
 			UI:New('Checkbox', config, L["enable"], AddOn.enabled)
-				:Point("TOPRIGHT", dl, "TOPRIGHT", -75, -1)
+				:Point("TOPRIGHT", banner, "TOPRIGHT", -75, -1)
 				:Tooltip(L['enabled_desc'])
 				:Size(18,18):AddColorState():OnClick(
 					function(_)

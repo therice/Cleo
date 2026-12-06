@@ -6,6 +6,7 @@ local Logging = AddOn:GetLibrary('Logging')
 local Util =  AddOn:GetLibrary("Util")
 --- @type UI.Native
 local NativeUI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 --- @class UI.Widgets.ScrollBar
@@ -47,6 +48,13 @@ function ScrollBar:Create()
 	sb.borderRight:SetWidth(1)
 	sb.borderRight:SetColorTexture(0.24,0.25,0.30,1)
 
+	if Theme.IsAppliedTo(self.parent) then
+		sb.bg:SetColorTexture(unpack(Theme.Sidebar))
+		sb.thumb:SetColorTexture(unpack(Theme.Border))
+		sb.borderLeft:SetColorTexture(unpack(Theme.Surface))
+		sb.borderRight:SetColorTexture(unpack(Theme.Surface))
+	end
+
 	sb.buttonUp = NativeUI:New('ButtonUp', sb)
 	sb.buttonUp:SetSize(16,16)
 	sb.buttonUp:SetPoint("TOP",0,0)
@@ -69,6 +77,7 @@ function ScrollBar:Create()
 			'Range', ScrollBar.Range,
 			'SetValue', ScrollBar.SetValue,
 			'SetTo', ScrollBar.SetValue,
+			'ScrollBy', ScrollBar.ScrollBy,
 			'GetValue', ScrollBar.GetValue,
 			'GetMinMaxValues',ScrollBar.GetMinMaxValues,
 			'SetMinMaxValues',ScrollBar.SetMinMaxValues,
@@ -223,31 +232,14 @@ function ScrollBar.UpdateSliderButtons(self)
 	return self
 end
 
+function ScrollBar.ScrollBy(self, amount)
+	local first, last = self:GetMinMaxValues()
+	return self:SetValue(max(first, min(last, self:GetValue() + amount)))
+end
+
 function ScrollBar.ButtonClick(self, up)
-	Logging:Trace("ButtonClick(%s)", tostring(up))
 	local scrollBar = self:GetParent()
-	if not scrollBar.GetMinMaxValues then
-		scrollBar = scrollBar.slider
-	end
-
-	local min, max = scrollBar:GetMinMaxValues()
-	local val = scrollBar:GetValue()
-	local clickRange = self:GetParent().clickRange
-
-	Logging:Trace("ButtonClick(%s) : %d, %d / %d, %d", tostring(up), min, max, val, clickRange)
-	if up then
-		if (val - clickRange) < min then
-			scrollBar:SetValue(min)
-		else
-			scrollBar:SetValue(val - clickRange)
-		end
-	else
-		if (val + clickRange) > max then
-			scrollBar:SetValue(max)
-		else
-			scrollBar:SetValue(val + clickRange)
-		end
-	end
+	scrollBar:ScrollBy(up and -scrollBar.clickRange or scrollBar.clickRange)
 end
 
 function ScrollBar.OnMouseDown(self, up)

@@ -103,6 +103,66 @@ describe("Traffic Audit", function()
 
 			assert.equal(4, count)
 		end)
+		it("clears the selected traffic filter from its header", function()
+			NewTrafficAuditDb(ta, {})
+			local config = Configuration.CreateInstance()
+			local created = TrafficRecord.For(config)
+			created:SetAction(TrafficRecord.ActionType.Create)
+			ta:OnRecordAdd(created)
+			local modified = TrafficRecord.For(config)
+			modified:SetAction(TrafficRecord.ActionType.Modify)
+			modified:SetModification("name", "Changed")
+			ta:OnRecordAdd(modified)
+
+			AddOn:PrepareForLaunch()
+			local frame = ta.interfaceFrame
+			ta:BuildData(frame)
+			local action = frame.action
+			local row = Util.Tables.FindFn(action.data, function(option) return option[1].name == "Create" end)
+			assert.is_not_nil(row)
+			action:SetSelection(row)
+			action.events.OnClick(nil, nil, action.data, nil, 1, row, 1, action, AddOn.Constants.Buttons.Left)
+			assert.equals(1, #frame.st.filtered)
+
+			local button = frame.actionClear
+			assert.is_true(rawequal(action.head, button:GetParent()))
+			button:GetScript("OnClick")(button)
+			assert.is_nil(action:GetSelection())
+			assert.equals(2, #frame.st.filtered)
+		end)
+
+		it("refreshes a filtered open history after a list priority edit", function()
+			NewTrafficAuditDb(ta, {})
+			local service = AddOn:ListsModule():GetService()
+			local config = Configuration.CreateInstance()
+			local list = List.CreateInstance(config.id)
+			service.Configuration:Add(config, false)
+			service.List:Add(list)
+			WoWAPI_FireUpdate(GetTime() + 10)
+
+			AddOn:PrepareForLaunch()
+			local frame = ta.interfaceFrame
+			frame:Show()
+			ta:BuildData(frame)
+			assert.equals(1, #frame.st.filtered)
+			local dates = frame.date
+			dates:SetSelection(1)
+			dates.events.OnClick(nil, nil, dates.data, nil, 1, 1, 1, dates, AddOn.Constants.Buttons.Left)
+
+			list:SetPlayers(AddOn.player)
+			service.List:Update(list, 'players')
+			WoWAPI_FireUpdate(GetTime() + 10)
+			assert.equals(2, #frame.st.filtered)
+			assert.equals('players', frame.st.data[2].entry:GetModifiedAttribute())
+
+			local remove = frame.st.rows[1].cols[10].deleteButton
+			local click = remove:GetScript('OnClick')
+			click(remove)
+			click(remove)
+			assert.equals(1, #frame.st.filtered)
+			assert.equals(1, dates:GetSelection())
+		end)
+
 		--[[
 		it("scratch", function()
 			NewTrafficAuditDb(ta, TrafficAuditTestData_1)

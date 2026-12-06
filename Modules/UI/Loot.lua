@@ -7,12 +7,16 @@ local Logging =  AddOn:GetLibrary("Logging")
 local Util =  AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type Loot
 local Loot = AddOn:GetModule('Loot')
 
-local ENTRY_HEIGHT, MAX_ENTRIES, MIN_BUTTON_WIDTH = 90, 6, 40
+local ENTRY_HEIGHT, MAX_ENTRIES, MIN_BUTTON_WIDTH = 116, 6, 48
+local ENTRY_GAP, ENTRY_INSET = 6, 8
+local ITEM_INSET, ICON_SIZE, BUTTON_GAP = 9, 64, 6
+local RESPONSE_LEFT, RESPONSE_BOTTOM = ICON_SIZE + 2 * ITEM_INSET, 22
 local GameTooltip = GameTooltip
 
 ---@class Loot.Entry
@@ -26,13 +30,15 @@ function Entry:Create(id, parent)
 	self.frame = CreateFrame("Frame", AddOn:Qualify('LootEntryFrame', tostring(id)), parent)
 	self.frame:SetWidth(self.width)
 	self.frame:SetHeight(ENTRY_HEIGHT)
-	self.frame:SetPoint("TOPLEFT", parent, "TOPLEFT")
+	local background = Theme.Fill(self.frame, "BACKGROUND", Theme.Surface)
+	background:SetAllPoints(self.frame)
+	UI.LayerBorder(self.frame, 1, unpack(Theme.Border))
 
 	-- icon for the item
 	self.icon = UI:New('IconBordered', self.frame)
 	self.icon:SetBorderColor()
-	self.icon:SetSize(ENTRY_HEIGHT * 0.78, ENTRY_HEIGHT * 0.78)
-	self.icon:SetPoint("TOPLEFT", self.frame, "TOPLEFT", 9, -5)
+	self.icon:SetSize(ICON_SIZE, ICON_SIZE)
+	self.icon:SetPoint("TOPLEFT", self.frame, "TOPLEFT", ITEM_INSET, -8)
 	self.icon:SetMultipleScripts({
          OnEnter = function()
              if not self.item.link then return end
@@ -58,8 +64,9 @@ function Entry:Create(id, parent)
 
 	-- for overlay when there are multiple of same item
 	self.itemCount = self.icon:CreateFontString(nil, "OVERLAY", "NumberFontNormalLarge")
-	local fileName, _, flags = self.itemCount:GetFont()
-	self.itemCount:SetFont(fileName, 20, flags)
+	Theme.SetFont(self.itemCount, 16, true)
+	local fileName = self.itemCount:GetFont()
+	if fileName then self.itemCount:SetFont(fileName, 16, "OUTLINE") end
 	self.itemCount:SetJustifyH("RIGHT")
 	self.itemCount:SetPoint("BOTTOMRIGHT", self.icon, "BOTTOMRIGHT", -2, 2)
 	self.itemCount:SetText("error")
@@ -69,53 +76,63 @@ function Entry:Create(id, parent)
 
 	-- item text
 	self.itemText = self.frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-	self.itemText:SetPoint("TOPLEFT", self.icon, "TOPRIGHT", 6, -1)
+	Theme.SetFont(self.itemText, 16, true)
+	self.itemText:SetPoint("TOPLEFT", self.icon, "TOPRIGHT", 9, -1)
+	self.itemText:SetTextColor(unpack(Theme.Text))
 	self.itemText:SetText("")
 
 	-- the associated list for equipment and player's priority
 	self.listWithPrio = self.frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	Theme.SetFont(self.listWithPrio, 13)
 	self.listWithPrio:SetPoint("TOPLEFT", self.itemText, "BOTTOMLEFT", 1, -4)
-	self.listWithPrio:SetTextColor(1, 1, 1)
+	self.listWithPrio:SetTextColor(unpack(Theme.Muted))
 	self.listWithPrio:SetText("")
 
 	-- item level
 	self.itemLvl = self.frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	Theme.SetFont(self.itemLvl, 13)
 	self.itemLvl:SetPoint("TOPLEFT", self.listWithPrio, "BOTTOMLEFT", 1, -2)
-	self.itemLvl:SetTextColor(1, 1, 1)
+	self.itemLvl:SetTextColor(unpack(Theme.Muted))
 	self.itemLvl:SetText("")
 
-	-- timeoutBar
-	self.timeoutBar = CreateFrame("StatusBar", nil, self.frame, "TextStatusBar")
-	self.timeoutBar:SetSize(self.frame:GetWidth(), 6)
-	self.timeoutBar:SetPoint("BOTTOMLEFT", 9,3)
-	self.timeoutBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-	self.timeoutBar:SetStatusBarColor(0.00, 1.00, 0.59, 1)
+	self.timer = CreateFrame("Frame", nil, self.frame)
+	self.timer:SetHeight(12)
+	self.timer:SetPoint("BOTTOMLEFT", self.frame, "BOTTOMLEFT", ITEM_INSET, 5)
+	self.timer:SetPoint("BOTTOMRIGHT", self.frame, "BOTTOMRIGHT", -ITEM_INSET, 5)
+
+	self.timeoutBar = CreateFrame("StatusBar", nil, self.timer, "TextStatusBar")
+	self.timeoutBar:SetHeight(3)
+	self.timeoutBar:SetPoint("LEFT", self.timer, "LEFT")
+	self.timeoutBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+	self.timeoutBar:SetStatusBarColor(unpack(Theme.Accent))
+	local track = Theme.Fill(self.timeoutBar, "BACKGROUND", Theme.Raised)
+	track:SetAllPoints(self.timeoutBar)
 	self.timeoutBar:SetMinMaxValues(0, 60)
-	self.timeoutBar:SetScript(
+	self.timer:SetScript(
 		"OnUpdate",
-		function(this, elapsed)
-			--Timeout!
+		function(_, elapsed)
+			local bar = self.timeoutBar
 			if self.item.timeLeft <= 0 then
-				this.text:SetText(L["timeout"])
-				this:SetValue(0)
+				bar.text:SetText(L["timeout"])
+				bar:SetValue(0)
 				return Loot:OnRoll(self, C.Responses.Timeout)
 			end
 			self.item.timeLeft = self.item.timeLeft - elapsed
-			this.text:SetText(_G.CLOSES_IN .. ": " .. ceil(self.item.timeLeft))
-			this:SetValue(self.item.timeLeft)
+			bar.text:SetText(_G.CLOSES_IN .. ": " .. ceil(self.item.timeLeft))
+			bar:SetValue(self.item.timeLeft)
 		end
 	)
 
-	self.timeoutBar.text = self.timeoutBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	self.timeoutBar.text:SetPoint("CENTER", self.timeoutBar)
-	self.timeoutBar.text:SetTextColor(1,1,1)
+	self.timeoutBar.text = self.timer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	Theme.SetFont(self.timeoutBar.text, 12)
+	self.timeoutBar.text:SetPoint("RIGHT", self.timer, "RIGHT")
+	self.timeoutBar.text:SetTextColor(unpack(Theme.Muted))
 	self.timeoutBar.text:SetText("")
+	self.timeoutBar:SetPoint("RIGHT", self.timeoutBar.text, "LEFT", -8, 0)
 end
 
 function Entry:SetWidth(width)
-	local delegate = self.frame.SetWidth
-	self.timeoutBar:SetWidth(width - 18)
-	delegate(self.frame, width)
+	self.frame:SetWidth(width)
 	self.width = width
 end
 
@@ -150,9 +167,9 @@ function Entry:Update(item)
 			0,
 			AddOn:MasterLooterDbValue('timeout.duration') or AddOn:MasterLooterModule():GetDbValue('timeout.duration')
 		)
-		self.timeoutBar:Show()
+		self.timer:Show()
 	else
-		self.timeoutBar:Hide()
+		self.timer:Hide()
 	end
 
 	self:UpdateButtons()
@@ -162,12 +179,10 @@ end
 function Entry:UpdateButtons()
 	local b = self.buttons
 	local numButtons, buttons, ordering = AddOn:GetButtonCount(), AddOn:GetButtons(), AddOn:GetButtonOrder()
-	-- (IconWidth (63) + indent(9)) + pass button (5) +  + numButton * space(5)
-	--Logging:Warn("UpdateButtons() : %d, %s, %s", numButtons, Util.Objects.ToString(buttons), Util.Objects.ToString(ordering))
-	local width = 95 + numButtons * 5
+	local width = RESPONSE_LEFT + ITEM_INSET + numButtons * BUTTON_GAP
 	-- +1 to numButtons is for mapping to the pass button
 	Util.Tables.Push(ordering, numButtons + 1)
-	for i, index in pairs(ordering) do
+	for i, index in ipairs(ordering) do
 		if i > numButtons then
 			b[i] = b[i] or UI:NewNamed('Button', self.frame, format('%s_Button_Pass', self.frame:GetName()))
 			b[i]:SetText(UIUtil.ColoredDecorator(C.Colors.Salmon):decorate(_G.PASS))
@@ -195,13 +210,13 @@ function Entry:UpdateButtons()
             })
 		end
 
-		b[i]:SetWidth(b[i]:GetTextWidth() + 10)
+		b[i]:SetWidth(b[i]:GetTextWidth() + 16)
 		if b[i]:GetWidth() < MIN_BUTTON_WIDTH then b[i]:SetWidth(MIN_BUTTON_WIDTH) end
 		width = width + b[i]:GetWidth()
 		if i == 1 then
-			b[i]:SetPoint("BOTTOMLEFT", self.icon, "BOTTOMRIGHT", 5, 0)
+			b[i]:SetPoint("BOTTOMLEFT", self.frame, "BOTTOMLEFT", RESPONSE_LEFT, RESPONSE_BOTTOM)
 		else
-			b[i]:SetPoint("LEFT", b[i-1], "RIGHT", 5, 0)
+			b[i]:SetPoint("LEFT", b[i-1], "RIGHT", BUTTON_GAP, 0)
 		end
 		b[i]:Show()
 	end
@@ -283,34 +298,33 @@ function EntryManager:CreateRollEntry(item)
 	entry:Create(self.numEntries + 1, Loot.frame.content)
 	entry.UpdateButtons = function(entry)
 		local b = entry.buttons
-		-- intentionally don't use the Native widgets
-		b[1] = b[1] or CreateFrame("Button", nil, entry.frame)
-		b[2] = b[2] or CreateFrame("Button", nil, entry.frame)
-		local roll, pass = b[1], b[2]
+		if not b[1] then
+			local roll = UI:New('Button', entry.frame, _G.ROLL)
+			roll:SetWidth(math.max(60, roll:GetTextWidth() + 16))
+			roll:SetPoint("BOTTOMLEFT", entry.frame, "BOTTOMLEFT", RESPONSE_LEFT, RESPONSE_BOTTOM)
+			roll:SetScript("OnClick", function() Loot:OnRoll(entry, C.Responses.Roll) end)
+			Theme.SetPrimary(roll)
+			b[1] = roll
 
-		roll:SetNormalTexture("Interface\\Buttons\\UI-GroupLoot-Dice-Up")
-		roll:SetHighlightTexture("Interface\\Buttons\\UI-GroupLoot-Dice-Highlight")
-		roll:SetPushedTexture("Interface\\Buttons\\UI-GroupLoot-Dice-Down")
-		roll:SetScript("OnClick", function() Loot:OnRoll(entry, C.Responses.Roll) end)
-		roll:SetSize(32, 32)
-		roll:SetPoint("BOTTOMLEFT", entry.icon, "BOTTOMRIGHT", 5, -7)
+			local pass = UI:New('Button', entry.frame, _G.PASS)
+			pass:SetWidth(math.max(60, pass:GetTextWidth() + 16))
+			pass:SetPoint("LEFT", roll, "RIGHT", BUTTON_GAP, 0)
+			pass:SetScript("OnClick", function() Loot:OnRoll(entry, C.Responses.Pass) end)
+			b[2] = pass
+		end
+		local roll, pass = b[1], b[2]
 		roll:Enable()
 		roll:Show()
-
-		pass:SetNormalTexture("Interface\\Buttons\\UI-GroupLoot-Pass-Up")
-		pass:SetHighlightTexture("Interface\\Buttons\\UI-GroupLoot-Pass-Highlight")
-		pass:SetPushedTexture("Interface\\Buttons\\UI-GroupLoot-Pass-Down")
-		pass:SetScript("OnClick", function() Loot:OnRoll(entry, C.Responses.Pass) end)
-		pass:SetSize(32, 32)
-		pass:SetPoint("LEFT", roll, "RIGHT", 5, 3)
 		pass:Show()
 
 		entry.rollResult = entry.rollResult or entry.frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-		entry.rollResult:SetPoint("LEFT", roll, "RIGHT", 5, 3)
+		Theme.SetFont(entry.rollResult, 16, true)
+		entry.rollResult:SetPoint("LEFT", roll, "RIGHT", 8, 0)
+		entry.rollResult:SetTextColor(unpack(Theme.Text))
 		entry.rollResult:SetText("")
 		entry.rollResult:Hide()
 
-		entry.width = 250 -- 182
+		entry.width = math.max(250, 104 + roll:GetWidth() + pass:GetWidth())
 		entry.width = math.max(entry.width, 90 + entry.itemText:GetStringWidth())
 		entry.width = math.max(entry.width, 99 + entry.itemLvl:GetStringWidth())
 		entry.width = math.max(entry.width, 90 + entry.listWithPrio:GetStringWidth())
@@ -335,14 +349,13 @@ function EntryManager:Update()
 	for i, entry in ipairs(self.entries) do
 		if entry.width > max then max = entry.width end
 		if i == 1 then
-			entry.frame:SetPoint("TOPLEFT", Loot.frame.content, "TOPLEFT",0,-5)
+			entry.frame:SetPoint("TOPLEFT", Loot.frame.content, "TOPLEFT", ENTRY_INSET, -ENTRY_GAP)
 		else
-			entry.frame:SetPoint("TOPLEFT", self.entries[i-1].frame, "BOTTOMLEFT")
+			entry.frame:SetPoint("TOPLEFT", self.entries[i-1].frame, "BOTTOMLEFT", 0, -ENTRY_GAP)
 		end
 		entry.position = i
 	end
-	Loot.frame:SetWidth(max)
-	Loot.frame.title:SetWidth(max * 0.90)
+	Loot.frame:SetWidth(max + 2 * ENTRY_INSET)
 	for _, entry in ipairs(self.entries) do
 		entry:SetWidth(max)
 	end
@@ -392,7 +405,7 @@ Loot.EntryManager = EntryManager()
 function Loot:GetFrame()
 	if not self.frame then
 		Logging:Trace("GetFrame() : building loot frame")
-		local f = UI:NewNamed('Frame', UIParent, 'Loot', self:GetName(),  L["frame_loot"], 550, 400)
+		local f = UI:NewNamed('Frame', UIParent, 'Loot', self:GetName(),  L["frame_loot"], 550, 400, true)
 		-- override default behavior for ESC to not close the loot window
 		-- too easy to make mistakes and not get an opportunity to specify a response
 		f:SetScript(
@@ -442,7 +455,7 @@ function Loot:Update()
 	if numEntries == 0 then return self:Disable() end
 
 	self.EntryManager:Update()
-	self.frame:SetHeight(numEntries * ENTRY_HEIGHT + 7)
+	self.frame:SetHeight(numEntries * ENTRY_HEIGHT + (numEntries + 1) * ENTRY_GAP)
 
 	-- this pins an item tooltip to the left of the 1st item with a link to the 1st item
 	local first, alwaysShowTooltip = self.EntryManager.entries[1], AddOn:ModuleSettings(self:GetName()).alwaysShowTooltip

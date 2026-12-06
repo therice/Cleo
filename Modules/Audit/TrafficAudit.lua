@@ -11,6 +11,7 @@ local CDB = AddOn.ImportPackage('Models').CompressedDb
 local Date = AddOn.ImportPackage('Models').Date
 --- @type Core.Comm
 local Comm = AddOn.RequireOnUse('Core.Comm')
+local UIUtil = AddOn.RequireOnUse('UI.Util')
 --- @type Models.Audit.TrafficRecord
 local TrafficRecord = AddOn.ImportPackage('Models.Audit').TrafficRecord
 
@@ -83,6 +84,11 @@ end
 function TrafficAudit:OnRecordAdd(record)
 	Logging:Trace("OnRecordAdd() : %s", Util.Objects.ToString(record and record:toTable() or {}))
 	self:GetHistory():insert(record:toTable())
+	self:OnHistoryChanged()
+end
+
+function TrafficAudit:OnHistoryChanged()
+	UIUtil().QueueRefresh(self, self.RefreshData)
 end
 
 --- @param record Models.Audit.TrafficRecord
@@ -177,8 +183,8 @@ function TrafficAudit:ImportDataFromSync(data)
 			end
 		end
 
-		if imported > 0 then
-			self:RefreshData()
+		if persist and imported > 0 then
+			self:OnHistoryChanged()
 		end
 
 		Logging:Debug("ImportDataFromSync(%s) : imported %s history entries, skipped %d import history entries, new history entry count is %d",
@@ -216,11 +222,12 @@ function TrafficAudit:Delete(ageInDays)
 
 		-- probably a better way to do this than clearing and re-inserting
 		-- however, i'm feeling lazy today
-		if deleteCount > 0 and #retain > 0 then
+		if deleteCount > 0 then
 			history:clear()
 			for _, data in pairs(retain) do
 				history:insert(data)
 			end
+			self:OnHistoryChanged()
 		end
 	end
 end

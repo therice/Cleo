@@ -123,7 +123,7 @@ insulate("LootTrade", function()
 		it("handles TRADE_SHOW (No Target)", function()
 			WoWAPI_FireEvent("TRADE_SHOW")
 			assert(lootTrade.trading)
-			assert.equal(lootTrade.target, "Npc-Realm1")
+			assert.is_nil(lootTrade.target)
 			assert.equal(#lootTrade.items, 0)
 		end)
 
@@ -231,6 +231,33 @@ insulate("LootTrade", function()
 				AddOn.GetBagAndSlotByGUID = _GetBagAndSlotByGUID
 				lootTrade.AddItemsToTradeWindow = _AddItemsToTradeWindow
 			end)
+		end)
+
+		it("adds an item using the native container info", function()
+			local item = twItems[1].item
+			local originalGetInfo = C_Container.GetContainerItemInfo
+			local originalPickup = C_Container.PickupContainerItem
+			local originalClick = ClickTradeButton
+			finally(function()
+				C_Container.GetContainerItemInfo = originalGetInfo
+				C_Container.PickupContainerItem = originalPickup
+				_G.ClickTradeButton = originalClick
+			end)
+
+			C_Container.GetContainerItemInfo = function(bag, slot)
+				assert.same({1, 4}, {bag, slot})
+				return {hyperlink = item}
+			end
+			C_Container.PickupContainerItem = spy.new(function() end)
+			_G.ClickTradeButton = spy.new(function() end)
+
+			lootTrade:AddItemsToTradeWindow({{
+				item = item,
+				GetBagAndSlot = function() return 1, 4 end,
+			}})
+			WoWAPI_FireUpdate(GetTime() + 10)
+			assert.spy(C_Container.PickupContainerItem).was.called_with(1, 4)
+			assert.spy(ClickTradeButton).was.called_with(1)
 		end)
 
 		it("handles TRADE_ACCEPT_UPDATE", function()

@@ -5,6 +5,7 @@
 		["@semantic-release/commit-analyzer", {
 			"preset" : "conventionalcommits",
 			"releaseRules": [
+				{ "breaking": true, "release": "major" },
 				{ "type": "build", "release": false },
 				{ "type": "chore", "release": "patch" },
 				{ "type": "ci", "release": false },
@@ -53,7 +54,7 @@
 		}],
 		["@semantic-release/exec",{
 			"prepareCmd": "python3 $BUILD_DIR/.tools/relnotes.py -i $BUILD_DIR/CHANGELOG.md -o $BUILD_DIR/Changelog.lua",
-			"successCmd": "curl -s https://raw.githubusercontent.com/therice/BigWigsMods-packager/master/release.sh | bash  -s -- -T -g \"mists\""
+			"successCmd": "curl -fsSL https://raw.githubusercontent.com/therice/BigWigsMods-packager/8be38cf69ca4f29d598fe305015ea9eff49cb68e/release.sh -o \"$RUNNER_TEMP/cleo-packager.sh\" && bash \"$RUNNER_TEMP/cleo-packager.sh\" -T -g forever"
 		}],
 		["@semantic-release/git", {
 			"assets": ["Changelog.lua"],

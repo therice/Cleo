@@ -230,7 +230,7 @@ do
 
 			-- Now proceed to set up the columns.
 			local colFrameName = row:GetName().."Col"..i;
-			local col = getglobal(colFrameName);
+			local col = _G[colFrameName];
 			if not col then
 				col = CreateFrame("Button", colFrameName, row);
 				col:RegisterForClicks("AnyUp");	 -- LS: right clicking on header

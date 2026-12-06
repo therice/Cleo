@@ -9,6 +9,7 @@ local Util = AddOn:GetLibrary("Util")
 local CDB = AddOn.ImportPackage('Models').CompressedDb
 --- @type Core.Comm
 local Comm = AddOn.RequireOnUse('Core.Comm')
+local UIUtil = AddOn.RequireOnUse('UI.Util')
 --- @type Models.Date
 local Date = AddOn.ImportPackage('Models').Date
 --- @type Models.Audit.RaidRosterRecord
@@ -50,20 +51,7 @@ function RA:OnInitialize()
 	self.db = AddOn.Libs.AceDB:New(AddOn:Qualify('RaidAudit'), RA.defaults)
 	self.history = CDB(self.db.factionrealm)
 	-- cache of various stats which could be used elsewhere
-	self.stats = {
-		attendance = {
-			stale = true,
-			value = { },
-		},
-		raid = {
-			stale = true,
-			value = { },
-		},
-		MarkAsStale = function(self)
-			self.attendance.stale = true
-			self.attendance.raid = true
-		end
-	}
+	self.stats = {attendance = {}, raid = {}}
 	self.intervalCache = {}
 
 	self.Send = Comm():GetSender(C.CommPrefixes.Audit)
@@ -101,10 +89,12 @@ function RA:GetHistory(validate)
 
 		if #toRemove > 0 then
 			Logging:Warn("GetHistory() : validation determined the following should be removed %s", Util.Objects.ToString(toRemove))
-			for _, idx in pairs(toRemove) do
+			table.sort(toRemove, function(a, b) return a > b end)
+			for _, idx in ipairs(toRemove) do
 				Logging:Warn("GetHistory() : removing entry %d", idx)
 				self.history:del(idx)
 			end
+			self:InvalidateStatistics()
 		end
 	end
 
@@ -166,8 +156,18 @@ end
 function RA:OnRecordAdd(record)
 	Logging:Trace("OnRecordAdd() : %s", Util.Objects.ToString(record and record:toTable() or {}))
 	self:GetHistory():insert(record:toTable())
-	self.stats:MarkAsStale()
+	self:OnHistoryChanged()
+end
+
+function RA:InvalidateStatistics()
+	Util.Tables.Wipe(self.stats.attendance)
+	Util.Tables.Wipe(self.stats.raid)
 	Util.Tables.Wipe(self.intervalCache)
+end
+
+function RA:OnHistoryChanged()
+	self:InvalidateStatistics()
+	UIUtil().QueueRefresh(self, self.Refresh)
 end
 
 --- @param record Models.Audit.RaidRosterRecord
@@ -319,31 +319,21 @@ function RA:GetAttendanceStatistics(sd, ed, playerMappingFn)
 	if Util.Objects.IsNumber(sd) then
 		local now = Date():clear_time()
 		local start = Date(now):add {day = -sd}
-		sd, ed = start, now
+		sd, ed = start, now:end_of_day()
 	end
 	assert(sd and ed, "start and end dates were not provided")
 
 	local cacheKey = Util.Strings.Join('_', tostring(sd), tostring(ed))
 	local check, ret = pcall(
 		function()
-			local reload = self.stats.attendance.stale or
-				Util.Tables.IsEmpty(self.stats.attendance.value) or
-				Util.Tables.IsEmpty(self.stats.attendance.value[cacheKey])
-
-			Logging:Debug("GetAttendanceStatistics(%s, %s, %s)[%s, %s]", tostring(sd), tostring(ed), tostring(playerMappingFn), cacheKey, tostring(reload))
-
-			if reload then
-				local stats = RaidAttendanceStatistics.For(
-					function() return self:GetHistoryFiltered(sd, ed)() end,
-					playerMappingFn
-				)
-				if stats then
-					self.stats.attendance.value[cacheKey] = stats:GetTotals()
-					self.stats.attendance.stale = false
-				end
+			local stats = self.stats.attendance[cacheKey]
+			if not stats then
+				-- Cache the recorded attendance. Main/alt credit depends on the caller.
+				stats = RaidAttendanceStatistics.For(function() return self:GetHistoryFiltered(sd, ed)() end)
+				self.stats.attendance[cacheKey] = stats
 			end
 
-			return self.stats.attendance.value[cacheKey] or {}
+			return stats:GetTotals(nil, playerMappingFn)
 		end
 	)
 
@@ -367,17 +357,14 @@ function RA:GetRaidStatistics(sd, ed)
 
 	local check, ret = pcall(
 		function()
-			if  self.stats.raid.stale or
-				Util.Tables.IsEmpty(self.stats.raid.value) or
-				Util.Tables.IsEmpty(self.stats.raid.value[cacheKey]) then
+			if Util.Tables.IsEmpty(self.stats.raid[cacheKey]) then
 				local stats = RaidStatistics.For(function() return self:GetHistoryFiltered(sd, ed)() end)
 				if stats then
-					self.stats.raid.value[cacheKey] = stats:GetTotals()
-					self.stats.raid.stale = false
+					self.stats.raid[cacheKey] = stats:GetTotals()
 				end
 			end
 
-			return self.stats.raid.value[cacheKey] or {}
+			return self.stats.raid[cacheKey] or {}
 		end
 	)
 
@@ -469,10 +456,8 @@ function RA:ImportDataFromSync(data)
 			end
 		end
 
-		if imported > 0 then
-			self.stats:MarkAsStale()
-			Util.Tables.Wipe(self.intervalCache)
-			self:Refresh()
+		if persist and imported > 0 then
+			self:OnHistoryChanged()
 		end
 
 		Logging:Debug("ImportDataFromSync(%s) : imported %s history entries, skipped %d import history entries, new history entry count is %d",
@@ -510,11 +495,12 @@ function RA:Delete(ageInDays)
 
 		-- probably a better way to do this than clearing and re-inserting
 		-- however, i'm feeling lazy today
-		if deleteCount > 0 and #retain > 0 then
+		if deleteCount > 0 then
 			history:clear()
 			for _, data in pairs(retain) do
 				history:insert(data)
 			end
+			self:OnHistoryChanged()
 		end
 	end
 end

@@ -36,9 +36,8 @@ Dialog:Register(C.Popups.ConfirmAbort, {
         {
             text = _G.YES,
             on_click = function()
-                AddOn:MasterLooterModule():EndSession()
+                AddOn:MasterLooterModule():EndSession(true)
                 CloseLoot()
-                AddOn:LootAllocateModule():EndSession(true)
             end,
         },
         {
@@ -209,21 +208,18 @@ Dialog:Register(C.Popups.SelectConfiguration, {
     text = format("%s : |cfffcd400%s|r", L['addon_name_colored'], L['select_configuration']),
     height = 60,
     on_show = function(...) AddOn:MasterLooterModule():LayoutConfigSelectionPopup(...) end,
+    on_hide = function(frame) AddOn:MasterLooterModule():NeuterConfigSelectionPopup(frame) end,
     buttons = {
         {
             text = L["select"],
-            on_click = function(frame, ...)
-                --Logging:Debug("SelectConfiguration() : %s", Util.Objects.ToString({...}))
-                AddOn:MasterLooterModule():NeuterConfigSelectionPopup(frame)
-                -- see on_show function
-                AddOn:MasterLooterModule():ActivateConfiguration(frame.data --[[ will be Configuration instance --]])
+            on_click = function(frame, selection)
+                if frame.selectedConfiguration then
+                    selection.onSelected(frame.selectedConfiguration)
+                end
             end,
         },
         {
             text = _G.CANCEL,
-            on_click = function(frame, ...)
-                AddOn:MasterLooterModule():NeuterConfigSelectionPopup(frame)
-            end
         },
     },
     hide_on_escape = false,

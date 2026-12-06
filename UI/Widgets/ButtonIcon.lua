@@ -35,6 +35,7 @@ local ButtonRefresh = AddOn.Package('UI.Widgets'):Class('ButtonRefresh', ButtonI
 
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 
 local Type = {
     Close      = 1,
@@ -81,7 +82,36 @@ function ButtonIcon:initialize(parent, name, type, texture)
     self.texture = texture or DefaultTexture
 end
 
+local function CreateAddRemoveButton(self, isAdd)
+    local button = CreateFrame("Button", self.name, self.parent)
+    button:SetSize(20, 20)
+
+    local hover = Theme.Fill(button, "HIGHLIGHT", Theme.Hover)
+    hover:SetAllPoints()
+    button:SetHighlightTexture(hover, "BLEND")
+
+    local color = isAdd and Theme.Accent or Theme.Text
+    local horizontal = Theme.Stroke(button, "CENTER", -6, 0, 6, 0, color)
+    local vertical = isAdd and Theme.Stroke(button, "CENTER", 0, -6, 0, 6, color)
+    local function SetIconOpacity(alpha)
+        horizontal:SetColorTexture(color[1], color[2], color[3], alpha)
+        if vertical then
+            vertical:SetColorTexture(color[1], color[2], color[3], alpha)
+        end
+    end
+    button:SetScript("OnEnable", function() SetIconOpacity(1) end)
+    button:SetScript("OnDisable", function() SetIconOpacity(0.4) end)
+
+    BaseWidget.Mod(button, 'Tooltip', ButtonIcon.SetTooltip)
+    return button
+end
+
 function ButtonIcon:Create()
+    local isAdd = self.metadata == TypeMetadata[Type.Plus]
+    if isAdd or self.metadata == TypeMetadata[Type.Minus] then
+        return CreateAddRemoveButton(self, isAdd)
+    end
+
     local b = CreateFrame("Button", self.name, self.parent)
     b.NormalTexture = b:CreateTexture(nil,"ARTWORK")
     b.NormalTexture:SetTexture(self.texture)
@@ -226,8 +256,21 @@ function ButtonDown:initialize(parent, name)
     ButtonIconBase.initialize(self, parent, name, ButtonIcon.Type.Down)
 end
 
-function ButtonClose:initialize(parent, name)
-    ButtonIconBase.initialize(self, parent, name, ButtonIcon.Type.Close)
+function ButtonClose:Create()
+    local button = CreateFrame("Button", self.name, self.parent)
+    button:SetSize(20, 20)
+    local descending = Theme.Stroke(button, "CENTER", -4, 4, 4, -4, Theme.Muted)
+    local ascending = Theme.Stroke(button, "CENTER", -4, -4, 4, 4, Theme.Muted)
+    button:HookScript("OnEnter", function()
+        descending:SetColorTexture(unpack(Theme.Text))
+        ascending:SetColorTexture(unpack(Theme.Text))
+    end)
+    button:HookScript("OnLeave", function()
+        descending:SetColorTexture(unpack(Theme.Muted))
+        ascending:SetColorTexture(unpack(Theme.Muted))
+    end)
+    BaseWidget.Mod(button, 'Tooltip', ButtonIcon.SetTooltip)
+    return button
 end
 
 function ButtonTrash:initialize(parent, name)

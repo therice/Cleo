@@ -7,36 +7,37 @@ local Logging = AddOn:GetLibrary("Logging")
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 
-local Width, Height, ListWidth = 865, 650, 165
+local Width, Height, ListWidth = 880, 650, 180
 
 function AddOn:Launchpad()
 	if not self.launchpad then
-		local f = UI:NewNamed('Frame', UIParent, 'LaunchpadPlatform', 'Launchpad', nil, Width, Height)
-		f:SetPoint("CENTER",0,0)
-		f:CreateShadow(20)
-		f:ShadowInside()
+		local f = UI:NewNamed('Frame', UIParent, 'LaunchpadPlatform', 'Launchpad', C.name, Width, Height, true)
 
-		f.modulesList =
-			UI:New('ScrollList', f.content or f)
-				:LineHeight(24)
-				:Size(ListWidth - 1, Height)
-				:Point(0,0 )
-				:FontSize(11)
-				:HideBorders()
-		f.modulesList.borderRight =
-			UI:New('Texture', f.modulesList, 0.24, 0.25, 0.30, 1.0, "BORDER")
-			  :Point("TOPLEFT", f.modulesList, "TOPRIGHT", 0, 0)
-			  :Point("BOTTOMRIGHT",f.modulesList, "BOTTOMRIGHT", 1, 0)
+		local sidebar = Theme.Fill(f.content, "BACKGROUND", Theme.Sidebar)
+		sidebar:SetPoint("TOPLEFT", f.content, "TOPLEFT", 1, -1)
+		sidebar:SetPoint("BOTTOMLEFT", f.content, "BOTTOMLEFT", 1, 1)
+		sidebar:SetWidth(ListWidth - 1)
 
-		f.modulesList.frame.ScrollBar:Size(8,0):Point("TOPRIGHT",0,0):Point("BOTTOMRIGHT",0,0)
-		f.modulesList.frame.ScrollBar.thumb:SetHeight(100)
-		f.modulesList.frame.ScrollBar.buttonUp:Hide()
-		f.modulesList.frame.ScrollBar.buttonDown:Hide()
-		f.modulesList.frame.ScrollBar.borderRight =
-			UI:New('Texture', f.modulesList.frame.ScrollBar, 0.24, 0.25, 0.30, 1.0, "BORDER")
-				:Point("TOPLEFT", f.modulesList.frame.ScrollBar, "TOPLEFT", -1, 0)
-				:Point("BOTTOMRIGHT", f.modulesList.frame.ScrollBar, "BOTTOMLEFT", 0 ,0)
+		local divider = Theme.Fill(f.content, "BORDER", Theme.Border)
+		divider:SetPoint("TOPLEFT", sidebar, "TOPRIGHT")
+		divider:SetPoint("BOTTOMLEFT", sidebar, "BOTTOMRIGHT")
+		divider:SetWidth(1)
+
+		f.modulesList = UI:New('ScrollList', f.content)
+			:LineHeight(32)
+			:LinePaddingLeft(10)
+			:Size(ListWidth - 18, Height - 24)
+			:Point(8, -12)
+			:FontSize(13)
+			:HideBorders()
+		f.modulesList.showSelectionMark = true
+
+		local scrollBar = f.modulesList.frame.ScrollBar
+		scrollBar:Size(8, 0):Point("TOPRIGHT", 0, 0):Point("BOTTOMRIGHT", 0, 0)
+		scrollBar.buttonUp:Hide()
+		scrollBar.buttonDown:Hide()
 
 		f.frames, f.currentFrame = {}, nil
 
@@ -101,7 +102,7 @@ function AddOn:Launchpad()
 			moduleFrame:SetPoint("TOPLEFT", ListWidth, - 16)
 
 			moduleFrame.CreateTitle = function(self)
-				self.title = UI:New('Text', self, self.displayName, 20):Point(15,6):Color(C.Colors.MageBlue:GetRGB()):Top()
+				self.title = UI:New('Text', self, self.displayName, 20):Point(15, 5):Color(unpack(Theme.Text)):Top()
 				return self
 			end
 
@@ -144,10 +145,9 @@ function AddOn:ApplyModules(moduleSuppliers)
 			local _, moduleFrame = self.launchpad:AddModule(metadata[1]:GetName(), name, true)
 			moduleFrame:SetWide()
 			moduleFrame.module = metadata[1]
-			moduleFrame.banner =
-				UI:New('DecorationLine', moduleFrame, true,"BACKGROUND",-5)
-					:Point("TOPLEFT",moduleFrame,0,-16)
-					:Point("BOTTOMRIGHT",moduleFrame,"TOPRIGHT", -2,-36)
+			moduleFrame.banner = Theme.Fill(moduleFrame, "BACKGROUND", Theme.Surface)
+			moduleFrame.banner:SetPoint("TOPLEFT", moduleFrame, "TOPLEFT", 1, -16)
+			moduleFrame.banner:SetPoint("BOTTOMRIGHT", moduleFrame, "TOPRIGHT", -2, -36)
 
 			moduleFrame.GetLaunchPad = function(self)
 				return self:GetParent():GetParent()

@@ -68,7 +68,6 @@ describe("Event", function()
             before_each(function()
                 onReceiveSpy = spy.on(t, 'receiver')
                 _G.IsLoggedIn = function() return true end
-                _G.IsAddOnLoaded = function() return false end
             end)
 
 

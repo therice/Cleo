@@ -31,6 +31,10 @@ function FrameClass:New(name)
 
 end
 
+function FrameClass:IsMouseOver()
+    return false
+end
+
 function FrameClass:IsObjectType(type)
     return self.type == type
 end
@@ -52,8 +56,12 @@ function FrameClass:GetObjectType()
     return "Frame"
 end
 
-function FrameClass:SetMovable()
+function FrameClass:SetMovable(movable)
+    self.movable = not not movable
+end
 
+function FrameClass:IsMovable()
+    return self.movable == true
 end
 
 function FrameClass:RegisterForDrag()
@@ -184,6 +192,10 @@ function FrameClass:SetSize(x, y)
 
 end
 
+function FrameClass:GetSize()
+    return self:GetWidth(), self:GetHeight()
+end
+
 function FrameClass:GetHeight()
     return 600
 end
@@ -254,8 +266,12 @@ function FrameClass:SetMotionScriptsWhileDisabled(enabled)
 
 end
 
-function FrameClass:SetDisabledTexture(texture)
+function FrameClass:SetDisabledTexture(texture, texturePath)
+    self.textures['disabled'] = CreateTexture("disabled", texture, texturePath, self)
+end
 
+function FrameClass:GetDisabledTexture()
+    return self.textures['disabled']
 end
 
 function FrameClass:SetAttribute(k, v)
@@ -270,6 +286,15 @@ function FrameClass:SetNumeric() end
 
 function FrameClass:GetObjectType()
     return self.type
+end
+
+function FrameClass:CreateLine()
+    return {
+        SetStartPoint = function() end,
+        SetEndPoint = function() end,
+        SetThickness = function() end,
+        SetColorTexture = function() end,
+    }
 end
 
 function FrameClass:CreateTexture(name, texture, texturePath)
@@ -337,6 +362,7 @@ function FrameClass:Enable() end
 function FrameClass:Disable() end
 
 function FrameClass:SetClampedToScreen() end
+function FrameClass:SetAlpha() end
 
 function FrameClass:SetOrientation() end
 
@@ -373,6 +399,7 @@ function FrameClass:LockHighlight() end
 function FrameClass:UnlockHighlight() end
 
 function FrameClass:SetResizable() end
+function FrameClass:SetResizeBounds() end
 
 function FrameClass:SetMinResize() end
 
@@ -384,13 +411,56 @@ function FrameClass:SetShadowColor(...) end
 
 function FrameClass:SetShadowOffset(...) end
 
-function FrameClass:SetShown(...) end
+function FrameClass:SetShown(shown)
+    if shown then self:Show() else self:Hide() end
+end
 
 function FrameClass:SetDontSavePosition(...) end
 
 function FrameClass:SetFixedFrameStrata(isFixed) end
 
 function FrameClass:SetFixedFrameLevel(isFixed) end
+
+local function CreateMenuDescription()
+    local entries = {}
+    local description = {entries = entries}
+    local function AddEntry(text, selected, callback, data)
+        local entry = CreateMenuDescription()
+        entry.text, entry.isSelected, entry.callback, entry.data = text, selected, callback, data
+        entry.AddInitializer = function(self, initializer) self.initializer = initializer end
+        entry.SetEnabled = function(self, enabled) self.enabled = enabled end
+        entry.IsEnabled = function(self) return self.enabled ~= false end
+        tinsert(entries, entry)
+        return entry
+    end
+
+    function description:CreateRadio(text, isSelected, callback, data)
+        return AddEntry(text, isSelected, callback, data)
+    end
+    description.CreateCheckbox = description.CreateRadio
+    function description:CreateButton(text, callback, data)
+        return AddEntry(text, nil, callback, data)
+    end
+    function description:CreateTitle(text)
+        return AddEntry(text)
+    end
+    function description:CreateDivider() end
+    function description:SetScrollMode(maxScrollExtent)
+        self.maxScrollExtent = maxScrollExtent
+    end
+    return description
+end
+
+local defaultContextMenu = {}
+MenuVariants = {GetDefaultContextMenuMixin = function() return defaultContextMenu end}
+
+MenuUtil = {
+    CreateContextMenu = function(owner, generator)
+        local menu = CreateMenuDescription()
+        generator(owner, menu)
+        return menu
+    end,
+}
 
 --- @return Frame
 function CreateFrame(kind, name, parent, template)
@@ -402,6 +472,30 @@ function CreateFrame(kind, name, parent, template)
         frame.Click = function(self)  end
         frame.SetEnabled = function(self, enabled)  end
         frame.IsEnabled = function(self) return true end
+    elseif kind == 'DropdownButton' then
+        frame.SetEnabled = function(self, enabled) self.enabled = enabled end
+        frame.IsEnabled = function(self) return self.enabled ~= false end
+        frame.SetupMenu = function(self, generator)
+            self.menuGenerator = generator
+            if self:IsShown() then self:GenerateMenu() end
+        end
+        frame.GenerateMenu = function(self)
+            self.menuDescription = CreateMenuDescription()
+            self.menuGenerator(self, self.menuDescription)
+        end
+        frame.GetMenuDescription = function(self) return self.menuDescription end
+        frame.OpenMenu = function(self)
+            if self:IsEnabled() then self:GenerateMenu() end
+        end
+        if template == "WowStyle1DropdownTemplate" then
+            frame.SetDefaultText = frame.SetText
+            frame.OverrideText = frame.SetText
+            frame.SetTooltip = function(self, tooltip) self.tooltipFunc = tooltip end
+            frame.Text = frame:CreateFontString()
+            frame.Background = frame:CreateTexture()
+            frame.Arrow = frame:CreateTexture()
+            frame.menuMixin = {}
+        end
     elseif kind == 'Slider' then
         frame.GetValue = function(self)  return 1 end
         frame.GetMinMaxValues = function(self)  return 0, 1 end
@@ -418,9 +512,29 @@ function CreateFrame(kind, name, parent, template)
         frame.SetEnabled = function(...)  end
     elseif kind == 'ScrollFrame' then
         frame.SetVerticalScroll = function(...)  end
+    elseif kind == 'ScrollingMessageFrame' then
+        frame.messages = {}
+        frame.SetMaxLines = function(self, maxLines) self.maxLines = maxLines end
+        frame.AddMessage = function(self, text, r, g, b, chatTypeID, accessID)
+            self.messages[#self.messages + 1] = {text, r, g, b, chatTypeID, accessID}
+            if self.maxLines and #self.messages > self.maxLines then table.remove(self.messages, 1) end
+        end
+        frame.GetNumMessages = function(self) return #self.messages end
+        frame.GetMessageInfo = function(self, index) return unpack(self.messages[index]) end
+        frame.RemoveMessagesByPredicate = function(self, predicate)
+            for index = #self.messages, 1, -1 do
+                if predicate(unpack(self.messages[index])) then table.remove(self.messages, index) end
+            end
+        end
+        frame.Clear = function(self) self.messages = {} end
+    elseif kind == 'StatusBar' then
+        frame.SetStatusBarTexture = function() end
+        frame.SetStatusBarColor = function() end
     elseif kind == 'EditBox' then
         frame.SetEnabled = function(self, enabled)  end
         frame.HasFocus = function(self) return true  end
+        frame.SetFocus = function(self) self.focused = true end
+        frame.HighlightText = function(self, from, to) self.highlight = {from or 0, to or #self:GetText()} end
     end
 
     if template then
@@ -496,6 +610,7 @@ function TextureClass:Hide() end
 function TextureClass:SetTexture(texture) end
 
 function TextureClass:SetBlendMode(mode) end
+function TextureClass:GetBlendMode() return "ADD" end
 
 function TextureClass:SetWidth(width) end
 
@@ -562,6 +677,8 @@ function AgClass:CreateAnimation(type, name)
 end
 
 function AgClass:SetToFinalAlpha() end
+function AgClass:SetLooping() end
+function AgClass:Stop() end
 
 function CreateAnimationGroup(name)
     local ag = AgClass:New(name)
@@ -607,7 +724,11 @@ function WoWAPI_FireEvent(event,...)
     end
 end
 
+local updatingFrames = false
 function WoWAPI_FireUpdate(forcedTime)
+    -- Frame updates requested by a callback wait for the next frame.
+    if updatingFrames then return end
+    updatingFrames = true
     if forcedTime then  _time = forcedTime end
     local now = GetTime()
     for _,frame in pairs(frames) do
@@ -617,10 +738,15 @@ function WoWAPI_FireUpdate(forcedTime)
             if now == 0 then frame.timer = 0 end
             _G.arg1 = now - frame.timer
             --print('OnUpdate(' .. tostring(frame:GetName()  or "NO_NAME").. ') => ' .. tostring(now - frame.timer))
-            frame.scripts.OnUpdate(frame, now - frame.timer)
+            local ok, err = pcall(frame.scripts.OnUpdate, frame, now - frame.timer)
             frame.timer = now
+            if not ok then
+                updatingFrames = false
+                error(err, 0)
+            end
         end
     end
+    updatingFrames = false
 end
 
 function PanelTemplates_TabResize() end

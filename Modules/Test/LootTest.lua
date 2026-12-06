@@ -87,6 +87,29 @@ describe("Loot", function()
 			assert.are.same(loot.items[1].sessions, {1, 2})
 			loot:Stop()
 		end)
+		it("anchors response buttons to their own row below the item details", function()
+			loot:Start({ItemRef('item:18832')}, false)
+			local entry = loot.EntryManager:GetEntry(loot.items[1])
+			local button = entry.buttons[1]
+			local setPoint = button.SetPoint
+			local anchor, target, offset
+			button.SetPoint = function(self, point, relativeTo, relativePoint, x, y)
+				anchor, target, offset = relativePoint, relativeTo, y
+				setPoint(self, point, relativeTo, relativePoint, x, y)
+			end
+			finally(function()
+				button.SetPoint = setPoint
+				loot:Stop()
+			end)
+
+			entry:UpdateButtons()
+			assert.equals("BOTTOMLEFT", anchor)
+			assert.is_true(rawequal(entry.frame, target))
+			assert.is_true(offset > 0)
+			assert.is_true(rawequal(entry.frame, entry.timer:GetParent()))
+			assert.is_true(rawequal(entry.timer, entry.timeoutBar:GetParent()))
+		end)
+
 		it("handles response(s)", function()
 			local lt = {
 				ItemRef('item:18832'),

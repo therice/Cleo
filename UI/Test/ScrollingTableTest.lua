@@ -22,6 +22,33 @@ describe("Scrolling Table", function()
         end)
     end)
 
+    it("preserves the scrollbar offset when the filter range changes", function()
+        local st = ST.New(STColumnBuilder():column("value"):width(100):build(), 2, 20)
+        local bar = st.scrollframe.ScrollBar
+        local slider = bar.slider
+        local lower, upper, offset = 0, 0, 0
+        slider.GetMinMaxValues = function() return lower, upper end
+        slider.GetValue = function() return offset end
+        slider.SetMinMaxValues = function(_, first, last) lower, upper = first, last end
+        slider.SetValue = function(_, value) offset = math.max(lower, math.min(upper, value)) end
+
+        local rows = {}
+        for i = 1, 6 do rows[i] = {cols = {{value = i}}} end
+        st:SetData(rows)
+        bar:SetValue(40)
+
+        local shown = 5
+        st:SetFilter(function(_, row) return row.cols[1].value <= shown end)
+        assert.equals(60, upper)
+        assert.equals(40, bar:GetValue())
+
+        shown = 3
+        st:DoFilter()
+        assert.equals(20, upper)
+        assert.equals(20, bar:GetValue())
+        assert.same({1, 2, 3}, st.filtered)
+    end)
+
     describe("column builder", function()
         it("builds", function()
             local cols =
@@ -67,6 +94,25 @@ describe("Scrolling Table", function()
             -- CLASS_ICON_TCOORDS is empty in our test framework
             cells[1].DoCellUpdate(_, f)
             assert.equal(f:GetNormalTexture().texture, 'Interface/ICONS/INV_Misc_QuestionMark')
+        end)
+
+        it("requires two clicks on the same record when a remove cell is reused", function()
+            local removed = {}
+            local records = {{id = 1}, {id = 2}}
+            local cell = CreateFrame("Button")
+            local delete = STCellBuilder():deleteCell(function(_, data, row)
+                removed[#removed + 1] = data[row].id
+            end):build()[1]
+
+            delete.DoCellUpdate(nil, cell, records, nil, nil, 1)
+            local button = cell.deleteButton
+            button:GetScript("OnClick")(button)
+            delete.DoCellUpdate(nil, cell, records, nil, nil, 2)
+            assert.is_true(button == cell.deleteButton)
+            button:GetScript("OnClick")(button)
+            assert.same({}, removed)
+            button:GetScript("OnClick")(button)
+            assert.same({2}, removed)
         end)
     end)
 end)

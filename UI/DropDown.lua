@@ -1,5 +1,6 @@
 local _, AddOn = ...
 local Util = AddOn:GetLibrary('Util')
+local Theme = AddOn.Require('UI.Theme')
 local Attributes, Builder = AddOn.Package('UI.Util').Attributes, AddOn.Package('UI.Util').Builder
 --- @type LibLogging
 local Logging = AddOn:GetLibrary('Logging')
@@ -65,6 +66,61 @@ local DropDown = AddOn.Instance(
             }
         end
 )
+
+-- MSA reuses its rows across menus. Style only rows initialized by Cleo's themed windows.
+local originalHighlights = {}
+_G.hooksecurefunc("MSA_DropDownMenu_AddButton", function(info, level)
+    local listName = "MSA_DropDownList" .. (level or 1)
+    local list = _G[listName]
+    local buttonName = listName .. "Button" .. list.numButtons
+    local highlight = _G[buttonName .. "Highlight"]
+    local original = originalHighlights[highlight]
+    if not Theme.IsAppliedTo(_G.MSA_DROPDOWNMENU_INIT_MENU) then
+        if original then
+            highlight:SetTexture(original.texture)
+            highlight:SetBlendMode(original.blendMode)
+            originalHighlights[highlight] = nil
+        end
+        return
+    end
+
+    if not original then
+        originalHighlights[highlight] = {texture = highlight:GetTexture(), blendMode = highlight:GetBlendMode()}
+    end
+    highlight:SetColorTexture(unpack(Theme.Hover))
+    highlight:SetBlendMode("BLEND")
+    if not info.text then return end
+    local button = _G[buttonName]
+    Theme.SetButtonFonts(button)
+    if info.isTitle or info.notClickable then
+        button:SetDisabledFontObject(Theme.GetControlFont(info.isTitle and "Accent" or "Text"))
+    end
+    list.maxWidth = math.max(list.maxWidth, _G.MSA_DropDownMenu_GetButtonWidth(button))
+end)
+
+-- MSA shares its list frames between addons. Give Cleo menus their own backdrop.
+local menuBackdrops = {}
+_G.hooksecurefunc("MSA_ToggleDropDownMenu", function(level)
+    local listName = "MSA_DropDownList" .. (level or 1)
+    local list = _G[listName]
+    if not list then return end
+
+    local backdrop = menuBackdrops[list]
+    if not list:IsShown() or not Theme.IsAppliedTo(list.dropdown) then
+        if backdrop then backdrop:Hide() end
+        return
+    end
+
+    if not backdrop then
+        backdrop = CreateFrame("Frame", nil, list, "BackdropTemplate")
+        backdrop:SetAllPoints(list)
+        Theme.ApplyBackdrop(backdrop, Theme.Surface)
+        menuBackdrops[list] = backdrop
+    end
+    _G[listName .. "Backdrop"]:Hide()
+    _G[listName .. "MenuBackdrop"]:Hide()
+    backdrop:Show()
+end)
 
 --- @return UI.DropDown.EntryBuilder
 function DropDown.EntryBuilder()

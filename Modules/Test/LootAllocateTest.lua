@@ -181,6 +181,29 @@ describe("LootAllocate", function()
 			la:Update(true)
 		end)
 
+		it("distinguishes selected, awarded, and pending sessions", function()
+			local theme = AddOn.Require('UI.Theme')
+			local active, inactive = la.session, 2
+			assert.equal(1, active)
+			local activeButton, inactiveButton = la.sessionButtons[active], la.sessionButtons[inactive]
+			local activeBorder, inactiveBorder = activeButton.SetBorderColor, inactiveButton.SetBorderColor
+			finally(function()
+				activeButton.SetBorderColor = activeBorder
+				inactiveButton.SetBorderColor = inactiveBorder
+			end)
+
+			local activeColor, inactiveColor
+			activeButton.SetBorderColor = function(_, color) activeColor = color end
+			inactiveButton.SetBorderColor = function(_, color) inactiveColor = color end
+			la:UpdateSessionButton(active, nil, la:GetEntry(active).link, false)
+			la:UpdateSessionButton(inactive, nil, la:GetEntry(inactive).link, false)
+			assert.same(theme.Accent, activeColor)
+			assert.same(theme.Border, inactiveColor)
+
+			la:UpdateSessionButton(inactive, nil, la:GetEntry(inactive).link, true)
+			assert.equal("green", inactiveColor)
+		end)
+
 		it("solicits responses", function()
 			_G.MSA_DROPDOWNMENU_MENU_VALUE = "_CANDIDATE"
 			la.SolicitResponseButton(AddOn.player:GetName(), true, la)
@@ -195,10 +218,114 @@ describe("LootAllocate", function()
 			la.SolicitResponseButton(AddOn.player:GetName(), true, la)
 		end)
 
+		it("refreshes live responses and rolls in the last sorted order", function()
+			local session, st = la.session, la.frame.st
+			local name = st.data[st.filtered[#st.filtered]].name
+			for _, row in ipairs(st.data) do
+				la:SetCandidateData(session, row.name, "roll", 50)
+			end
+			la:SetCandidateData(session, name, "roll", 99)
+
+			local rollHeader = st.head.cols[10]
+			local clickHeader = rollHeader:GetScript("OnClick")
+			clickHeader(rollHeader, C.Buttons.Left)
+			local selected = st.filtered[1]
+			assert.equals(name, st.data[selected].name)
+			st:SetSelection(selected)
+			local order, visible = Util.Tables.Copy(st.sorttable), Util.Tables.Copy(st.filtered)
+
+			local elapsed = stub(la.sw, "Elapsed").returns(2000)
+			local filters = AddOn:ModuleSettings(la:GetName()).filters
+			local passFilter = filters[C.Responses.Pass]
+			finally(function()
+				elapsed:revert()
+				filters[C.Responses.Pass] = passFilter
+			end)
+
+			la:OnChangeResponseReceived(session, name, C.Responses.Pass)
+			la:OnRollReceived(name, 1, {session})
+			assert.same(order, st.sorttable)
+			assert.same(visible, st.filtered)
+			assert.equals(selected, st:GetSelection())
+			assert.equals(AddOn:GetResponse(C.Responses.Pass).text, st.rows[1].cols[3].text:GetText())
+			assert.equals(1, tonumber(st.rows[1].cols[10].text:GetText()))
+
+			local filter = la.frame.filter
+			assert.equals(_G.FILTER, filter:GetText())
+			filter:OpenMenu()
+			local _, pass = Util.Tables.FindFn(filter:GetMenuDescription().entries,
+				function(option) return option.data == C.Responses.Pass end)
+			assert.is_true(pass.isSelected(pass.data))
+			pass.callback(pass.data)
+			assert.is_false(pass.isSelected(pass.data))
+			assert.is_false(Util.Tables.ContainsValue(st.filtered, selected))
+			pass.callback(pass.data)
+			la:SwitchSession(session == 1 and 2 or 1)
+			la:SwitchSession(session)
+			assert.same(order, st.sorttable)
+			assert.same(visible, st.filtered)
+
+			-- A new explicit descending sort uses the updated roll.
+			clickHeader(rollHeader, C.Buttons.Left)
+			clickHeader(rollHeader, C.Buttons.Left)
+			assert.equals(selected, st.filtered[#st.filtered])
+		end)
+
 		it("ends session", function()
 			la:EndSession(true)
 			assert(not la.frame:IsVisible())
 			assert(not la:IsEnabled())
+		end)
+
+		it("closes both windows when the group's abort message arrives after the master looter resigns", function()
+			AddOn:CallModule("LootAllocate")
+			la:ReceiveLootTable(AddOn.lootTable)
+			local loot = AddOn:LootModule()
+			assert.is_true(la.frame:IsShown())
+			assert.is_true(loot.frame:IsShown())
+			WoWAPI_FireUpdate(GetTime() + 10)
+
+			local masterLooter, group, raid = AddOn.masterLooter, _G.IsInGroupVal, _G.IsInRaidVal
+			_G.IsInGroupVal, _G.IsInRaidVal = true, false
+			local compare = stub(_G, 'UnitIsUnit', function(first, second) return first == second end)
+			local transport = C_ChatInfo.SendAddonMessage
+			local comm = AddOn.Require('Core.Comm').private
+			local prefix, message, channel
+			local send = stub(C_ChatInfo, 'SendAddonMessage', function(p, data, distribution, target)
+				local _, command = comm:ProcessReceived(data)
+				if p == C.CommPrefixes.Main and command == C.Commands.LootSessionEnd then
+					prefix, message, channel = p, data, distribution
+					return Enum.SendAddonMessageResult.Success
+				end
+				return transport(p, data, distribution, target)
+			end)
+			finally(function()
+				send:revert()
+				compare:revert()
+				AddOn.masterLooter = masterLooter
+				_G.IsInGroupVal, _G.IsInRaidVal = group, raid
+			end)
+
+			local abort = la.frame.abort
+			abort:GetScript('OnClick')(abort)
+			local confirmation = AddOn:GetLibrary('Dialog'):ActiveDialog(C.Popups.ConfirmAbort)
+			confirmation:GetScript('OnShow')(confirmation)
+			local yes = confirmation.buttons[1]
+			yes:GetScript('OnClick')(yes)
+			confirmation:GetScript('OnHide')(confirmation)
+			WoWAPI_FireUpdate(GetTime() + 10)
+			assert.equals(C.Channels.Party, channel)
+			assert.is_true(la.frame:IsShown())
+			assert.is_true(loot.frame:IsShown())
+
+			AddOn.masterLooter = nil
+			WoWAPI_FireEvent('CHAT_MSG_ADDON', prefix, message, channel, 'Unrelated-Realm1')
+			assert.is_true(loot.frame:IsShown())
+			WoWAPI_FireEvent('CHAT_MSG_ADDON', prefix, message, channel, masterLooter:GetName())
+			assert.is_false(la.frame:IsShown())
+			assert.is_false(loot.frame:IsShown())
+			assert.is_false(loot:IsEnabled())
+			assert.same({}, AddOn.lootTable)
 		end)
 	end)
 end)

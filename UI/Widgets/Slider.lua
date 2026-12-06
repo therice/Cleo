@@ -13,6 +13,7 @@ local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 local Slider = AddOn.Package('UI.Widgets'):Class('Slider', BaseWidget)
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 
 local GameTooltip = GameTooltip
 
@@ -31,6 +32,7 @@ function Slider:initialize(parent, name, horizontal, width, height, x, y, relati
 end
 
 function Slider:Create()
+	local themed = Theme.IsAppliedTo(self.parent)
 	local slider = CreateFrame("Slider", self.name, self.parent)
 	slider:SetOrientation(self.horizontal and "HORIZONTAL" or "VERTICAL")
 	slider.IsVertical = not self.horizontal
@@ -56,14 +58,19 @@ function Slider:Create()
 		slider.High:SetPoint("BOTTOMLEFT", slider, "BOTTOMRIGHT", 1, 1)
 	end
 
-	if self.horizontal then
-		BaseWidget.Border(slider, 0.24, 0.25, 0.3, 1, 1, 1, 0)
-	else
-		BaseWidget.Border(slider, 0.24, 0.25, 0.3, 1, 1, 0, 1)
+	local r, g, b, a = unpack(themed and Theme.Border or {0.24, 0.25, 0.3, 1})
+	BaseWidget.Border(slider, r, g, b, a, 1, self.horizontal and 1 or 0, self.horizontal and 0 or 1)
+	if themed then
+		local track = Theme.Fill(slider, "BACKGROUND", Theme.Raised)
+		track:SetAllPoints(slider)
 	end
 
 	slider.Thumb = slider:CreateTexture()
-	slider.Thumb:SetColorTexture(0.44,0.45,0.50,0.7)
+	if themed then
+		slider.Thumb:SetColorTexture(unpack(Theme.Accent))
+	else
+		slider.Thumb:SetColorTexture(0.44, 0.45, 0.50, 0.7)
+	end
 	if self.horizontal then slider.Thumb:SetSize(16,8) else slider.Thumb:SetSize(8,16) end
 	slider:SetThumbTexture(slider.Thumb)
 
@@ -100,12 +107,15 @@ function Slider:Create()
 	slider._SetEnabled = slider.SetEnabled
 	slider.SetEnabled = Slider.SetEnabled
 
-	local fontName, _, fontFlags = slider.text:GetFont()
-	slider.Text:SetFont(fontName, 10, fontFlags)
-	fontName, _, fontFlags = slider.Low:GetFont()
-	slider.Low:SetFont(fontName, 10, fontFlags)
-	fontName, _, fontFlags = slider.High:GetFont()
-	slider.High:SetFont(fontName, 10, fontFlags)
+	for _, label in ipairs({slider.Text, slider.Low, slider.High}) do
+		if themed then
+			Theme.SetFont(label, label == slider.Text and 12 or 11)
+			label:SetTextColor(unpack(Theme.Muted))
+		else
+			local path, _, flags = label:GetFont()
+			label:SetFont(path, 10, flags)
+		end
+	end
 
 	if self.width and self.height then
 		slider:Size(self.width, self.height)
@@ -162,12 +172,15 @@ end
 
 function Slider.WithEditBox(self)
 	if not self.editBox then
+		local themed = Theme.IsAppliedTo(self)
 		self.editBox =
 			NativeUI:New('EditBox', self:GetParent(), nil, true)
-				:Point("CENTER", self, "CENTER", 0, -15)
-				:ColorBorder(C.Colors.ItemArtifact:GetRGB())
-				:Size(50, 10)
-		self.editBox:SetFontObject(GameFontHighlightSmall)
+				:Point("CENTER", self, "CENTER", 0, themed and -18 or -15)
+				:Size(50, themed and 16 or 10)
+		if not themed then
+			self.editBox:ColorBorder(C.Colors.ItemArtifact:GetRGB())
+			self.editBox:SetFontObject(GameFontHighlightSmall)
+		end
 		self.editBox:SetJustifyH("CENTER")
 		self.editBox:SetScript(
 				"OnEnterPressed",

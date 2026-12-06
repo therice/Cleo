@@ -78,6 +78,59 @@ describe("Raid Audit", function()
 			ra = nil
 		end)
 
+		it("refreshes the selected date and invalidates cached statistics after a new record", function()
+			NewTrafficAuditDb(ra, {})
+			local function AddRecord(timestamp, encounterId)
+				local record = RaidRosterRecord(timestamp)
+				record.actor = {AddOn.player:GetClassId(), AddOn.player:GetShortName()}
+				record.players = {record.actor}
+				record.instanceId = 409
+				record.encounterId = encounterId
+				record.encounterDifficultyId = 3
+				record.success = true
+				ra:OnRecordAdd(record)
+			end
+
+			local first = parse_utc('2022-11-09T12:00:00Z').time
+			local start, earlier, later = Date(first - 3600), Date(first + 120), Date(first + 86400)
+			AddRecord(first, 663)
+			local earlyStats = ra:GetRaidStatistics(start, earlier)
+			local lateStats = ra:GetRaidStatistics(start, later)
+			assert.equals(1, earlyStats.instances[409].total)
+			assert.equals(1, lateStats.instances[409].total)
+
+			AddOn:PrepareForLaunch()
+			ra.interfaceFrame:Show()
+			local frame = ra.raidTab.tab
+			frame:Show()
+			ra.raidTab:BuildData()
+			local dates = frame.date
+			dates:SetSelection(1)
+			dates.events.OnClick(nil, nil, dates.data, nil, 1, 1, 1, dates, AddOn.Constants.Buttons.Left)
+			assert.equals(1, #frame.st.filtered)
+
+			AddRecord(first + 60, 664)
+			assert.equals(2, #frame.st.filtered)
+			assert.equals(2, ra:GetRaidStatistics(start, earlier).instances[409].total)
+			assert.equals(2, ra:GetRaidStatistics(start, later).instances[409].total)
+
+			ra:Delete(1)
+			assert.equals(0, #frame.st.filtered)
+			assert.is_nil(dates:GetSelection())
+
+			frame:Hide()
+			local raidStats, playerStats = ra.raidStatsTab, ra.playerStatsTab
+			playerStats.tab:Hide()
+			raidStats.tab:Show()
+			AddRecord(Date().time, 663)
+			assert.equals(2, #raidStats.tab.st.data)
+
+			raidStats.tab:Hide()
+			playerStats.tab:Show()
+			AddRecord(Date().time, 664)
+			assert.equals(1, #playerStats.tab.st.data)
+		end)
+
 		it("raid statistics", function()
 			NewTrafficAuditDb(ra, RaidAuditTestData_1)
 			local stats = RaidStatistics.For(function() return cpairs(ra:GetHistory()) end)
@@ -114,6 +167,38 @@ describe("Raid Audit", function()
 			NewTrafficAuditDb(ra, RaidAuditTestData_2)
 			local stats = ra:GetAttendanceStatistics(14)
 			assert(stats.total <= 8)
+		end)
+		it("counts attendance across raids and credits alts using the current mapping", function()
+			NewTrafficAuditDb(ra, {})
+			local date = parse_utc('2022-11-09T12:00:00Z').time
+			local main, otherMain, alt = "First Main", "Second Main", "Alt Player"
+			local function AddRecord(timestamp, instanceId, players)
+				local record = RaidRosterRecord(timestamp)
+				record.actor = players[1]
+				record.players = players
+				record.instanceId = instanceId
+				record.encounterId = 663
+				record.encounterDifficultyId = 3
+				record.success = true
+				ra:OnRecordAdd(record)
+			end
+			AddRecord(date, 409, {{1, main}, {1, alt}})
+			AddRecord(date + 86400, 469, {{1, alt}})
+			local start, finish = Date(date - 60), Date(date + 86460)
+			local credited = ra:GetAttendanceStatistics(start, finish, function(name) return name == alt and main or name end)
+			assert.equals(2, credited.total)
+			assert.equals(2, credited.players[main].count)
+			assert.is_nil(credited.players[alt])
+
+			local remapped = ra:GetAttendanceStatistics(start, finish, function(name) return name == alt and otherMain or name end)
+			assert.equals(2, remapped.total)
+			assert.equals(1, remapped.players[main].count)
+			assert.equals(2, remapped.players[otherMain].count)
+
+			local recorded = ra:GetAttendanceStatistics(start, finish)
+			assert.equals(2, recorded.total)
+			assert.equals(1, recorded.players[main].count)
+			assert.equals(2, recorded.players[alt].count)
 		end)
 		it("normalizes interval", function()
 			NewTrafficAuditDb(ra, RaidAuditTestData_2)

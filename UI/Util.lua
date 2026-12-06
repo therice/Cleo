@@ -13,6 +13,7 @@ local Window = AddOn:GetLibrary('Window')
 local UIPackage, UIUtilPackage = AddOn.Package('UI'), AddOn.Package('UI.Util')
 -- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 -- @type UI.Native.BaseWidget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 
@@ -120,6 +121,29 @@ function ColoredDecorator:decorate(...)
     return U.RGBToHexPrefix(self.r, self.g, self.b) .. ColoredDecorator.super:decorate(...) .. "|r"
 end
 
+function U.QueueRefresh(module, refresh)
+    local frame = module.interfaceFrame
+    if module.refreshPending or not module:IsEnabled() or not frame or not frame:IsVisible() then return end
+
+    -- Multiple records can arrive before the next frame.
+    module.refreshPending = true
+    C_Timer.After(0, function()
+        module.refreshPending = nil
+        refresh(module)
+    end)
+end
+
+function U.IsDoubleClick(button, target)
+    local now = GetTime()
+    if button.lastClickTarget == target and button.lastClick and now - button.lastClick <= 0.5 then
+        button.lastClick, button.lastClickTarget = nil, nil
+        return true
+    end
+
+    button.lastClick, button.lastClickTarget = now, target
+    return false
+end
+
 --- Used to decorate LibDialog Popups
 function U.DecoratePopup(frame)
     -- basic fixup for the library provided frame
@@ -132,17 +156,21 @@ function U.DecoratePopup(frame)
     frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
     frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
 
-    -- change the border and backdroup
-    -- frame.border = BaseWidget.Shadow(frame, 20)
-    frame:SetBackdrop({bgFile=BaseWidget.ResolveTexture('white')})
-    frame:SetBackdropColor(0.05,0.05,0.07,0.98)
+    frame.cleoTheme = true
+    Theme.ApplyBackdrop(frame, Theme.Surface)
+    Theme.SetFont(frame.text, 14)
+    frame.text:SetTextColor(unpack(Theme.Text))
 
     -- replace the close button
+    if not frame.close then
+        frame.close = UI:New('ButtonClose', frame):Tooltip(_G.CLOSE)
+        frame.close:SetSize(22, 22)
+        frame.close:SetPoint("TOPRIGHT", -3, -3)
+        frame.close:SetScript("OnClick", function() frame.close_button:Click() end)
+        frame:HookScript("OnHide", function(self) self.close:Hide() end)
+    end
+    if frame.close_button:IsShown() then frame.close:Show() end
     frame.close_button:Hide()
-    frame.close = UI:New('ButtonClose', frame)
-    frame.close:SetSize(18,18)
-    frame.close:SetPoint("TOPRIGHT",-1,0)
-    frame.close:SetScript("OnClick", function() frame.close_button:Click() end)
 
     -- replace the other buttons
     for buttonIndex = 1, #frame.buttons do
@@ -158,7 +186,9 @@ function U.DecoratePopup(frame)
             frame.replacement_buttons[buttonIndex] = replacement
         end
 
-        replacement:SetText(delegate:GetText())
+        local text = delegate:GetText()
+        replacement:SetText(text)
+        Theme.SetSecondary(replacement, text == _G.CANCEL or text == _G.CLOSE or text == _G.NO)
         replacement:SetSize(delegate:GetSize())
         replacement:SetPoint("TOPLEFT", delegate, "TOPLEFT")
         replacement:SetPoint("BOTTOMRIGHT", delegate, "BOTTOMRIGHT")
@@ -335,7 +365,7 @@ function U.ActionTypeDecorator(actionType)
 end
 
 function U.ItemQualityDecorator(rarity)
-    return ColoredDecorator(GetItemQualityColor(rarity))
+    return ColoredDecorator(C_Item.GetItemQualityColor(rarity))
 end
 
 function U.ClassIconFn()
@@ -361,24 +391,25 @@ function U.IconFn()
     end
 end
 
-function U.ItemIconFn()
+function U.ItemIconFn(preserveOnClick)
     return function(frame, link, texture)
         if not texture and link then
-            texture = select(5, GetItemInfoInstant(link))
+            texture = select(5, C_Item.GetItemInfoInstant(link))
         end
         frame:SetNormalTexture(texture or "Interface/ICONS/INV_Misc_QuestionMark.png")
         if link then
             frame:SetScript("OnEnter", function() U:CreateHypertip(link, frame, "ANCHOR_RIGHT") end)
             frame:SetScript("OnLeave", function() U:HideTooltip() end)
-            frame:SetScript("OnClick", function()
-                if IsModifiedClick() then
-                    HandleModifiedItemClick(link)
-                end
-            end)
         else
             frame:SetScript("OnEnter", nil)
             frame:SetScript("OnLeave", nil)
-            frame:SetScript("OnClick", nil)
+        end
+        if not preserveOnClick then
+            frame:SetScript("OnClick", link and function()
+                if IsModifiedClick() then
+                    HandleModifiedItemClick(link)
+                end
+            end or nil)
         end
     end
 end

@@ -40,245 +40,246 @@ lib.TokenEquipmentLocations = {
 lib.TokenItems = {
 }
 
--- https://wow.gamepedia.com/ItemType
+local ItemClass, ArmorSubclass, WeaponSubclass = Enum.ItemClass, Enum.ItemArmorSubclass, Enum.ItemWeaponSubclass
+
 local DisallowedByClass = {
     DEATHKNIGHT = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_SHIELD] = true,
-            [LE_ITEM_ARMOR_IDOL]   = true,
-            [LE_ITEM_ARMOR_LIBRAM] = true,
-            [LE_ITEM_ARMOR_TOTEM]  = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Shield] = true,
+            [ArmorSubclass.Idol]   = true,
+            [ArmorSubclass.Libram] = true,
+            [ArmorSubclass.Totem]  = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_BOWS]     = true,
-            [LE_ITEM_WEAPON_CROSSBOW] = true,
-            [LE_ITEM_WEAPON_WAND]     = true,
-            [LE_ITEM_WEAPON_THROWN]   = true,
-            [LE_ITEM_WEAPON_DAGGER]   = true,
-            [LE_ITEM_WEAPON_UNARMED]  = true,
-            [LE_ITEM_WEAPON_GUNS]     = true,
-            [LE_ITEM_WEAPON_STAFF]    = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Bows]     = true,
+            [WeaponSubclass.Crossbow] = true,
+            [WeaponSubclass.Wand]     = true,
+            [WeaponSubclass.Thrown]   = true,
+            [WeaponSubclass.Dagger]   = true,
+            [WeaponSubclass.Unarmed]  = true,
+            [WeaponSubclass.Guns]     = true,
+            [WeaponSubclass.Staff]    = true,
         }
     },
     DRUID       = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_MAIL]   = true,
-            [LE_ITEM_ARMOR_PLATE]  = true,
-            [LE_ITEM_ARMOR_SHIELD] = true,
-            [LE_ITEM_ARMOR_LIBRAM] = true,
-            [LE_ITEM_ARMOR_SIGIL]  = true,
-            [LE_ITEM_ARMOR_TOTEM]  = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Mail]   = true,
+            [ArmorSubclass.Plate]  = true,
+            [ArmorSubclass.Shield] = true,
+            [ArmorSubclass.Libram] = true,
+            [ArmorSubclass.Sigil]  = true,
+            [ArmorSubclass.Totem]  = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_BOWS]     = true,
-            [LE_ITEM_WEAPON_CROSSBOW] = true,
-            [LE_ITEM_WEAPON_GUNS]     = true,
-            [LE_ITEM_WEAPON_AXE1H]    = true,
-            [LE_ITEM_WEAPON_SWORD1H]  = true,
-            [LE_ITEM_WEAPON_AXE2H]    = true,
-            [LE_ITEM_WEAPON_SWORD2H]  = true,
-            [LE_ITEM_WEAPON_WAND]     = true,
-            [LE_ITEM_WEAPON_THROWN]   = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Bows]     = true,
+            [WeaponSubclass.Crossbow] = true,
+            [WeaponSubclass.Guns]     = true,
+            [WeaponSubclass.Axe1H]    = true,
+            [WeaponSubclass.Sword1H]  = true,
+            [WeaponSubclass.Axe2H]    = true,
+            [WeaponSubclass.Sword2H]  = true,
+            [WeaponSubclass.Wand]     = true,
+            [WeaponSubclass.Thrown]   = true,
         },
     },
     HUNTER      = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_PLATE]  = true,
-            [LE_ITEM_ARMOR_SHIELD] = true,
-            [LE_ITEM_ARMOR_IDOL]   = true,
-            [LE_ITEM_ARMOR_LIBRAM] = true,
-            [LE_ITEM_ARMOR_SIGIL]  = true,
-            [LE_ITEM_ARMOR_TOTEM]  = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Plate]  = true,
+            [ArmorSubclass.Shield] = true,
+            [ArmorSubclass.Idol]   = true,
+            [ArmorSubclass.Libram] = true,
+            [ArmorSubclass.Sigil]  = true,
+            [ArmorSubclass.Totem]  = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_MACE1H] = true,
-            [LE_ITEM_WEAPON_MACE2H] = true,
-            [LE_ITEM_WEAPON_WAND]   = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Mace1H] = true,
+            [WeaponSubclass.Mace2H] = true,
+            [WeaponSubclass.Wand]   = true,
         },
     },
     MAGE        = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_LEATHER] = true,
-            [LE_ITEM_ARMOR_MAIL]    = true,
-            [LE_ITEM_ARMOR_PLATE]   = true,
-            [LE_ITEM_ARMOR_SHIELD]  = true,
-            [LE_ITEM_ARMOR_IDOL]    = true,
-            [LE_ITEM_ARMOR_LIBRAM]  = true,
-            [LE_ITEM_ARMOR_SIGIL]   = true,
-            [LE_ITEM_ARMOR_TOTEM]   = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Leather] = true,
+            [ArmorSubclass.Mail]    = true,
+            [ArmorSubclass.Plate]   = true,
+            [ArmorSubclass.Shield]  = true,
+            [ArmorSubclass.Idol]    = true,
+            [ArmorSubclass.Libram]  = true,
+            [ArmorSubclass.Sigil]   = true,
+            [ArmorSubclass.Totem]   = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_BOWS]     = true,
-            [LE_ITEM_WEAPON_CROSSBOW] = true,
-            [LE_ITEM_WEAPON_GUNS]     = true,
-            [LE_ITEM_WEAPON_UNARMED]  = true,
-            [LE_ITEM_WEAPON_AXE1H]    = true,
-            [LE_ITEM_WEAPON_MACE1H]   = true,
-            [LE_ITEM_WEAPON_POLEARM]  = true,
-            [LE_ITEM_WEAPON_AXE2H]    = true,
-            [LE_ITEM_WEAPON_MACE2H]   = true,
-            [LE_ITEM_WEAPON_SWORD2H]  = true,
-            [LE_ITEM_WEAPON_THROWN]   = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Bows]     = true,
+            [WeaponSubclass.Crossbow] = true,
+            [WeaponSubclass.Guns]     = true,
+            [WeaponSubclass.Unarmed]  = true,
+            [WeaponSubclass.Axe1H]    = true,
+            [WeaponSubclass.Mace1H]   = true,
+            [WeaponSubclass.Polearm]  = true,
+            [WeaponSubclass.Axe2H]    = true,
+            [WeaponSubclass.Mace2H]   = true,
+            [WeaponSubclass.Sword2H]  = true,
+            [WeaponSubclass.Thrown]   = true,
         },
     },
     MONK = {
-        [LE_ITEM_CLASS_ARMOR] = {
-            [LE_ITEM_ARMOR_MAIL]    = true,
-            [LE_ITEM_ARMOR_PLATE]   = true,
-            [LE_ITEM_ARMOR_SHIELD]  = true,
-            [LE_ITEM_ARMOR_IDOL]    = true,
-            [LE_ITEM_ARMOR_LIBRAM]  = true,
-            [LE_ITEM_ARMOR_SIGIL]   = true,
-            [LE_ITEM_ARMOR_TOTEM]   = true,
+        [ItemClass.Armor] = {
+            [ArmorSubclass.Mail]    = true,
+            [ArmorSubclass.Plate]   = true,
+            [ArmorSubclass.Shield]  = true,
+            [ArmorSubclass.Idol]    = true,
+            [ArmorSubclass.Libram]  = true,
+            [ArmorSubclass.Sigil]   = true,
+            [ArmorSubclass.Totem]   = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_BOWS]       = true,
-            [LE_ITEM_WEAPON_CROSSBOW]   = true,
-            [LE_ITEM_WEAPON_GUNS]       = true,
-            [LE_ITEM_WEAPON_DAGGER]     = true,
-            [LE_ITEM_WEAPON_AXE2H]      = true,
-            [LE_ITEM_WEAPON_MACE2H]     = true,
-            [LE_ITEM_WEAPON_SWORD2H]    = true,
-            [LE_ITEM_WEAPON_WAND]       = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Bows]       = true,
+            [WeaponSubclass.Crossbow]   = true,
+            [WeaponSubclass.Guns]       = true,
+            [WeaponSubclass.Dagger]     = true,
+            [WeaponSubclass.Axe2H]      = true,
+            [WeaponSubclass.Mace2H]     = true,
+            [WeaponSubclass.Sword2H]    = true,
+            [WeaponSubclass.Wand]       = true,
         },
     },
     PALADIN     = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_IDOL]  = true,
-            [LE_ITEM_ARMOR_SIGIL] = true,
-            [LE_ITEM_ARMOR_TOTEM] = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Idol]  = true,
+            [ArmorSubclass.Sigil] = true,
+            [ArmorSubclass.Totem] = true,
 
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_BOWS]     = true,
-            [LE_ITEM_WEAPON_CROSSBOW] = true,
-            [LE_ITEM_WEAPON_GUNS]     = true,
-            [LE_ITEM_WEAPON_UNARMED]  = true,
-            [LE_ITEM_WEAPON_STAFF]    = true,
-            [LE_ITEM_WEAPON_WAND]     = true,
-            [LE_ITEM_WEAPON_THROWN]   = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Bows]     = true,
+            [WeaponSubclass.Crossbow] = true,
+            [WeaponSubclass.Guns]     = true,
+            [WeaponSubclass.Unarmed]  = true,
+            [WeaponSubclass.Staff]    = true,
+            [WeaponSubclass.Wand]     = true,
+            [WeaponSubclass.Thrown]   = true,
         },
     },
     PRIEST      = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_LEATHER] = true,
-            [LE_ITEM_ARMOR_MAIL]    = true,
-            [LE_ITEM_ARMOR_PLATE]   = true,
-            [LE_ITEM_ARMOR_SHIELD]  = true,
-            [LE_ITEM_ARMOR_IDOL]    = true,
-            [LE_ITEM_ARMOR_LIBRAM]  = true,
-            [LE_ITEM_ARMOR_SIGIL]   = true,
-            [LE_ITEM_ARMOR_TOTEM]   = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Leather] = true,
+            [ArmorSubclass.Mail]    = true,
+            [ArmorSubclass.Plate]   = true,
+            [ArmorSubclass.Shield]  = true,
+            [ArmorSubclass.Idol]    = true,
+            [ArmorSubclass.Libram]  = true,
+            [ArmorSubclass.Sigil]   = true,
+            [ArmorSubclass.Totem]   = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_BOWS]     = true,
-            [LE_ITEM_WEAPON_CROSSBOW] = true,
-            [LE_ITEM_WEAPON_GUNS]     = true,
-            [LE_ITEM_WEAPON_UNARMED]  = true,
-            [LE_ITEM_WEAPON_AXE1H]    = true,
-            [LE_ITEM_WEAPON_SWORD1H]  = true,
-            [LE_ITEM_WEAPON_POLEARM]  = true,
-            [LE_ITEM_WEAPON_AXE2H]    = true,
-            [LE_ITEM_WEAPON_MACE2H]   = true,
-            [LE_ITEM_WEAPON_SWORD2H]  = true,
-            [LE_ITEM_WEAPON_THROWN]   = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Bows]     = true,
+            [WeaponSubclass.Crossbow] = true,
+            [WeaponSubclass.Guns]     = true,
+            [WeaponSubclass.Unarmed]  = true,
+            [WeaponSubclass.Axe1H]    = true,
+            [WeaponSubclass.Sword1H]  = true,
+            [WeaponSubclass.Polearm]  = true,
+            [WeaponSubclass.Axe2H]    = true,
+            [WeaponSubclass.Mace2H]   = true,
+            [WeaponSubclass.Sword2H]  = true,
+            [WeaponSubclass.Thrown]   = true,
         },
     },
     ROGUE       = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_MAIL]   = true,
-            [LE_ITEM_ARMOR_PLATE]  = true,
-            [LE_ITEM_ARMOR_SHIELD] = true,
-            [LE_ITEM_ARMOR_IDOL]   = true,
-            [LE_ITEM_ARMOR_LIBRAM] = true,
-            [LE_ITEM_ARMOR_SIGIL]  = true,
-            [LE_ITEM_ARMOR_TOTEM]  = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Mail]   = true,
+            [ArmorSubclass.Plate]  = true,
+            [ArmorSubclass.Shield] = true,
+            [ArmorSubclass.Idol]   = true,
+            [ArmorSubclass.Libram] = true,
+            [ArmorSubclass.Sigil]  = true,
+            [ArmorSubclass.Totem]  = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_POLEARM] = true,
-            [LE_ITEM_WEAPON_STAFF]   = true,
-            [LE_ITEM_WEAPON_AXE2H]   = true,
-            [LE_ITEM_WEAPON_MACE2H]  = true,
-            [LE_ITEM_WEAPON_SWORD2H] = true,
-            [LE_ITEM_WEAPON_WAND]    = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Polearm] = true,
+            [WeaponSubclass.Staff]   = true,
+            [WeaponSubclass.Axe2H]   = true,
+            [WeaponSubclass.Mace2H]  = true,
+            [WeaponSubclass.Sword2H] = true,
+            [WeaponSubclass.Wand]    = true,
         },
     },
     SHAMAN      = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_PLATE]  = true,
-            [LE_ITEM_ARMOR_IDOL]   = true,
-            [LE_ITEM_ARMOR_LIBRAM] = true,
-            [LE_ITEM_ARMOR_SIGIL]  = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Plate]  = true,
+            [ArmorSubclass.Idol]   = true,
+            [ArmorSubclass.Libram] = true,
+            [ArmorSubclass.Sigil]  = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_BOWS]     = true,
-            [LE_ITEM_WEAPON_CROSSBOW] = true,
-            [LE_ITEM_WEAPON_GUNS]     = true,
-            [LE_ITEM_WEAPON_SWORD1H]  = true,
-            [LE_ITEM_WEAPON_POLEARM]  = true,
-            [LE_ITEM_WEAPON_SWORD2H]  = true,
-            [LE_ITEM_WEAPON_THROWN]   = true,
-            [LE_ITEM_WEAPON_WAND]     = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Bows]     = true,
+            [WeaponSubclass.Crossbow] = true,
+            [WeaponSubclass.Guns]     = true,
+            [WeaponSubclass.Sword1H]  = true,
+            [WeaponSubclass.Polearm]  = true,
+            [WeaponSubclass.Sword2H]  = true,
+            [WeaponSubclass.Thrown]   = true,
+            [WeaponSubclass.Wand]     = true,
         },
     },
     WARLOCK     = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_LEATHER] = true,
-            [LE_ITEM_ARMOR_MAIL]    = true,
-            [LE_ITEM_ARMOR_PLATE]   = true,
-            [LE_ITEM_ARMOR_SHIELD]  = true,
-            [LE_ITEM_ARMOR_IDOL]    = true,
-            [LE_ITEM_ARMOR_LIBRAM]  = true,
-            [LE_ITEM_ARMOR_SIGIL]   = true,
-            [LE_ITEM_ARMOR_TOTEM]   = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Leather] = true,
+            [ArmorSubclass.Mail]    = true,
+            [ArmorSubclass.Plate]   = true,
+            [ArmorSubclass.Shield]  = true,
+            [ArmorSubclass.Idol]    = true,
+            [ArmorSubclass.Libram]  = true,
+            [ArmorSubclass.Sigil]   = true,
+            [ArmorSubclass.Totem]   = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_BOWS]     = true,
-            [LE_ITEM_WEAPON_CROSSBOW] = true,
-            [LE_ITEM_WEAPON_GUNS]     = true,
-            [LE_ITEM_WEAPON_UNARMED]  = true,
-            [LE_ITEM_WEAPON_AXE1H]    = true,
-            [LE_ITEM_WEAPON_MACE1H]   = true,
-            [LE_ITEM_WEAPON_POLEARM]  = true,
-            [LE_ITEM_WEAPON_AXE2H]    = true,
-            [LE_ITEM_WEAPON_MACE2H]   = true,
-            [LE_ITEM_WEAPON_SWORD2H]  = true,
-            [LE_ITEM_WEAPON_THROWN]   = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Bows]     = true,
+            [WeaponSubclass.Crossbow] = true,
+            [WeaponSubclass.Guns]     = true,
+            [WeaponSubclass.Unarmed]  = true,
+            [WeaponSubclass.Axe1H]    = true,
+            [WeaponSubclass.Mace1H]   = true,
+            [WeaponSubclass.Polearm]  = true,
+            [WeaponSubclass.Axe2H]    = true,
+            [WeaponSubclass.Mace2H]   = true,
+            [WeaponSubclass.Sword2H]  = true,
+            [WeaponSubclass.Thrown]   = true,
 
         },
     },
     WARRIOR     = {
-        [LE_ITEM_CLASS_ARMOR]  = {
-            [LE_ITEM_ARMOR_IDOL]   = true,
-            [LE_ITEM_ARMOR_LIBRAM] = true,
-            [LE_ITEM_ARMOR_SIGIL]  = true,
-            [LE_ITEM_ARMOR_TOTEM]  = true,
+        [ItemClass.Armor]  = {
+            [ArmorSubclass.Idol]   = true,
+            [ArmorSubclass.Libram] = true,
+            [ArmorSubclass.Sigil]  = true,
+            [ArmorSubclass.Totem]  = true,
         },
-        [LE_ITEM_CLASS_WEAPON] = {
-            [LE_ITEM_WEAPON_WAND] = true,
+        [ItemClass.Weapon] = {
+            [WeaponSubclass.Wand] = true,
         },
     },
 }
 
 local PreferredArmorTypeByClass = {
-    DEATHKNIGHT = LE_ITEM_ARMOR_PLATE,
-    DRUID       = LE_ITEM_ARMOR_LEATHER,
-    HUNTER      = LE_ITEM_ARMOR_MAIL,
-    MAGE        = LE_ITEM_ARMOR_CLOTH,
-    MONK        = LE_ITEM_ARMOR_LEATHER,
-    PALADIN     = LE_ITEM_ARMOR_PLATE,
-    PRIEST      = LE_ITEM_ARMOR_CLOTH,
-    ROGUE       = LE_ITEM_ARMOR_LEATHER,
-    SHAMAN      = LE_ITEM_ARMOR_MAIL,
-    WARLOCK     = LE_ITEM_ARMOR_CLOTH,
-    WARRIOR     = LE_ITEM_ARMOR_PLATE,
+    DEATHKNIGHT = Enum.ItemArmorSubclass.Plate,
+    DRUID       = Enum.ItemArmorSubclass.Leather,
+    HUNTER      = Enum.ItemArmorSubclass.Mail,
+    MAGE        = Enum.ItemArmorSubclass.Cloth,
+    MONK        = Enum.ItemArmorSubclass.Leather,
+    PALADIN     = Enum.ItemArmorSubclass.Plate,
+    PRIEST      = Enum.ItemArmorSubclass.Cloth,
+    ROGUE       = Enum.ItemArmorSubclass.Leather,
+    SHAMAN      = Enum.ItemArmorSubclass.Mail,
+    WARLOCK     = Enum.ItemArmorSubclass.Cloth,
+    WARRIOR     = Enum.ItemArmorSubclass.Plate,
 }
 
 local PreferredArmorSubTypes = {
-    [LE_ITEM_ARMOR_CLOTH]   = true,
-    [LE_ITEM_ARMOR_LEATHER] = true,
-    [LE_ITEM_ARMOR_MAIL]    = true,
-    [LE_ITEM_ARMOR_PLATE]   = true,
+    [ArmorSubclass.Cloth]   = true,
+    [ArmorSubclass.Leather] = true,
+    [ArmorSubclass.Mail]    = true,
+    [ArmorSubclass.Plate]   = true,
 }
 
 local function GetNumClasses()
@@ -468,7 +469,7 @@ end
 -- https://wowpedia.fandom.com/wiki/ItemLink
 --  E.G. When run by character of level 2, as of Wow Version 4.4.0 (Cataclysm) there are 18 indices
 --
---  /run local _, l = GetItemInfo(63536); print(l:gsub('\124','\124\124')) => |cffa335ee|Hitem:63536::::::::2:::::::::|h[Blade of the Witching Hour]|h|r
+--  /run local _, l = C_Item.GetItemInfo(63536); print(l:gsub('\124','\124\124')) => |cffa335ee|Hitem:63536::::::::2:::::::::|h[Blade of the Witching Hour]|h|r
 --
 -- itemId (1), enchantId (2), gemId1 (3), gemId2 (4), gemId3(5), gemId4(6), suffixId(7), uniqueId(8), linkLevel(9), specializationID(10), modifiersMask(11),  itemContext(12), numModifiers(13), ...
 -- neutralization removes uniqueId, linkLevel, specializationID, modifiersMask, and numModifiers
@@ -521,7 +522,7 @@ lib.IsItemHeroic = Util.Memoize.Memoize(
         Logging:Trace("IsItemHeroic(%s) : NumLines=%s", itemLink, tooltip:NumLines())
 
         for i = 1, math.min(tooltip:NumLines(), 3) or 0 do
-            local line = getglobal(TooltipFrameNameFormat:format(i))
+            local line = _G[TooltipFrameNameFormat:format(i)]
             if line and line.GetText then
                 local text = strtrim(line:GetText() or "")
                 Logging:Trace("IsItemHeroic(%s) : Text=%s, Stripped=%s, Checking=%s", itemLink, gsub(text, "\124", "\124\124"), StripColor(text), HEROIC)
@@ -590,7 +591,7 @@ function lib:GetItemClassesAllowedFlag(itemLink)
 
     local delimiter = ", "
     for i = 1, tooltip:NumLines() or 0 do
-        local line = getglobal(TooltipFrameNameFormat:format(i))
+        local line = _G[TooltipFrameNameFormat:format(i)]
         if line and line.GetText then
             local text = line:GetText() or ""
             Logging:Trace("GetItemClassesAllowedFlag(%s) : Text=%s", itemLink, text)
@@ -626,9 +627,9 @@ function lib:GetItemClassesAllowedFlag(itemLink)
 end
 
 --[[
-ClassCanUse(PRIEST) : Classes=4294967295 EquipLoc=INVTYPE_SHOULDER, TypeId=4 (LE_ITEM_CLASS_ARMOR), SubTypeId=4 (LE_ITEM_ARMOR_CLOTH)
--- TypeId will be number representation of the type, e.g. 4 for LE_ITEM_CLASS_ARMOR
--- SubTypeId will be the number representation of the sub-type, e.g. 1 for LE_ITEM_ARMOR_CLOTH
+ClassCanUse(PRIEST) : Classes=4294967295 EquipLoc=INVTYPE_SHOULDER, TypeId=4 (Enum.ItemClass.Armor), SubTypeId=4 (Enum.ItemArmorSubclass.Cloth)
+-- TypeId will be number representation of the type, e.g. 4 for Enum.ItemClass.Armor
+-- SubTypeId will be the number representation of the sub-type, e.g. 1 for Enum.ItemArmorSubclass.Cloth
 --]]
 function lib:ClassCanUse(class, classesFlag, equipLoc, typeId, subTypeId, checkIfPreferred)
     -- default to not checking preferred unless specified
@@ -657,7 +658,7 @@ function lib:ClassCanUse(class, classesFlag, equipLoc, typeId, subTypeId, checkI
         end
 
         -- it's usable wearable armor, check if preferred type if specified
-        if classCanUse and checkIfPreferred and typeId == LE_ITEM_CLASS_ARMOR and PreferredArmorSubTypes[subTypeId] then
+        if classCanUse and checkIfPreferred and typeId == Enum.ItemClass.Armor and PreferredArmorSubTypes[subTypeId] then
             classCanUse = PreferredArmorTypeByClass[class] == subTypeId
         end
     end

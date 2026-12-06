@@ -32,16 +32,91 @@ describe("Loot Audit", function()
 	end)
 	describe("functional", function()
 
-		--- @type LootAudit
-		local la
-		setup(function()
-			AddOn:CallModule("LootAudit")
-			la = AddOn:LootAuditModule()
-			-- NewLootHistoryDb(lh, LootHistoryTestData_M)
-		end)
+		it("filters loot through Forever menus and keeps the record view available", function()
+			local audit = AddOn:LootAuditModule()
+			local LootRecord = AddOn.Package('Models.Audit').LootRecord
+			local ItemAward = AddOn.Package('Models.Item').ItemAward
+			local L = AddOn.Locale
+			AddOn:PrepareForLaunch()
+			local frame = audit.interfaceFrame
+			frame:Show()
+			audit:BuildData(frame)
+			assert.is_true(frame.empty:IsShown())
+			assert.is_false(frame.clearFilters:IsShown())
+			assert.equals(L["no_entries_in_loot_history"], frame.empty:GetText())
+			local dates = frame.filterControls.date
+			assert.is_true(dates:IsEnabled())
+			dates:OpenMenu()
+			local emptyChoice = dates:GetMenuDescription().entries[1]
+			assert.equals(L["loot_history_no_filter_choices"], emptyChoice.text)
+			local theme = AddOn.Require('UI.Theme')
+			local fontObject, fittedText
+			emptyChoice.initializer({fontString = {
+				SetFont = function() error("Menu text disallows SetFont") end,
+				SetFontObject = function(_, font) fontObject = font end,
+				SetTextColor = function() end,
+				GetText = function() return emptyChoice.text end,
+				SetTextToFit = function(_, text) fittedText = text end,
+			}})
+			assert.is_true(rawequal(theme.GetControlFont("Text"), fontObject))
+			assert.equals(emptyChoice.text, fittedText)
 
-		teardown(function()
-			la = nil
+			local function AddAward(owner, timestamp)
+				local award = LootRecord(timestamp)
+				award.owner = owner
+				award.class = "WARRIOR"
+				award.item = "item:19019"
+				award.response = "Need"
+				award.responseId = 1
+				award.responseOrigin = ItemAward.Origin.Response
+				audit:OnRecordAdd(award)
+				return award
+			end
+
+			local refresh
+			local timer = stub(C_Timer, 'After', function(_, callback) refresh = callback end)
+			local first = AddAward("Mira", 1585928063)
+			local second = AddAward("Vex", 1586014463)
+			assert.stub(timer).was.called(1)
+			timer:revert()
+			refresh()
+			assert.is_false(frame.empty:IsShown())
+			assert.equals(2, #frame.st.filtered)
+
+			dates:OpenMenu()
+			local dateEntries = dates:GetMenuDescription().entries
+			assert.equals(second:FormattedDate(), dateEntries[2].text)
+			dateEntries[2].callback(dateEntries[2].data)
+			assert.is_true(dateEntries[2].isSelected(dateEntries[2].data))
+			assert.equals(second:FormattedDate(), dates:GetText())
+			assert.is_true(frame.clearFilters:IsShown())
+			assert.equals(1, #frame.st.filtered)
+
+			local names = frame.filterControls.name
+			names:OpenMenu()
+			local nameEntries = names:GetMenuDescription().entries
+			assert.equals("Mira", nameEntries[2].text)
+			nameEntries[2].callback(nameEntries[2].data)
+			assert.equals(0, #frame.st.filtered)
+			assert.is_true(frame.empty:IsShown())
+			assert.equals(L["no_matching_loot_history"], frame.empty:GetText())
+
+			audit:SelectRecord(first.owner, first.id)
+			assert.equals(1, #frame.st.filtered)
+			assert.is_false(names:IsEnabled())
+			frame.recordFilterClear:GetScript("OnClick")(frame.recordFilterClear)
+			assert.equals(2, #frame.st.filtered)
+			assert.is_true(names:IsEnabled())
+
+			nameEntries[2].callback(nameEntries[2].data)
+			frame.clearFilters:GetScript("OnClick")()
+			assert.equals(L["all"], names:GetText())
+			assert.is_false(frame.clearFilters:IsShown())
+			assert.equals(2, #frame.st.filtered)
+
+			audit:Delete(1)
+			assert.equals(0, #frame.st.filtered)
+			assert.is_true(frame.empty:IsShown())
 		end)
 	end)
 end)

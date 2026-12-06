@@ -102,7 +102,7 @@ local Storage = {
 --- Replaces current storage with one that is entirely in memory (will not be persisted)
 --- The original storage will be restored on an explicit call to Restore() or logout
 ---
---- /run _G.CleoTesting.LootLedger.Storage:Replace()
+--- /run Cleo.Testing.LootLedger.Storage:Replace()
 function Storage:Replace()
 	Logging:Debug("[Testing.LootLedger.Storage] Replace()")
 
@@ -123,7 +123,7 @@ end
 ---
 --- If previously replaced, restores original storage (replaces test storage)
 ---
---- /run _G.CleoTesting.LootLedger.Storage:Restore()
+--- /run Cleo.Testing.LootLedger.Storage:Restore()
 function Storage:Restore()
 	Logging:Debug("[Testing.LootLedger.Storage] Restore()")
 	if self.original then
@@ -134,7 +134,7 @@ function Storage:Restore()
 
 		self.original = nil
 		if self.eventSubs then
-			AddOn.Unsubscribe(self.eventSub)
+			AddOn.Unsubscribe(self.eventSubs)
 			self.eventSubs = nil
 		end
 	end
@@ -173,32 +173,25 @@ local MasterLooter = {
 function MasterLooter:Become(configId)
 	Logging:Debug("[Testing.MasterLooter] Become(%s) : %s", tostring(AddOn:TestModeEnabled()), tostring(configId))
 
-	if AddOn:TestModeEnabled() then
-		_, AddOn.masterLooter = AddOn:GetMasterLooter()
-		if not AddOn:IsMasterLooter() then
-			self:Print(L["error_test_as_non_leader"])
-			return false
-		end
+	if not AddOn:TestModeEnabled() then return false end
 
-		AddOn:StartHandleLoot(configId)
-
-		--[[
-		local ML = AddOn:MasterLooterModule()
-		AddOn:CallModule(ML:GetName())
-		ML:NewMasterLooter(AddOn.masterLooter)
-
-		if configId then
-			local config = AddOn:ListsModule():GetService().Configuration:Get(configId)
-			if config then
-				ML:ActivateConfiguration(config)
-			end
-		end
-		--]]
-
-		return true
+	local previous = AddOn.masterLooter
+	_, AddOn.masterLooter = AddOn:GetMasterLooter()
+	if not AddOn:IsMasterLooter() then
+		AddOn.masterLooter = previous
+		AddOn:Print(L["error_test_as_non_leader"])
+		return false
 	end
 
-	return false
+	local wasHandlingLoot = AddOn.handleLoot
+	AddOn:StartHandleLoot(configId)
+	local active = AddOn:ListsModule():GetActiveConfiguration()
+	if not AddOn.handleLoot or (configId and (not active or active.config.id ~= configId)) then
+		if AddOn.handleLoot and not wasHandlingLoot then AddOn:StopHandleLoot() end
+		AddOn.masterLooter = previous
+		return false
+	end
+	return true
 end
 
 --- @return boolean indicating if able to resign master looter
@@ -311,6 +304,55 @@ local Testing = {
 	LootSource     = TestLootSource("Testing-0"),
 }
 
+--- Picks items from the bundled dungeon loot catalog and any installed journals.
+function Testing.SampleItems(count)
+	local pool, seen = {}, {}
+	local function AddLoot(loot)
+		for _, entry in ipairs(loot or {}) do
+			local id = type(entry) == "table" and entry[1] or entry
+			if type(id) == "number" and id > 0 and not seen[id] then
+				seen[id] = true
+				if C_Item.DoesItemExistByID(id) then
+					pool[#pool + 1] = id
+				end
+			end
+		end
+	end
+
+	AddLoot(AddOn.TestItems)
+
+	local fojji = _G.FojjiCoreNS and _G.FojjiCoreNS.DJ
+	for _, dungeon in ipairs(fojji and fojji.Dungeons or {}) do
+		local maxLevel = tonumber(dungeon.range and dungeon.range[2]) or 0
+		if maxLevel >= 55 then
+			AddLoot(dungeon.trash)
+			for _, boss in ipairs(dungeon.bosses or {}) do AddLoot(boss.loot) end
+		end
+	end
+
+	local journal = _G.ForeverDungeonJournal_NS
+	for name, dungeon in pairs(journal and journal.DB or {}) do
+		local maxLevel = tonumber(tostring(dungeon.level):match("(%d+)%D*$")) or 0
+		if maxLevel >= 55 then
+			for _, boss in ipairs(dungeon.bosses or {}) do
+				AddLoot(boss.loot)
+				if journal.GetBossSharedLoot then
+					AddLoot(journal.GetBossSharedLoot(name, boss))
+				end
+			end
+		end
+	end
+
+	if #pool == 0 then return pool end
+	Util.Tables.Shuffle(pool)
+
+	local items = {}
+	for index = 1, count do
+		items[index] = pool[(index - 1) % #pool + 1]
+	end
+	return items
+end
+
 ---
 --- Enables testing mode for AddOn
 --- /run _G.Cleo.Testing:Enable()
@@ -324,6 +366,29 @@ function Testing:Enable()
 		self.warningTimer = AddOn:ScheduleRepeatingTimer(
 			function() AddOn:PrintWarning(L['test_mode_is_enabled']) end, 10
 		)
+	end
+end
+
+function Testing:SelectConfiguration(onSelected)
+	local lists = AddOn:ListsModule()
+	local function Select(config)
+		local service = lists:GetService()
+		local selected = config and service:Configurations(true)[config.id]
+		if not selected or not selected:IsAdminOrOwner(AddOn.player) or not next(service:Lists(selected.id)) then
+			AddOn:PrintWarning(L["error_test_requires_configuration"])
+			return
+		end
+
+		local active = lists:GetActiveConfiguration()
+		if AddOn.handleLoot and (not active or active.config.id ~= selected.id) then return end
+		onSelected(selected.id)
+	end
+
+	if AddOn.handleLoot then
+		local active = lists:GetActiveConfiguration()
+		Select(active and active.config)
+	else
+		AddOn:MasterLooterModule():SelectConfiguration(Select, true)
 	end
 end
 

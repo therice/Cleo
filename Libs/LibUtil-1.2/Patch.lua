@@ -251,7 +251,7 @@ local function join_visit(a, b, path)
 %s: mutually exclusive updates:
 (%s) %s
 -- vs --
-(%s) %s]]):format(path or "toplevel", ta, require'inspect'(a), tb, require'inspect'(b)))
+(%s) %s]]):format(path or "toplevel", ta, Util.Objects.ToString(a), tb, Util.Objects.ToString(b)))
 	end
 
 	-- This is inplace, but that's okay, we start from a fresh table anyways

@@ -117,6 +117,42 @@ describe("MasterLooter", function()
 			assert(module:IsEnabled())
 		end)
 
+		it("defers a bag item from an active allocation using its existing GUID", function()
+			LM.db = NewAceDb(ListDataComplete)
+			LM:InitializeService()
+			PlayerEnteredWorld()
+			assert.is_true(module:IsHandled())
+			local items = AddOn.Package("Models.Item")
+			local storage = AddOn:LootLedgerModule():GetStorage()
+			local guid = "Item-1-0-0000000000000001"
+			local _, link = C_Item.GetItemInfo(18832)
+			local previousSend, announceAwards = module.Send, module.db.profile.announceAwards
+			local notified, result
+			module.Send = function(_, target, command, session, player)
+				if command == C.Commands.LootedToBags then notified = {target, session, player} end
+			end
+			module.db.profile.announceAwards = false
+			finally(function()
+				module.Send = previousSend
+				module.db.profile.announceAwards = announceAwards
+				local entry = storage:GetByItemGUID(guid)
+				if entry then storage:Remove(entry) end
+				module.running = false
+				module:ClearLootTable()
+			end)
+
+			module:ClearLootTable()
+			module:AddLootTableItem(link, items.PlayerLootSource(AddOn.player.guid, guid))
+			module.running = true
+			module:Award(items.DeferredItemAward(1, link), function(_, _, _, status) result = status end)
+
+			assert.equals(module.AwardStatus.Neutral.AwardLaterAlreadyInBags, result)
+			assert.same({C.group, 1, AddOn.player:GetName()}, notified)
+			local entry = storage:GetByItemGUID(guid)
+			assert.is_true(entry:IsAwardLater())
+			assert.equals(link, entry.item)
+		end)
+
 		it("announces items without global escapePatternSymbols", function()
 			local db = NewAceDb(ListDataComplete)
 			LM.db = db
@@ -195,7 +231,7 @@ describe("MasterLooter", function()
 		-- LootSlotHasItem returns true if mod 2 is not 0 (slot 1 and 3 returns true, 2 is false)
 		-- GetLootSourceInfo returns a random creature, independent of the slot
 		it("handles LOOT_READY", function()
-			WoWAPI_FireEvent("LOOT_READY")
+			WoWAPI_FireEvent("LOOT_READY", false)
 			assert(module:IsEnabled())
 			assert(module:GetLootSlot(1))
 			assert(not module:GetLootSlot(2))
@@ -203,7 +239,7 @@ describe("MasterLooter", function()
 		end)
 
 		it("handles LOOT_OPENED", function()
-			WoWAPI_FireEvent("LOOT_OPENED")
+			WoWAPI_FireEvent("LOOT_OPENED", false, false)
 			assert(module:IsEnabled())
 			assert(module:GetLootSlot(1))
 			assert(not module:GetLootSlot(2))
@@ -230,6 +266,21 @@ describe("MasterLooter", function()
 			WoWAPI_FireEvent("LOOT_CLOSED")
 			assert(module:IsEnabled())
 			assert(module.lootOpen == false)
+		end)
+		it("retries incomplete LOOT_OPENED data and cancels the retry when loot closes", function()
+			local getLootSlotInfo = GetLootSlotInfo
+			finally(function()
+				_G.GetLootSlotInfo = getLootSlotInfo
+				module:OnLootClosed()
+			end)
+			_G.GetLootSlotInfo = function() end
+
+			WoWAPI_FireEvent("LOOT_READY", true)
+			WoWAPI_FireEvent("LOOT_OPENED", true, true)
+			assert.is_not_nil(module.lootOpenRetry)
+
+			WoWAPI_FireEvent("LOOT_CLOSED")
+			assert.is_nil(module.lootOpenRetry)
 		end)
 	end)
 
@@ -293,8 +344,8 @@ describe("MasterLooter", function()
 		it("sends LootTable", function()
 			-- override testing behavior for test suite
 			_G.LootSlotHasItem = function() return true end
-			WoWAPI_FireEvent("LOOT_READY")
-			WoWAPI_FireEvent("LOOT_OPENED")
+			WoWAPI_FireEvent("LOOT_READY", false)
+			WoWAPI_FireEvent("LOOT_OPENED", false, false)
 			WoWAPI_FireUpdate(GetTime()+10)
 			assert(AddOn.lootTable)
 			assert(#AddOn.lootTable >= 1)
@@ -327,6 +378,15 @@ describe("MasterLooter", function()
 			assert.equal(cause, ml.AwardStatus.Failure.LootGone)
 
 			local _CreatureLootSource_FromCurrent = CreatureLootSource.FromCurrent
+			local originalGetFreeSlots = C_Container.GetContainerNumFreeSlots
+			local originalUnitIsUnit = UnitIsUnit
+			local originalUnitIsConnected = UnitIsConnected
+			finally(function()
+				CreatureLootSource.FromCurrent = _CreatureLootSource_FromCurrent
+				_G.C_Container.GetContainerNumFreeSlots = originalGetFreeSlots
+				_G.UnitIsUnit = originalUnitIsUnit
+				_G.UnitIsConnected = originalUnitIsConnected
+			end)
 			CreatureLootSource.FromCurrent = function(slot) return CreatureLootSource("Creature-0-4379-34-1065-46382-00076A3954", slot) end
 			ok, cause = ml:CanGiveLoot(nil, 1,  AddOn.player:GetName())
 			assert(not ok)
@@ -339,7 +399,6 @@ describe("MasterLooter", function()
 			assert(not ok)
 			assert.equal(cause, ml.AwardStatus.Failure.LootGone)
 
-			local _GetContainerNumFreeSlots = _G.C_Container.GetContainerNumFreeSlots
 			_G.C_Container.GetContainerNumFreeSlots = function(container)
 				return 0, 0
 			end
@@ -351,16 +410,16 @@ describe("MasterLooter", function()
 			_G.C_Container.GetContainerNumFreeSlots = function(container)
 				return 4, 0
 			end
-			_G.UnitIsUnit = function(unit1, unit2) return false end
+			_G.UnitIsUnit = function(unit1, unit2) return unit1 == "player504" and unit2 == "raid2" end
 			_G.UnitIsConnected = function(unit) return false end
 			lootSlotInfo = ml:GetLootSlot(1)
-			ok, cause = ml:CanGiveLoot( lootSlotInfo.item, 1, AddOn.player:GetName())
+			ok, cause = ml:CanGiveLoot(lootSlotInfo.item, 1, "Player504-Realm1")
 			assert(not ok)
 			assert.equal(cause, ml.AwardStatus.Failure.Offline)
 
 			_G.UnitIsConnected = function(unit) return true end
 			lootSlotInfo = ml:GetLootSlot(1)
-			ok, cause = ml:CanGiveLoot( lootSlotInfo.item, 1, AddOn.player:GetName())
+			ok, cause = ml:CanGiveLoot(lootSlotInfo.item, 1, "Player504-Realm1")
 			assert(not ok)
 			assert.equal(cause, ml.AwardStatus.Failure.NotBop)
 
@@ -370,10 +429,6 @@ describe("MasterLooter", function()
 			assert(ok)
 			assert(cause == nil)
 
-			finally(function()
-				CreatureLootSource.FromCurrent = _CreatureLootSource_FromCurrent
-				_G.C_Container.GetContainerNumFreeSlots = _GetContainerNumFreeSlots
-			end)
 		end)
 
 		it("Award", function()
@@ -448,13 +503,13 @@ describe("MasterLooter", function()
 		end)
 
 		it("handles whispers", function()
-			WoWAPI_FireEvent("LOOT_READY")
-			WoWAPI_FireEvent("LOOT_OPENED")
+			WoWAPI_FireEvent("LOOT_READY", false)
+			WoWAPI_FireEvent("LOOT_OPENED", false, false)
 			WoWAPI_FireUpdate(GetTime()+10)
 
-			SendChatMessage("!help", "WHISPER")
-			SendChatMessage("!items", "WHISPER")
-			SendChatMessage("!item 2 1", "WHISPER")
+			WoWAPI_FireEvent("CHAT_MSG_WHISPER", "!help", AddOn.player:GetName(), "Common")
+			WoWAPI_FireEvent("CHAT_MSG_WHISPER", "!items", AddOn.player:GetName(), "Common")
+			WoWAPI_FireEvent("CHAT_MSG_WHISPER", "!item 2 1", AddOn.player:GetName(), "Common")
 			WoWAPI_FireUpdate(GetTime() + 10)
 
 			local cr2 = la:GetCandidateResponse(2, AddOn.player:GetName())

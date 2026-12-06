@@ -69,10 +69,13 @@ function AddOn:SubscribeToComms()
                 Logging:Warn("MasterLooterDb received from %s (NOT the master looter)", tostring(sender))
             end
         end,
-        [C.Commands.LootSessionEnd] = function(_, sender)
+        [C.Commands.LootSessionEnd] = function(data, sender)
             Logging:Debug("LootSessionEnd from %s", tostring(sender))
-            if AddOn:IsMasterLooter(sender) then
-                AddOn:OnLootSessionEnd()
+            -- A test session can release the master looter before its end message arrives.
+            local sessionMasterLooter = self.lootSessionMasterLooter
+            if (sessionMasterLooter and self.UnitIsUnit(sender, sessionMasterLooter)) or
+                (not sessionMasterLooter and self:IsMasterLooter(sender)) then
+                self:OnLootSessionEnd(sender, data[1])
             end
         end,
         [C.Commands.ReRoll] = function(data, sender)
@@ -134,9 +137,13 @@ function AddOn:SendAnnouncement(msg, channel)
         or channel == C.chat
         or (not IsInGuild() and Util.Objects.In(channel, C.Channels.Guild, C.Channels.Officer)) then
         self:Print(msg)
-    elseif (not IsInRaid() and Util.Objects.In(channel, C.Channels.Raid, C.Channels.RaidWarning)) then
-        SendChatMessage(msg, C.Channels.Party)
-    else
-        SendChatMessage(msg, self:GetAnnounceChannel(channel))
+        return
     end
+    if C_ChatInfo.InChatMessagingLockdown() then return end
+
+    local target = self:GetAnnounceChannel(channel)
+    if not IsInRaid() and Util.Objects.In(channel, C.Channels.Raid, C.Channels.RaidWarning) then
+        target = C.Channels.Party
+    end
+    C_ChatInfo.SendChatMessage(msg, target)
 end

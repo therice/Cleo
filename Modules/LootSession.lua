@@ -64,7 +64,7 @@ function LootSession:Start()
 					if awardedCount >= lootTableEntries then
 						-- all have been looted, now end the session
 						self.pendingEndSession = false
-						AddOn.Timer.Schedule(function() self.ml:EndSession() end)
+						C_Timer.After(0, function() self.ml:EndSession() end)
 					end
 				end
 			)
@@ -83,5 +83,6 @@ end
 function LootSession:Cancel()
 	Logging:Debug("Cancel()")
 	self.ml:ClearLootTable()
+	if not self.ml.running then AddOn.Testing:ResignMasterLooterAndDisable() end
 	self:Disable()
 end

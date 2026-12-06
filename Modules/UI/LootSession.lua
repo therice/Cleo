@@ -7,6 +7,7 @@ local Logging =  AddOn:GetLibrary("Logging")
 local Util =  AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type UI.ScrollingTable
@@ -30,7 +31,7 @@ local ScrollColumns =
 
 function LootSession:GetFrame()
 	if not self.frame then
-		local f = UI:NewNamed('Frame', UIParent, 'LootSession', 'LootSession', L['frame_loot_session'], 275, 325)
+		local f = UI:NewNamed('Frame', UIParent, 'LootSession', 'LootSession', L['frame_loot_session'], 275, 325, true)
 		local st = ST.New(ScrollColumns, 5, 40, nil, f)
 		-- disable sorting
 		st:RegisterEvents({
@@ -52,15 +53,16 @@ function LootSession:GetFrame()
 		toggle:SetScript("OnClick", function() self.awardLater = not self.awardLater end)
 		f.toggle = toggle
 
-		local start = UI:New('Button', f.content)
-		start:SetText(_G.START)
-		start:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 15, 15) -- 20
+		local start = UI:New('Button', f.content, _G.START)
+		Theme.SetPrimary(start)
+		start:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
 		start:SetScript("OnClick", function() self:Start() end)
 		f.start = start
 
 		local cancel = UI:NewNamed('Button', f.content)
 		cancel:SetText(_G.CANCEL)
-		cancel:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -15, 15)
+		Theme.SetSecondary(cancel, true)
+		cancel:SetPoint("RIGHT", start, "LEFT", -8, 0)
 		cancel:SetScript("OnClick", function() self:Cancel() end)
 		f.cancel = cancel
 

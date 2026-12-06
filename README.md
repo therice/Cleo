@@ -11,7 +11,7 @@
 
 ## <font color="#728FCE">Description</font>
 
-**Cleopatra**, aka **Cleo**, is an in-game loot distribution addon for World of Warcraft (_Classic_) inspired by [Suicide Kings](https://wowpedia.fandom.com/wiki/Suicide_Kings). 
+**Cleopatra**, aka **Cleo**, is an in-game loot distribution addon for World of Warcraft: Forever inspired by [Suicide Kings](https://wowpedia.fandom.com/wiki/Suicide_Kings).
 
 Designed to distribute items based upon a player's interest and priority (relative to other players), it offers a comprehensive set of features for handling loot and can be used in any scenario that supports a Master Looter.
 

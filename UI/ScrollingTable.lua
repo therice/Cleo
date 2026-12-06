@@ -9,6 +9,7 @@ local Util =  AddOn:GetLibrary("Util")
 local ST = AddOn:GetLibrary('ScrollingTable')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 local Package = AddOn.Package('UI.ScrollingTable')
 --- @type UI.Util.Attributes
 local Attributes = AddOn.Package('UI.Util').Attributes
@@ -88,33 +89,27 @@ function DeleteButtonCell:initialize(fn)
     Cell.initialize(self, nil)
     self:DoCellUpdate(
             function(_, cellFrame, data, _, _, realRow)
-                -- todo : prevent repeated textures and OnEnter/OnLeave?
-                cellFrame:SetNormalTexture("Interface/BUTTONS/UI-GroupLoot-Pass-Up.png")
-                cellFrame:SetScript("OnEnter", function()
-                    UIUtil.ShowTooltip(cellFrame, nil, format(L["double_click_to_delete_this_entry"], L["item"]))
+                if not cellFrame.deleteButton then
+                    cellFrame.deleteButton = UI:New('ButtonClose', cellFrame)
+                        :Point("CENTER")
+                        :Tooltip(format(L["double_click_to_delete_this_entry"], L["item"]))
+                end
+
+                cellFrame.deleteButton:OnClick(function(button)
+                    local target = data[realRow]
+                    if target and UIUtil.IsDoubleClick(button, target) then
+                        fn(cellFrame, data, realRow)
+                    end
                 end)
-                cellFrame:SetScript("OnLeave", function() UIUtil:HideTooltip() end)
-                cellFrame:SetScript(
-                        "OnClick",
-                        function()
-                            if cellFrame.lastClick and GetTime() - cellFrame.lastClick <= 0.5 then
-                                cellFrame.lastClick = nil
-                                fn(cellFrame, data, realRow)
-                            else
-                                cellFrame.lastClick = GetTime()
-                            end
-                        end
-                )
-                cellFrame:SetSize(20, 20)
             end
     )
 end
 
 --- @class ItemIconCell : Cell
 local ItemIconCell = AddOn.Class('ItemIconCell', Cell)
-function ItemIconCell:initialize(link, texture)
+function ItemIconCell:initialize(link, texture, preserveOnClick)
     Cell.initialize(self, nil)
-    self:DoCellUpdate(function(_, frame) UIUtil.ItemIconFn()(frame, link, texture) end)
+    self:DoCellUpdate(function(_, frame) UIUtil.ItemIconFn(preserveOnClick)(frame, link, texture) end)
 end
 
 --- @class IconCell : Cell
@@ -130,7 +125,7 @@ function TextCell:initialize(fn)
     Cell.initialize(self, nil)
     self:DoCellUpdate(
             function(_, cellFrame, data, _, _, realrow)
-                if cellFrame.text:GetFontObject() ~= _G.GameFontNormal then
+                if not Theme.IsAppliedTo(cellFrame) and cellFrame.text:GetFontObject() ~= _G.GameFontNormal then
                     cellFrame.text:SetFontObject("GameFontNormal")
                 end
 
@@ -151,8 +146,14 @@ function TimerBarCell:initialize(width, height, fn)
                 local countDownBar = CandyBar:New(UI.ResolveTexture("Clean"), width, height)
                 countDownBar:SetParent(cellFrame)
                 countDownBar:SetColor(C.Colors.Peppermint:GetRGBA())
-                countDownBar:SetFont(_G.GameFontNormalSmall:GetFont(), 12, "OUTLINE")
-                countDownBar:SetBackgroundColor(0, 0, 0, 0.3)
+                if Theme.IsAppliedTo(cellFrame) then
+                    Theme.SetFont(countDownBar.candyBarLabel, 12)
+                    Theme.SetFont(countDownBar.candyBarDuration, 12)
+                    countDownBar:SetBackgroundColor(unpack(Theme.Raised))
+                else
+                    countDownBar:SetFont(_G.GameFontNormalSmall:GetFont(), 12, "OUTLINE")
+                    countDownBar:SetBackgroundColor(0, 0, 0, 0.3)
+                end
                 countDownBar:SetAllPoints(cellFrame)
                 countDownBar:SetTimeVisibility(true)
                 countDownBar:Hide()
@@ -231,8 +232,8 @@ function CellBuilder:iconCell(texture)
 end
 
 --- @return ItemIconCell
-function CellBuilder:itemIconCell(link, texture)
-    return self:entry(ItemIconCell, link, texture)
+function CellBuilder:itemIconCell(link, texture, preserveOnClick)
+    return self:entry(ItemIconCell, link, texture, preserveOnClick)
 end
 
 --- @return TextCell
@@ -264,7 +265,8 @@ function ScrollingTable.New(cols, rows, rowHeight, highlight, frame, attach, mul
     cols = cols or {}
     rows = rows or DefaultRowCount
     rowHeight = rowHeight or DefaultRowHeight
-    highlight = highlight or DefaultHighlight
+    local themed = Theme.IsAppliedTo(frame)
+    highlight = highlight or (themed and Theme.RowHighlight or DefaultHighlight)
     attach = Util.Objects.Default(attach, true)
 
     local parent = (frame and frame.content) and frame.content or frame
@@ -298,9 +300,34 @@ function ScrollingTable.New(cols, rows, rowHeight, highlight, frame, attach, mul
         end
     end
 
-    ScrollingTable.Decorate(st)
+    ScrollingTable.Decorate(st, themed)
 
     return st
+end
+
+function ScrollingTable.SetDataKeepingSelection(st, rows, getKey, isMinimalDataformat)
+    local selectedIndex = st:GetSelection()
+    local selectedRow = selectedIndex and st:GetRow(selectedIndex)
+    local selectedKey = selectedRow and getKey(selectedRow)
+
+    st:SetData(rows, isMinimalDataformat)
+    if selectedKey ~= nil then
+        local newIndex = Util.Tables.FindFn(rows, function(row) return getKey(row) == selectedKey end)
+        if newIndex ~= selectedIndex then st:SetSelection(newIndex) end
+    elseif selectedIndex then
+        st:ClearSelection()
+    end
+end
+
+function ScrollingTable.AddFilterClear(filter, label, onClick)
+    local header = filter.head
+    local button = UI:New('ButtonClose', header)
+        :Point("RIGHT", -2, 0)
+        :Size(18, 18)
+        :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(label)))
+        :OnClick(onClick)
+    button:SetFrameLevel(header:GetFrameLevel() + 2)
+    return button
 end
 
 local STBackdrop = {
@@ -312,12 +339,38 @@ local STBackdrop = {
 
 local STBackdropBorderColor = C.Colors.ItemPoor
 
-function ScrollingTable.Decorate(st)
+function ScrollingTable.Decorate(st, themed)
     st.ReSkin = function(self)
-        self.frame:SetBackdrop(STBackdrop)
-        self.frame:SetBackdropColor(0, 0, 0, 1)
-        self.frame:SetBackdropBorderColor(0, 0, 0, 1)
-        BaseWidget.Border(self.frame, STBackdropBorderColor.r, STBackdropBorderColor.g, STBackdropBorderColor.b, 1, 1, 2, 5)
+        if themed then
+            Theme.ApplyBackdrop(self.frame, Theme.Sidebar)
+            local header = Theme.Fill(self.head, "BACKGROUND", Theme.Raised)
+            header:SetPoint("BOTTOMLEFT", self.frame, "TOPLEFT")
+            header:SetPoint("BOTTOMRIGHT", self.frame, "TOPRIGHT")
+            header:SetHeight(self.rowHeight)
+            for _, column in ipairs(self.head.cols) do
+                local label = column:GetFontString()
+                label:ClearAllPoints()
+                label:SetPoint("LEFT", column, "LEFT", 4, 0)
+                label:SetPoint("RIGHT", column, "RIGHT", -4, 0)
+                label:SetWordWrap(false)
+                Theme.SetFont(label, 12, true)
+                label:SetTextColor(unpack(Theme.Text))
+            end
+            for index, row in ipairs(self.rows) do
+                for _, cell in ipairs(row.cols) do
+                    Theme.SetFont(cell.text, 13)
+                end
+                if index % 2 == 0 then
+                    local band = Theme.Fill(row, "BACKGROUND", Theme.Surface)
+                    band:SetAllPoints(row)
+                end
+            end
+        else
+            self.frame:SetBackdrop(STBackdrop)
+            self.frame:SetBackdropColor(0, 0, 0, 1)
+            self.frame:SetBackdropBorderColor(0, 0, 0, 1)
+            BaseWidget.Border(self.frame, STBackdropBorderColor.r, STBackdropBorderColor.g, STBackdropBorderColor.b, 1, 1, 2, 5)
+        end
 
         local sf = self.scrollframe
         local sb = sf.ScrollBar
@@ -348,34 +401,21 @@ function ScrollingTable.Decorate(st)
                 end
         )
 
-        self.UpdateScrollBar = function(self, ...)
-            -- Logging:Debug("SetData(): %d, %d, %d", #st.filtered, st.displayRows, st.rowHeight)
-            -- max =  (total height for all rows) - (total height for displayed rows)
-            local max = (#self.filtered * self.rowHeight) - (self.displayRows * self.rowHeight)
-            local min, cmax =  self.scrollframe.ScrollBar:GetMinMaxValues()
-            -- these next two lines are important to make sure we don't "jump" around for current scroll position
-            -- should data be updated. keep current location and rely upon user to reposition
-            self.scrollframe.ScrollBar:Range(0, math.max(0, max), st.rowHeight, (math.max(0, max) == cmax and min == 0))
-            self.scrollframe.ScrollBar:SetValue(self.scrollframe.ScrollBar:GetValue() or 0)
-            self.scrollframe.ScrollBar:UpdateButtons()
-            if not self.scrollframe.ScrollBar.buttonUp:IsEnabled() and not self.scrollframe.ScrollBar.buttonDown:IsEnabled() then
-                self.scrollframe.ScrollBar:Hide()
-            else
-                self.scrollframe.ScrollBar:Show()
-            end
+        self.UpdateScrollBar = function(self)
+            local bar = self.scrollframe.ScrollBar
+            local limit = math.max(0, (#self.filtered - self.displayRows) * self.rowHeight)
+            local offset = math.min(bar:GetValue() or 0, limit)
+            bar:Range(0, limit, self.rowHeight, true)
+            bar:SetValue(offset)
+            bar:SetShown(limit > 0)
         end
 
-        self._SetData = self.SetData
-        self.SetData = function(self, ...)
-            self:_SetData(...)
-            self:UpdateScrollBar()
-        end
-
-        self._DoFilter = self.DoFilter
+        local filterRows = self.DoFilter
         self.DoFilter = function(self, ...)
-            local result = self:_DoFilter(...)
+            -- Store the filtered rows before the scrollbar can trigger a repaint.
+            self.filtered = filterRows(self, ...)
             self:UpdateScrollBar()
-            return result
+            return self.filtered
         end
 
         return self

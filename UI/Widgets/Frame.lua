@@ -11,6 +11,7 @@ local Window = AddOn:GetLibrary('Window')
 local NativeUI = AddOn.Require('UI.Native')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 local Frame = AddOn.Package('UI.Widgets'):Class('Frame', BaseWidget)
@@ -26,12 +27,13 @@ local Frame = AddOn.Package('UI.Widgets'):Class('Frame', BaseWidget)
 -- @param title the title text. (if nil, not title will be shown)
 -- @param width width of the frame, defaults to 450
 -- @param height height of the frame, defaults to 325
-function Frame:initialize(parent, name, module, title, width, height)
+function Frame:initialize(parent, name, module, title, width, height, useTheme)
     BaseWidget.initialize(self, parent, name)
     self.module = module
     self.title = title
     self.width = width
     self.height = height
+    self.useTheme = useTheme
 end
 
 function Frame:Create()
@@ -39,6 +41,7 @@ function Frame:Create()
     f:Hide()
     f:SetFrameStrata("DIALOG")
     f:SetToplevel(true)
+    f.cleoTheme = self.useTheme
     f:SetWidth(self.width or 450)
     f:SetHeight(self.height or 325)
 
@@ -117,11 +120,21 @@ function Frame:CreateTitle(f)
         })
         tf:SetBackdropColor(0, 0, 0, 1)
         tf:SetBackdropBorderColor(0, 0, 0, 1)
-        tf:SetHeight(22)
+        if f.cleoTheme then
+            Theme.ApplyBackdrop(tf, Theme.Surface)
+            tf:SetHeight(Theme.HeaderHeight)
+            tf:SetPoint("BOTTOMLEFT", f, "TOPLEFT")
+            tf:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT")
+            local accent = Theme.Fill(tf, "ARTWORK", Theme.Accent)
+            accent:SetSize(2, 14)
+            accent:SetPoint("LEFT", tf, "LEFT", 9, 0)
+        else
+            tf:SetHeight(22)
+            tf:SetWidth(f:GetWidth() * 0.75)
+            tf:SetPoint("CENTER", f, "TOP", 0, 10)
+        end
         tf:EnableMouse()
         tf:SetMovable(true)
-        tf:SetWidth(f:GetWidth() * 0.75)
-        tf:SetPoint("CENTER", f, "TOP", 0, -1)
         tf:SetScript("OnMouseDown", function(self) self:GetParent():StartMoving() end)
         tf:SetScript("OnMouseUp", function(self)
             local frame = self:GetParent()
@@ -137,11 +150,19 @@ function Frame:CreateTitle(f)
         end)
 
         local text = tf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        text:SetPoint("CENTER", tf, "CENTER")
+        if f.cleoTheme then
+            Theme.SetFont(text, 14, true)
+            text:SetPoint("LEFT", tf, "LEFT", 18, 0)
+            text:SetPoint("RIGHT", tf, "RIGHT", -120, 0)
+            text:SetJustifyH("LEFT")
+            text:SetWordWrap(false)
+            text:SetTextColor(unpack(Theme.Text))
+        else
+            text:SetPoint("CENTER", tf, "CENTER")
+        end
         text:SetText(self.title)
         tf.text = text
         f.title = tf
-        f.title:SetPoint("CENTER", f, "TOP", 0, 10)
     end
 end
 
@@ -155,6 +176,7 @@ function Frame:CreateContent(f)
     })
     c:SetBackdropColor(0, 0, 0, 1)
     c:SetBackdropBorderColor(0, 0, 0, 1)
+    if f.cleoTheme then Theme.ApplyBackdrop(c) end
     c:EnableMouse(true)
     c:SetWidth(self.width or 450)
     c:SetHeight(self.height or 325)
@@ -188,16 +210,16 @@ local _ScalingPrototype = {
 
 }
 
-local ScaleX, ScaleY = -30, -5
-
 function Frame:EmbedScalingSupport(f)
     for field, obj in pairs(_ScalingPrototype) do
         f[field] = obj
     end
 
-    local parent = f.content or f
-
-    local scaleSlider = NativeUI:New('Slider', parent, true):_Size(70,8):Point("TOPRIGHT", ScaleX, ScaleY):Range(50,200,true):NoValueOnTooltip()
+    local header = f.cleoTheme and f.title
+    local parent = header or f.content or f
+    local anchor = header and "RIGHT" or "TOPRIGHT"
+    local scaleX, scaleY = header and -36 or -30, header and 0 or -5
+    local scaleSlider = NativeUI:New('Slider', parent, true):_Size(70,8):Point(anchor, scaleX, scaleY):Range(50,200,true):NoValueOnTooltip()
     scaleSlider.RefreshTooltip = function(self, reload)
         self:Tooltip(L["ui_scale"], Util.Numbers.Round(f:GetFrameScale() * 100) .. "%", L["right_click_reset"])
         if reload then
@@ -233,7 +255,7 @@ function Frame:EmbedScalingSupport(f)
 
             self:SetScript("OnShow",nil)
             self:RefreshTooltip()
-            self:Point("TOPRIGHT", ScaleX * f:GetFrameScale(), ScaleY)
+            self:Point(anchor, scaleX * f:GetFrameScale(), scaleY)
             f:SetScale(f:GetFrameScale())
         end,
         true
@@ -253,20 +275,25 @@ function Frame:EmbedScalingSupport(f)
             if Util.Strings.Equal(button, C.Buttons.Right) then
                 self.disable = nil
             end
-            self:Point("TOPRIGHT",-45 * f:GetFrameScale(), -5)
+            self:Point(anchor, (header and scaleX or -45) * f:GetFrameScale(), scaleY)
         end
     )
     f.scale = scaleSlider
 end
 
 function Frame:CreateButtons(f)
-    local parent = f.content or f
-    local target = f.content and f.content:GetParent() or f
+    local header = f.cleoTheme and f.title
+    local parent = header or f.content or f
 
     local close = NativeUI:New('ButtonClose', parent)
-    close:SetSize(18,18)
-    close:SetPoint("TOPRIGHT",-1,0)
-    close:SetScript("OnClick", function() target:Hide() end)
+    if header then
+        close:SetSize(24, 24)
+        close:SetPoint("RIGHT", -4, 0)
+    else
+        close:SetPoint("TOPRIGHT", -1, 0)
+    end
+    close:Tooltip(_G.CLOSE)
+    close:SetScript("OnClick", function() f:Hide() end)
     f.close = close
 end
 

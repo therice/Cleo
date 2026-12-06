@@ -8,20 +8,14 @@ _G[AddOnName] = AddOn
 
 -- just capture version here, it will be turned into semantic version later
 -- as we don't have access to that model yet here
-AddOn.version = AddOn.C_AddOns.GetAddOnMetadata(AddOnName, "Version")
-AddOn.author = AddOn.C_AddOns.GetAddOnMetadata(AddOnName, "Author")
+AddOn.version = C_AddOns.GetAddOnMetadata(AddOnName, "Version")
+AddOn.author = C_AddOns.GetAddOnMetadata(AddOnName, "Author")
 --@debug@
 -- if local development and not substituted, then use a dummy version
 if AddOn.version == '@project-version@' then
     AddOn.version = '2024.1.0-dev'
 end
 --@end-debug@
-
-AddOn.Timer = C_Timer
-AddOn.Timer.Schedule = function(scheduler)
-    assert(scheduler and type(scheduler) == 'function')
-    AddOn.Timer.After(0, scheduler)
-end
 
 do
     AddOn:AddLibrary('CallbackHandler', 'CallbackHandler-1.0')

@@ -1,16 +1,6 @@
--- https://github.com/Gethe/wow-ui-source/blob/703e072b4f993d3242317ee84d6739c80066391b/Interface/AddOns/Blizzard_APIDocumentationGenerated/ItemDocumentation.lua
---
--- partial implementation of https://wowpedia.fandom.com/wiki/Category:API_namespaces/C_Item
---
+-- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/ItemDocumentation.lua
 C_Item = {}
-
-function C_Item.GetItemInfo(item)
-	return GetItemInfo(item)
-end
-
-function C_Item.GetItemInfoInstant(item)
-	return GetItemInfoInstant(item)
-end
+-- Item metadata lookups are backed by Test/WowItemInfo.lua.
 
 -- This isn't accurate as to the format of spawnUD, only length and in HEX
 -- Item-[serverID]-0-[spawnUID]

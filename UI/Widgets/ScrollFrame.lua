@@ -2,6 +2,7 @@
 local _, AddOn = ...
 --- @type UI.Native
 local NativeUI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type LibLogging
 local Logging = AddOn:GetLibrary('Logging')
 --- @type UI.Native.Widget
@@ -15,7 +16,11 @@ end
 
 function ScrollFrame:Create()
 	local sf = CreateFrame("ScrollFrame", self.name, self.parent)
-	BaseWidget.LayerBorder(sf, 2, 0.24, 0.25, 0.30, 1)
+	if Theme.IsAppliedTo(self.parent) then
+		BaseWidget.LayerBorder(sf, 1, unpack(Theme.Border))
+	else
+		BaseWidget.LayerBorder(sf, 2, 0.24, 0.25, 0.30, 1)
+	end
 
 	sf.content = CreateFrame("Frame", self.name .. '_Content', sf)
 	sf:SetScrollChild(sf.content)

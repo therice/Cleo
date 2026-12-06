@@ -151,7 +151,9 @@ end
 function Comms:ReceiveComm(prefix, msg, dist, sender)
     Logging:Debug("ReceiveComm()")
 
+    if not AddOn.CanRead(msg) then return end
     local senderName = AddOn:UnitName(sender)
+    if not senderName then return end
     Logging:Debug("ReceiveComm(%s) : via=%s, sender=%s/%s", tostring(prefix), tostring(dist), tostring(sender), tostring(senderName))
     local success, command, data = self:ProcessReceived(msg)
     if success then
@@ -205,6 +207,7 @@ function Comms:SendComm(prefix, target, prio, callback, callbackarg, command, ..
                 self.AceComm:SendCommMessage(prefix, toSend, C.Channels.Guild, nil, prio, callback, callbackarg)
             else
                 target = isPlayer and target:GetName() or target
+                if RegionalUniqueNamesEnabled() then target = AddOn.Ambiguate(target) end
                 Logging:Trace("SendComm[other](%s, %s)", tostring(prefix), tostring(target))
                 if AddOn.UnitIsUnit(target, C.player) then
                     Logging:Trace("SendComm[player]() : UnitIsUnit(true), %s", AddOn.player.name)

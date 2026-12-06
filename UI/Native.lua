@@ -526,13 +526,17 @@ end
 function Native:Popup(...)
     local p = self:NewNamed('Frame', ...)
     p.banner =
-        self:New('DecorationLine', p.content, true, "ARTWORK")
+        self:New('DecorationLine', p.content, not p.cleoTheme, "ARTWORK")
             :Point("TOPLEFT", p, 0, -16)
             :Point("BOTTOMRIGHT", p, "TOPRIGHT", 0, -36)
 
-
-    p:CreateShadow(20)
-    p:ShadowInside()
+    if p.cleoTheme then
+        local Theme = AddOn.Require('UI.Theme')
+        p.banner:Color(unpack(Theme.Surface))
+    else
+        p:CreateShadow(20)
+        p:ShadowInside()
+    end
 
     return p
 end

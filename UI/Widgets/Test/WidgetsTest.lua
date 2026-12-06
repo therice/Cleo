@@ -18,9 +18,103 @@ describe("Native UI Widgets", function()
         it("succeeds for Button", function()
             NativeUI:New('Button')
         end)
+        it("draws matching plus and minus icons", function()
+            local theme = AddOn.Require('UI.Theme')
+            local strokes = {}
+            local stroke = theme.Stroke
+            local draw = stub(theme, 'Stroke', function(parent, ...)
+                strokes[#strokes + 1] = {parent:GetName(), ...}
+                return stroke(parent, ...)
+            end)
+            local add = NativeUI:New('ButtonPlus')
+            local remove = NativeUI:New('ButtonMinus')
+            draw:revert()
+
+            assert.same({
+                {add:GetName(), "CENTER", -6, 0, 6, 0, theme.Accent},
+                {add:GetName(), "CENTER", 0, -6, 0, 6, theme.Accent},
+                {remove:GetName(), "CENTER", -6, 0, 6, 0, theme.Text},
+            }, strokes)
+        end)
         it("succeeds for EditBox", function()
             NativeUI:New('EditBox')
 
+        end)
+        it("themes EditBox background labels at the field's font size", function()
+            local parent = CreateFrame("Frame")
+            parent.cleoTheme = true
+            local editBox = NativeUI:New('EditBox', parent)
+            editBox.GetFont = function() return nil, 14 end
+
+            local theme = AddOn.Require('UI.Theme')
+            local sizes = {}
+            local setFont = theme.SetFont
+            local applyFont = stub(theme, 'SetFont', function(region, size, bold)
+                sizes[region] = size
+                setFont(region, size, bold)
+            end)
+            finally(function() applyFont:revert() end)
+
+            editBox:BackgroundText("1", true)
+            assert.equals(14, sizes[editBox.backgroundText])
+        end)
+        it("opens the dropdown near its selection and uses the space available for options", function()
+            local options = {}
+            for index = 1, 20 do options[index] = "Option " .. index end
+            local dropdown = NativeUI:New('Dropdown'):SetList(options):SetViaKey(17)
+            local popup = _G[AddOn.name .. "_DropdownTemplate_1"]
+
+            dropdown.Button:GetScript("OnClick")(dropdown.Button)
+            assert.equals(11, popup.Position)
+            assert.equals(10, popup.LinesNow)
+            assert.equals(17, popup.Buttons[7].item.key)
+            assert.is_true(popup.Slider:IsShown())
+
+            local short = NativeUI:New('Dropdown'):SetList({"First", "Second"})
+            short.Button:GetScript("OnClick")(short.Button)
+            assert.equals(short, popup.parent)
+            assert.equals(1, popup.Position)
+            assert.equals(2, popup.LinesNow)
+            assert.is_false(popup.Slider:IsShown())
+            assert.is_false(popup.Buttons[3]:IsShown())
+
+            short.Button:GetScript("OnClick")(short.Button)
+            assert.is_false(popup:IsShown())
+        end)
+        it("uses the theme for existing dropdowns and restores the shared menu's style between parents", function()
+            local theme = AddOn.Require('UI.Theme')
+            local parent = CreateFrame('Frame')
+            parent.cleoTheme = true
+            local popup = _G[AddOn.name .. '_DropdownTemplate_1']
+            local strokes, surface = {}
+            local draw = theme.Stroke
+            local arrow = stub(theme, 'Stroke', function(region, ...)
+                strokes[#strokes + 1] = {region:GetName(), ...}
+                return draw(region, ...)
+            end)
+            local fill = stub(popup.Background, 'SetColorTexture', function(_, ...) surface = {...} end)
+            finally(function()
+                arrow:revert()
+                fill:revert()
+            end)
+
+            local dropdown = NativeUI:New('Dropdown', parent):SetList({'First', 'Second'}):SetViaKey(1)
+            assert.same({dropdown:GetName(), 'RIGHT', -15, 2, -11, -2, theme.Muted}, strokes[1])
+            dropdown.Button:GetScript('OnClick')(dropdown.Button)
+            assert.same(theme.Surface, surface)
+            assert.is_false(popup.Border:IsShown())
+            assert.is_false(popup.Animation:IsShown())
+            local second = popup.Buttons[2]
+            second:GetScript('OnClick')(second)
+            assert.equals(2, dropdown:Selected()[1].key)
+            assert.is_false(popup:IsShown())
+
+            local unthemed = NativeUI:New('Dropdown'):SetList({'First'})
+            unthemed.Button:GetScript('OnClick')(unthemed.Button)
+            assert.same({0, 0, 0, 0.9}, surface)
+            assert.is_true(popup.Border:IsShown())
+            assert.is_true(popup.Animation:IsShown())
+            unthemed.Button:GetScript('OnClick')(unthemed.Button)
         end)
         it("succeeds for IconBordered", function()
             local w = NativeUI:New('IconBordered')
@@ -61,6 +155,60 @@ describe("Native UI Widgets", function()
             assert.equal(14, size)
             assert.equal("OUTLINE", flags)
         end)
+        it("uses the same registered font for text and named button fonts", function()
+            local theme = AddOn.Require('UI.Theme')
+            local text = NativeUI:New('Text')
+            local applied
+            text.SetFont = function(_, path)
+                applied = path
+                return true
+            end
+            text.GetFont = function() return applied end
+            local font = CreateFont("CleoTestThemeFont")
+
+            local numen = "Interface\\AddOns\\FojjiCore\\font\\Numen.ttf"
+            local mediaType = "LibSharedMedia-3.0"
+            local original = LibStub.libs[mediaType]
+            LibStub.libs[mediaType] = {HashTable = function() return {Numen = numen} end}
+            theme.SetFont(text, 13)
+            theme.SetFont(font, 13)
+            local withNumen = applied
+            local buttonFontWithNumen = font:GetFont()
+            LibStub.libs[mediaType] = nil
+            theme.SetFont(text, 13)
+            theme.SetFont(font, 13)
+            LibStub.libs[mediaType] = original
+
+            local bundled = "Interface\\AddOns\\" .. AddOn.name .. "\\Media\\Fonts\\RobotoCondensed-Regular.ttf"
+            assert.equals(numen, withNumen)
+            assert.equals(numen, buttonFontWithNumen)
+            assert.equals(bundled, applied)
+            assert.equals(bundled, (font:GetFont()))
+        end)
+        it("uses the shared theme font in the Logging console", function()
+            local logging = AddOn:GetModule("Logging")
+            local theme = AddOn.Require("UI.Theme")
+            local originalCreate, originalFrame = _G.CreateFrame, logging.frame
+            local messageFont
+
+            _G.CreateFrame = function(kind, ...)
+                local frame = originalCreate(kind, ...)
+                if kind == "ScrollingMessageFrame" then
+                    frame.SetFontObject = function(_, font) messageFont = font end
+                end
+                return frame
+            end
+            logging.frame = nil
+            finally(function()
+                _G.CreateFrame = originalCreate
+                logging.frame = originalFrame
+            end)
+
+            local console = logging:BuildFrame()
+            assert.is_true(console.cleoTheme)
+            assert.is_true(messageFont == theme.GetControlFont("Text"))
+        end)
+
         it("succeeds for Frame", function()
             local w = NativeUI:New('Frame', nil, 'FrameName', 'UI_Native_Widgets')
             assert(w.content)

@@ -112,7 +112,7 @@ function CustomItems:AddDefaultCustomItems()
 		config.custom_items = { }
 	end
 	local custom_items = config.custom_items
-	local ignored_default_items = config.ignored_default_items
+	local ignored_default_items = self.db.profile.ignored_default_items
 
 	local faction = UnitFactionGroup("player")
 	local defaultCustomItems = AddOn.DefaultCustomItems

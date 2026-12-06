@@ -29,7 +29,7 @@ local DropDown = AddOn.Require('UI.DropDown')
 --- @type TrafficAudit
 local TrafficAudit = AddOn:GetModule("TrafficAudit", true)
 
-local FilterSelection = {dates = nil, action = nil, resource = nil}
+local FilterSelection = {date = nil, action = nil, resource = nil}
 
 local ScrollColumns =
 	ST.ColumnBuilder()
@@ -50,7 +50,7 @@ local ScrollColumns =
 local DateFilterColumns, ActionFilterColumns, ResourceFilterColumns  =
 	ST.ColumnBuilder():column(L['date']):width(80)
 		:sort(STColumnBuilder.Descending):defaultsort(STColumnBuilder.Descending)
-		:comparesort(ST.SortFn(function(row) return Util.Tables.Max(row.timestamps) end))
+		:comparesort(ST.SortFn(function(row) return row.timestamp end))
 		:build(),
 	ST.ColumnBuilder():column(L['action']):width(50):sort(STColumnBuilder.Ascending):build(),
 	ST.ColumnBuilder():column(L['resource']):width(75):sort(STColumnBuilder.Ascending):build()
@@ -108,7 +108,7 @@ function TrafficAudit:LayoutInterface(container)
 	st:EnableSelection(true)
 
 	MI.EmbedWidgets(self:GetName(), container, function(...) self:UpdateMoreInfo(...) end)
-	container.moreInfoBtn:SetPoint("TOPRIGHT", container.banner, "TOPRIGHT", -5, -25)
+	container.moreInfoBtn:SetPoint("TOPRIGHT", container.banner, "BOTTOMRIGHT", -13, -10)
 
 	container.date = ST.New(DateFilterColumns, 5, 20, nil, container, false)
 	container.date.frame:SetPoint("TOPLEFT", container.banner, "TOPLEFT", 10, -50)
@@ -116,25 +116,18 @@ function TrafficAudit:LayoutInterface(container)
 	container.date:RegisterEvents({
 	  ["OnClick"] = function(_, _, data, _, row, realrow, _, _, button, ...)
 	      if button == C.Buttons.Left and row then
-	          FilterSelection.dates = data[realrow].timestamps or nil
+	          FilterSelection.date = data[realrow][1]
 	          self:Update()
 	      end
 	      return false
 	  end
 	})
 
-	container.dateClear =
-		UI:New('ButtonClose', container)
-		  :Point("BOTTOMRIGHT", container.date.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['date'])))
-		  :OnClick(
-				function(self)
-					FilterSelection.dates = nil
-					self:GetParent().date:ClearSelection()
-					module:Update()
-				end
-		)
+	container.dateClear = ST.AddFilterClear(container.date, L["date"], function()
+		FilterSelection.date = nil
+		container.date:ClearSelection()
+		module:Update()
+	end)
 
 	container.action = ST.New(ActionFilterColumns, 5, 20, nil, container, false)
 	container.action.frame:SetPoint("TOPLEFT", container.date.frame, "TOPRIGHT", 20, 0)
@@ -149,18 +142,11 @@ function TrafficAudit:LayoutInterface(container)
       end
     })
 
-	container.actionClear =
-		UI:New('ButtonClose', container)
-	        :Point("BOTTOMRIGHT", container.action.frame, "TOPRIGHT", 5, 5)
-	        :Size(18,18)
-	        :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['action'])))
-	        :OnClick(
-				function(self)
-					FilterSelection.action = nil
-					self:GetParent().action:ClearSelection()
-					module:Update()
-				end
-			)
+	container.actionClear = ST.AddFilterClear(container.action, L["action"], function()
+		FilterSelection.action = nil
+		container.action:ClearSelection()
+		module:Update()
+	end)
 
 	container.resource = ST.New(ResourceFilterColumns, 5, 20, nil, container, false)
 	container.resource.frame:SetPoint("TOPLEFT", container.action.frame, "TOPRIGHT", 20, 0)
@@ -175,18 +161,11 @@ function TrafficAudit:LayoutInterface(container)
         end
     })
 
-	container.resourceClear =
-		UI:New('ButtonClose', container)
-		  :Point("BOTTOMRIGHT", container.resource.frame, "TOPRIGHT", 5, 5)
-		  :Size(18,18)
-		  :Tooltip(format(L["clear_x_filter"], Util.Strings.Lower(L['action'])))
-		  :OnClick(
-				function(self)
-					FilterSelection.resource = nil
-					self:GetParent().resource:ClearSelection()
-					module:Update()
-				end
-		)
+	container.resourceClear = ST.AddFilterClear(container.resource, L["resource"], function()
+		FilterSelection.resource = nil
+		container.resource:ClearSelection()
+		module:Update()
+	end)
 
 
 	container:SetScript("OnShow", function(self) module:BuildData(self) end)
@@ -208,8 +187,8 @@ function TrafficAudit:FilterFunc(_, row)
 	local function SelectionFilter(entry)
 		local include = true
 		-- Logging:Debug("%s", Util.Objects.ToString(FilterSelection))
-		if Util.Tables.IsSet(FilterSelection.dates) then
-			include = Util.Tables.ContainsValue(FilterSelection.dates, entry.timestamp)
+		if FilterSelection.date then
+			include = row.date == FilterSelection.date
 		end
 
 		if include and Util.Objects.IsSet(FilterSelection.action) then
@@ -245,9 +224,11 @@ function TrafficAudit:BuildData(container)
 	for row, entryData in cpairs(self:GetHistory()) do
 		--- @type Models.Audit.TrafficRecord
 		local entry = TrafficRecord:reconstitute(entryData)
+		local date = entry:FormattedDate()
 		container.rows[row] = {
 			num = row,
 			entry = entry,
+			date = date,
 			-- just load all of the associated resources, they'll be needed at some point
 			resources = {LM:GetService():LoadAuditRefs(entry)},
 			cols =
@@ -262,34 +243,29 @@ function TrafficAudit:BuildData(container)
 					:cell(""):DoCellUpdate(ST.DoCellUpdateFn(function(...) TrafficAudit.SetCellResourceAttributeValue(...) end))
 					:deleteCell(
 						function(_, d, r)
-							local num = d[r].num
-							Logging:Debug("TrafficHistory : Deleting %s", tostring(num))
+							local selectedRow = d[r]
 							local history = self:GetHistory()
-							history:del(num)
-							tremove(d, r)
-							for _, v in pairs(d) do
-								if v.num >= num then
-									v.num = v.num - 1
-								end
-							end
-							self.interfaceFrame.st:SortData()
+							local record = history:get(selectedRow.num)
+							if not record or record.id ~= selectedRow.entry.id then return end
+							Logging:Debug("TrafficHistory : Deleting %s", tostring(selectedRow.num))
+							history:del(selectedRow.num)
+							self:OnHistoryChanged()
 						end
 					)
 				:build()
 		}
 
-		local fmtDate = entry:FormattedDate()
-		if not Util.Tables.ContainsKey(tsData, fmtDate) then
-			tsData[fmtDate] = {entry:FormattedDate(), timestamps = {}}
+		if not tsData[date] or tsData[date].timestamp < entry.timestamp then
+			tsData[date] = {date, timestamp = entry.timestamp}
 		end
-
-		Util.Tables.Push(tsData[fmtDate].timestamps, entry.timestamp)
 	end
 
-	container.st:SetData(container.rows)
-	container.date:SetData(Util.Tables.Values(tsData), true)
+	if FilterSelection.date and not tsData[FilterSelection.date] then FilterSelection.date = nil end
+	ST.SetDataKeepingSelection(container.st, container.rows, function(row) return row.entry.id end)
+	ST.SetDataKeepingSelection(container.date, Util.Tables.Values(tsData), function(row) return row[1] end, true)
 	container.action:SetData(ActionTypesForDisplay, true)
 	container.resource:SetData(ResourceTypesForDisplay, true)
+	MI.Update(container)
 end
 
 function TrafficAudit:Update()
@@ -599,7 +575,6 @@ TrafficAudit.RightClickMenu = DropDown.RightClickMenu(
 				info.arg1 = days
 				info.func = function(_, ageInDays)
 					self:Delete(ageInDays)
-					self:RefreshData()
 				end
 				MSA_DropDownMenu_AddButton(info, level)
 				info = MSA_DropDownMenu_CreateInfo()

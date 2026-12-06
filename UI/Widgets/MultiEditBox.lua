@@ -2,6 +2,7 @@
 local _, AddOn = ...
 -- @type UI.Native
 local NativeUI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 --- @type LibLogging
@@ -28,7 +29,11 @@ function MultiEditBox:Create()
 			:OnChange(MultiEditBox.OnTextChanged)
 
 	meb.editBox.ScrollFrame = meb
-	meb.editBox:SetFont(_G.GameFontNormal:GetFont(), 12, "")
+	if Theme.IsAppliedTo(meb) then
+		Theme.SetFont(meb.editBox, 12)
+	else
+		meb.editBox:SetFont(_G.GameFontNormal:GetFont(), 12, "")
+	end
 	--meb.editBox:SetAutoFocus( false )
 	meb.editBox:SetMultiLine(true)
 	meb.editBox:SetBackdropColor(0, 0, 0, 0)

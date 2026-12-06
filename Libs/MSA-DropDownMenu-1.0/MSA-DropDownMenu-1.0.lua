@@ -13,7 +13,7 @@ if not lib then return end
 local _G = _G
 
 -- Hack - Support of different WoW API versions
-local IsAddOnLoaded = C_AddOns.IsAddOnLoaded or IsAddOnLoaded;
+local IsAddOnLoaded = C_AddOns.IsAddOnLoaded;
 
 MSA_DROPDOWNMENU_MINBUTTONS = 8;
 MSA_DROPDOWNMENU_MAXBUTTONS = 8;
@@ -1581,11 +1581,7 @@ function MSA_DropDownMenuButton_OpenColorPicker(self, button)
         button = self;
     end
     MSA_DROPDOWNMENU_MENU_VALUE = button.value;
-    if WOW_PROJECT_ID ~= WOW_PROJECT_WRATH_CLASSIC then
-        ColorPickerFrame:SetupColorPickerAndShow(button);
-    else
-        MSA_OpenColorPicker(button);
-    end
+    ColorPickerFrame:SetupColorPickerAndShow(button);
 end
 
 function MSA_DropDownMenu_DisableButton(level, id)
@@ -1644,21 +1640,6 @@ function MSA_DropDownMenu_GetValue(id)
         return _G["MSA_DropDownList1Button"..id].value;
     else
         return nil;
-    end
-end
-
-if WOW_PROJECT_ID == WOW_PROJECT_WRATH_CLASSIC then
-    function MSA_OpenColorPicker(info)
-        ColorPickerFrame.func = info.swatchFunc;
-        ColorPickerFrame.hasOpacity = info.hasOpacity;
-        ColorPickerFrame.opacityFunc = info.opacityFunc;
-        ColorPickerFrame.opacity = info.opacity;
-        ColorPickerFrame.previousValues = {r = info.r, g = info.g, b = info.b, opacity = info.opacity};
-        ColorPickerFrame.cancelFunc = info.cancelFunc;
-        ColorPickerFrame.extraInfo = info.extraInfo;
-        -- This must come last, since it triggers a call to ColorPickerFrame.func()
-        ColorPickerFrame:SetColorRGB(info.r, info.g, info.b);
-        ShowUIPanel(ColorPickerFrame);
     end
 end
 

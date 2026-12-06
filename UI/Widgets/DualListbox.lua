@@ -7,6 +7,7 @@ local Util = AddOn:GetLibrary("Util")
 local Logging = AddOn:GetLibrary('Logging')
 --- @type UI.Native
 local NativeUI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type UI.Native.Widget
@@ -31,6 +32,10 @@ local ButtonMetadata = {
 
 function DualListbox:Create()
 	local dlb = CreateFrame("Frame", self.name, self.parent)
+	local themed = Theme.IsAppliedTo(self.parent)
+	local arrows = themed and {ButtonMetadata[1], Theme.Muted, Theme.Accent, Theme.Text, Theme.Border} or ButtonMetadata
+	local hover = themed and Theme.Raised or UIUtil.ColorWithAlpha(C.Colors.White, 0.5)
+	local selectedColor = themed and Theme.Selected or UIUtil.ColorWithAlpha(C.Colors.ItemArtifact, 0.6)
 	dlb:SetSize(400, 210)
 
 	-- todo : sizing/positioning on these elements are not accounted for in subsequent calls
@@ -42,7 +47,7 @@ function DualListbox:Create()
 	        :Point("TOPLEFT", dlb, "TOPLEFT", 0, 0)
 	        :LinePaddingLeft(2)
 	        :ScrollWidth(22)
-			:LineTexture(15, UIUtil.ColorWithAlpha(C.Colors.White, 0.5), UIUtil.ColorWithAlpha(C.Colors.ItemArtifact, 0.6))
+			:LineTexture(15, hover, selectedColor)
 			--:HideBorders()
 
 	-- selected options
@@ -52,11 +57,11 @@ function DualListbox:Create()
 			:Point("TOPRIGHT", dlb, "TOPRIGHT", 0, 0)
 			:LinePaddingLeft(2)
 			:ScrollWidth(22)
-			:LineTexture(15, UIUtil.ColorWithAlpha(C.Colors.White, 0.5), UIUtil.ColorWithAlpha(C.Colors.ItemArtifact, 0.6))
+			:LineTexture(15, hover, selectedColor)
 			--:HideBorders()
 
 	dlb.addAll =
-		NativeUI:New('ButtonIcon', dlb, ButtonMetadata, BaseWidget.ResolveTexture("Arrow1"))
+		NativeUI:New('ButtonIcon', dlb, arrows, BaseWidget.ResolveTexture("Arrow1"))
 	        :Size(25,25)
 	        :Point("CENTER", dlb, "CENTER", 0, 28)
 	        :Rotate(true)
@@ -83,7 +88,7 @@ function DualListbox:Create()
 			)
 
 	dlb.add =
-		NativeUI:New('ButtonIcon', dlb, ButtonMetadata, BaseWidget.ResolveTexture("Arrow7"))
+		NativeUI:New('ButtonIcon', dlb, arrows, BaseWidget.ResolveTexture("Arrow7"))
 			:Size(25,25)
 			:Point("CENTER", dlb, "CENTER", 0, 10)
 			:Rotate(true)
@@ -109,7 +114,7 @@ function DualListbox:Create()
 			)
 
 	dlb.remove =
-		NativeUI:New('ButtonIcon', dlb, ButtonMetadata, BaseWidget.ResolveTexture("Arrow7"))
+		NativeUI:New('ButtonIcon', dlb, arrows, BaseWidget.ResolveTexture("Arrow7"))
 			:Size(25,25)
 			:Point("CENTER", dlb, "CENTER", 0, -10)
 			:Rotate(false)
@@ -136,7 +141,7 @@ function DualListbox:Create()
 
 
 	dlb.removeAll =
-		NativeUI:New('ButtonIcon', dlb, ButtonMetadata, BaseWidget.ResolveTexture("Arrow1"))
+		NativeUI:New('ButtonIcon', dlb, arrows, BaseWidget.ResolveTexture("Arrow1"))
 			:Size(25,25)
 	        :Point("CENTER", dlb, "CENTER", 0, -28)
 	        :Rotate(false)
@@ -253,17 +258,20 @@ function DualListbox.Refresh(self)
 end
 
 function DualListbox.SetEnabled(self, enabled)
-	local ac = enabled and ColorAvailable or ColorDisabled
-	local rc = enabled and ColorSelected or ColorDisabled
-
 	self.add:SetEnabled(enabled)
 	self.remove:SetEnabled(enabled)
 	self.addAll:SetEnabled(enabled)
 	self.removeAll:SetEnabled(enabled)
-	--self.available:HideBorders()
-	self.available:Border(ac.r, ac.g, ac.b, ac.a, 1, 0, 0)
-	--self.selected:HideBorders()
-	self.selected:Border(rc.r, rc.g, rc.b, rc.a, 1, 0, 0)
+	if Theme.IsAppliedTo(self) then
+		local color = enabled and Theme.Border or Theme.Raised
+		self.available:SetBorderColor(unpack(color))
+		self.selected:SetBorderColor(unpack(color))
+	else
+		local ac = enabled and ColorAvailable or ColorDisabled
+		local rc = enabled and ColorSelected or ColorDisabled
+		self.available:Border(ac.r, ac.g, ac.b, ac.a, 1, 0, 0)
+		self.selected:Border(rc.r, rc.g, rc.b, rc.a, 1, 0, 0)
+	end
 	return self
 end
 

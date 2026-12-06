@@ -9,6 +9,7 @@ local Util = AddOn:GetLibrary("Util")
 local ItemUtil = AddOn:GetLibrary("ItemUtil")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type LibDialog
@@ -51,7 +52,6 @@ function CustomItems:LayoutInterface(container)
 	container.add =
 		UI:New('ButtonAdd', container)
 	        :Point("TOPRIGHT", container.banner, "TOPRIGHT", -10, 0)
-	        :Size(18,18)
 			:Tooltip(L["add_item"])
 			:OnClick(
 				function(...)
@@ -124,18 +124,14 @@ function CustomItems:LayoutInterface(container)
 		line.level:Point("TOPLEFT", line.type, "TOPRIGHT", 15,-1):Size(125)
 
 		line.delete =
-			UI:New('ButtonTrash', line)
+			UI:New('ButtonClose', line)
 				:Point("TOPLEFT", line.level, "TOPRIGHT", 15,-1)
-				:Size(18,18)
 				:Tooltip(format(L["double_click_to_delete_this_entry"], L["item"]))
 				:OnClick(
 					function(self)
-						if self.lastClick and GetTime() - self.lastClick <= 0.5 then
-							self.lastClick = nil
-							local item = self:GetParent().item
-							if item then CustomItems.OnDeleteItemClick(item) end
-						else
-							self.lastClick = GetTime()
+						local item = self:GetParent().item
+						if item and UIUtil.IsDoubleClick(self, item.id) then
+							CustomItems.OnDeleteItemClick(item)
 						end
 					end
 				)
@@ -168,7 +164,7 @@ function CustomItems:LayoutInterface(container)
 				itemId,
 				function(_, _)
 					-- https://wowpedia.fandom.com/wiki/ItemMixin#Methods
-					local name, link, _, _, _, _, _, _, _, texture = GetItemInfo(itemId)
+					local name, link, _, _, _, _, _, _, _, texture = C_Item.GetItemInfo(itemId)
 					line.item = {
 						id = tonumber(itemId),
 						link= link,
@@ -234,46 +230,77 @@ end
 
 function CustomItems:GetAddItemFrame()
 	if not self.addItemFrame then
-		local f = UI:Popup(UIParent, 'AddCustomItem', 'CustomItems', L['frame_add_custom_item'], 250, 210)
-		-- f:SetPoint("TOPLEFT", self.interfaceFrame and self.interfaceFrame:GetParent() or UIParent, "TOPRIGHT")
+		local width, fieldX, inset = 350, 130, 16
+		local fieldWidth = width - fieldX - inset
+		local f = UI:NewNamed('Frame', UIParent, 'AddCustomItem', 'CustomItems', L['frame_add_custom_item'], width, 216, true)
+
+		local function Label(control, text)
+			UI:New('Text', f.content, text, 12)
+				:Size(fieldX - inset - 10, 18)
+				:Point("RIGHT", control, "LEFT", -10, 0)
+				:Color(unpack(Theme.Muted))
+		end
+
+		f.query =
+			UI:New('EditBox', f.content, nil, true)
+				:Size(fieldWidth, 22)
+				:Point(fieldX, -14)
+				:TextInsets(8, 44, 0, 0)
+				:Tooltip(L["item_add_search_desc"])
+				:AddSearchIcon()
+				:OnChange(function()
+					f.add:EnableDisable()
+					f:Query()
+				end)
+		Label(f.query, L["item_id"])
+
+		local randomize = CreateFrame("Button", nil, f.query)
+		f.query.randomize = randomize
+		randomize:SetSize(20, 20)
+		randomize:SetPoint("RIGHT", f.query.insideIcon, "LEFT", -4, 0)
+		Theme.Fill(randomize, "HIGHLIGHT", Theme.Hover):SetAllPoints()
+		-- Draw two crossing arrows to match the theme's line icons.
+		for _, y in ipairs({4, -4}) do
+			Theme.Stroke(randomize, "CENTER", -6, -y, -4, -y, Theme.Text)
+			Theme.Stroke(randomize, "CENTER", -4, -y, 3, y, Theme.Text)
+			Theme.Stroke(randomize, "CENTER", 3, y, 6, y, Theme.Text)
+			Theme.Stroke(randomize, "CENTER", 6, y, 4, y + 2, Theme.Text)
+			Theme.Stroke(randomize, "CENTER", 6, y, 4, y - 2, Theme.Text)
+		end
+		randomize:SetScript("OnEnter", function(self)
+			UIUtil.ShowTooltip(self, nil, L["randomize"], L["item_random_desc"])
+		end)
+		randomize:SetScript("OnLeave", function() UIUtil:HideTooltip() end)
+		randomize:SetScript("OnClick", function()
+			local itemId = AddOn.Testing.SampleItems(1)[1]
+			if itemId then f.query:SetText(tostring(itemId)) end
+		end)
 
 		local itemIconFn = UIUtil.ItemIconFn()
-		f.icon = UI:New("IconBordered", f.content):Point("LEFT", f.banner, "LEFT", 10, 0)
+		f.icon =
+			UI:New("IconBordered", f.content)
+				:Size(24, 24)
+				:Point("TOPLEFT", f.query, "BOTTOMLEFT", 0, -9)
 		f.icon.Set = function(self, quality, ...)
 			itemIconFn(self, ...)
 			self:SetBorderColor(_G.ITEM_QUALITY_COLORS[quality])
 		end
 		f.icon.Reset = function(self)
 			itemIconFn(self, nil, nil)
-			self:SetBorderColor(C.Colors.Grey)
+			self:SetBorderColor(unpack(Theme.Border))
 		end
 
-		f.query =
-			UI:New('EditBox', f.content, nil, true)
-				:Size(100,15)
-				:Point("RIGHT", f.banner, "RIGHT", -10, 0)
-				:Tooltip(L["item_add_search_desc"])
-				:AddSearchIcon()
-				:OnChange(function() f:Query() end)
-				:LeftText(L["item_id"])
-				:Run(
-					function(self)
-						self.leftText:Color(C.Colors.MageBlue:GetRGB())
-					end
-				)
-
 		f.name =
-			UI:New('EditBox', f.content)
-				:Size(200,15)
-				:Point("RIGHT", f.banner, "RIGHT", -20, -40)
-				:Tooltip(L["name"])
-		f.name:SetJustifyH("RIGHT")
-		f.name:SetEnabled(false)
-		f.name.Reset = function(self) self:Text("") end
+			UI:New('Text', f.content, "", 13)
+				:Size(fieldWidth - 32, 24)
+				:Point("LEFT", f.icon, "RIGHT", 8, 0)
+				:MaxLines(1)
+		f.name.Reset = function(self) self:SetText("") end
+		Label(f.icon, L["name"])
 
 		self:CreateItemWidgets(f)
 
-		f.quality:SetWidth(200):Point("TOPRIGHT", f.name, "BOTTOMRIGHT", 0, -10)
+		f.quality:SetWidth(fieldWidth):Point("TOPLEFT", f.icon, "BOTTOMLEFT", 0, -10)
 			:OnValueChanged(
 				function(item)
 					f.item.rarity = item.key
@@ -281,9 +308,10 @@ function CustomItems:GetAddItemFrame()
 				end
 			)
 		f.quality.Reset = function(self) self:ClearValue() end
+		Label(f.quality, L["quality"])
 
 
-		f.type:SetWidth(200):Point("TOPRIGHT", f.quality, "BOTTOMRIGHT", 0, -10)
+		f.type:SetWidth(fieldWidth):Point("TOPLEFT", f.quality, "BOTTOMLEFT", 0, -10)
 			:OnValueChanged(
 				function(item)
 					f.item.equip_location = item.key
@@ -291,8 +319,9 @@ function CustomItems:GetAddItemFrame()
 				end
 			)
 		f.type.Reset = function(self) self:ClearValue() end
+		Label(f.type, L["equipment_loc"])
 
-		f.level:Size(200):Point("TOPRIGHT", f.type, "BOTTOMRIGHT", 0,-10)
+		f.level:Size(fieldWidth - 56):Point("TOPLEFT", f.type, "BOTTOMLEFT", 0, -16)
 			:OnChange(
 				function(self, value)
 					value = Util.Numbers.Round2(value)
@@ -302,11 +331,15 @@ function CustomItems:GetAddItemFrame()
 				end
 			)
 		f.level.Reset = function(self) self:SetTo(1) end
+		Label(f.level, L["item_lvl"])
+		f.level.editBox:ClearAllPoints()
+		f.level.editBox:SetPoint("LEFT", f.level, "RIGHT", 12, 0)
+		f.level.editBox:SetSize(44, 22)
 
 		f.add =
-			UI:New("Button", f.content, L['add'])
-				:Point("CENTER", f.content, "CENTER", 0, 0)
-				:Point("BOTTOM", f.content, "BOTTOM", 0, 10)
+			UI:New("Button", f.content, L['add_item'])
+				:Size(108, 24)
+				:Point("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -inset, 12)
 				:OnClick(
 					function()
 						self:AddItem(f.item)
@@ -314,9 +347,11 @@ function CustomItems:GetAddItemFrame()
 						self.interfaceFrame.itemList:Update()
 					end
 				)
+		Theme.SetPrimary(f.add)
 		f.add.EnableDisable = function(self)
 			local f = self:GetParent():GetParent()
 			local enable =
+				f.item.id == tonumber(f.query:GetText()) and
 				Util.Strings.IsSet(f.name:GetText()) and
 				f.quality:HasValue() and
 				f.type:HasValue() and
@@ -349,6 +384,7 @@ function CustomItems:GetAddItemFrame()
 					Logging:Debug("Query()")
 
 					local function query(id, success)
+						if id ~= tonumber(self.query:GetText()) then return end
 						Logging:Debug("query(%d) : result=%s", id, tostring(success))
 
 						-- non-nil success that is false, means callback failed
@@ -357,7 +393,7 @@ function CustomItems:GetAddItemFrame()
 							return
 						end
 
-						local name, link, quality, ilvl, _, _, subType, _, equipLoc, texture = GetItemInfo(id)
+						local name, link, quality, ilvl, _, _, subType, _, equipLoc, texture = C_Item.GetItemInfo(id)
 						Logging:Trace(
 								"%s => %s, %s, %s, %s, %s, %s",
 								tostring(id), tostring(link), tostring(quality), tostring(ilvl),
@@ -373,7 +409,7 @@ function CustomItems:GetAddItemFrame()
 								default        = false,
 							}
 
-							self.name:Text(name)
+							self.name:SetText(name)
 							self.quality:SetViaKey(quality)
 							if equipLoc then
 								self.type:SetViaKey(equipLoc)

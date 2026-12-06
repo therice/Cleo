@@ -5,6 +5,7 @@ local L, C = AddOn.Locale, AddOn.Constants
 local Util =  AddOn:GetLibrary("Util")
 --- @type UI.Native
 local NativeUI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 --- @class UI.Widgets.InlineGroup
@@ -14,14 +15,19 @@ local BorderColor = C.Colors.ItemPoor
 
 function InlineGroup:initialize(parent, name, font)
 	BaseWidget.initialize(self, parent, name)
-	self.font = font or "GameFontNormal"
+	self.font = font
 end
 
 function InlineGroup:Create()
+	local themed = Theme.IsAppliedTo(self.parent)
 	local ig = CreateFrame("Frame", self.name, self.parent)
 	ig:SetFrameStrata("FULLSCREEN_DIALOG")
 
-	ig.titleText = ig:CreateFontString(nil, "OVERLAY", self.font)
+	ig.titleText = ig:CreateFontString(nil, "OVERLAY", self.font or "GameFontNormal")
+	if themed then
+		if not self.font then Theme.SetFont(ig.titleText, 13, true) end
+		ig.titleText:SetTextColor(unpack(Theme.Text))
+	end
 	ig.titleText:SetPoint("TOPLEFT", 12, 10)
 	ig.titleText:SetPoint("TOPRIGHT", -12, 10)
 	ig.titleText:SetJustifyH("LEFT")
@@ -51,7 +57,12 @@ function InlineGroup:Create()
 	ig.content:SetPoint("BOTTOMRIGHT", -10, 10)
 
 	-- BaseWidget.LayerBorder(ig.content, 2, 0.24, 0.25, 0.30, 1, 2)
-	BaseWidget.Border(ig.content, BorderColor.r, BorderColor.g, BorderColor.b, BorderColor.a, 1, 1)
+	if themed then
+		local r, g, b, a = unpack(Theme.Border)
+		BaseWidget.Border(ig.content, r, g, b, a, 1, 1)
+	else
+		BaseWidget.Border(ig.content, BorderColor.r, BorderColor.g, BorderColor.b, BorderColor.a, 1, 1)
+	end
 
 	BaseWidget.Mod(
 		ig,

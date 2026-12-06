@@ -57,11 +57,7 @@ local state, initialized, refreshing, index, cache, guildInfo, guildName =
     States.StaleAwaitingUpdate, false, false, nil, {}, nil, nil
 
 local function RefreshGuildRoster()
-    local C_GuildInfo = _G.C_GuildInfo
-    if C_GuildInfo and C_GuildInfo.GuildRoster then
-        return C_GuildInfo.GuildRoster()
-    end
-    return GuildRoster()
+    return C_GuildInfo.GuildRoster()
 end
 
 local GuildStorageEntry = Class('GuildStorageEntry')
@@ -117,7 +113,17 @@ function lib:GetMembers()
 end
 
 function lib:GetMember(name)
-    -- return cache[name]
+    if not name then return nil end
+    if RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() then
+        local function Normalize(fullName)
+            return Util.Utf8.Utf8Lower(fullName:match("^([^-]+)") or fullName)
+        end
+        local normalized = Normalize(name)
+        local _, member = Util.Tables.FindFn(cache, function(entry)
+            return Normalize(entry.name) == normalized
+        end)
+        return member
+    end
     local _, member =
         Util.Tables.FindFn(
             cache,
@@ -248,7 +254,7 @@ Refresh = function(...)
                     callbacks:Fire(lib.Events.GuildNameChanged)
                 end
 
-                local newGuildInfo = GetGuildInfoText() or nil
+                local newGuildInfo = C_GuildInfo.GetInfoText() or nil
                 if newGuildInfo ~= guildInfo then
                     guildInfo = newGuildInfo
                     callbacks:Fire(lib.Events.GuildInfoChanged)
@@ -269,9 +275,8 @@ Refresh = function(...)
                     GetGuildRosterInfo(i)
                 -- The Rank Index starts at 0, add 1 to correspond with the index
                 -- for usage in GuildControlGetRankName(index)
-                rankIndex = rankIndex + 1
-
-                if name then
+                if (not _G.issecretvalue or not _G.issecretvalue(name)) and name and rankIndex then
+                    rankIndex = rankIndex + 1
                     local entry = lib:GetMember(name)
                     -- Logging:Trace("BEFORE(%s) = %s", name, Util.Objects.ToString(entry))
                     if not entry then

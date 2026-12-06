@@ -5,6 +5,7 @@ local C = AddOn.Constants
 local Util = AddOn:GetLibrary("Util")
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native
 local NativeUI = AddOn.Require('UI.Native')
 --- @type UI.Native.Widget
@@ -18,9 +19,10 @@ end
 
 -- Button()
 function Button:Create()
+    local themed = Theme.IsAppliedTo(self.parent)
     local b = CreateFrame("Button", self.name, self.parent)
     b:SetText("")
-    b:SetSize(100, 20)
+    b:SetSize(100, themed and 24 or 20)
 
     b.textFont = b:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     b.textFont:SetPoint("CENTER", b, "CENTER")
@@ -39,21 +41,32 @@ function Button:Create()
     b.PushedTexture:SetAllPoints(b)
     b:SetPushedTexture(b.PushedTexture)
 
-    b:SetNormalFontObject("GameFontNormal")
-    b:SetHighlightFontObject("GameFontHighlight")
-    b:SetDisabledFontObject("GameFontDisable")
+    if themed then
+        Theme.SetButtonFonts(b)
+    else
+        b:SetNormalFontObject("GameFontNormal")
+        b:SetHighlightFontObject("GameFontHighlight")
+        b:SetDisabledFontObject("GameFontDisable")
+    end
 
-    self.Border(b, 0, 0, 0, 1, 1)
-
-    b.Texture = b:CreateTexture(nil,"BACKGROUND")
-    b.Texture:SetColorTexture(1,1,1,1)
-    BaseWidget.Textures.SetGradientAlpha(b.Texture,"VERTICAL",0.05,0.06,0.09,1, 0.20,0.21,0.25,1)
+    b.Texture = b:CreateTexture(nil, "BACKGROUND")
     b.Texture:SetAllPoints(b)
-
     b.DisabledTexture = b:CreateTexture()
-    b.DisabledTexture:SetColorTexture(0.20,0.21,0.25,0.5)
     b.DisabledTexture:SetAllPoints(b)
     b:SetDisabledTexture(b.DisabledTexture)
+
+    if themed then
+        BaseWidget.LayerBorder(b, 1, unpack(Theme.Border))
+        b.Texture:SetColorTexture(unpack(Theme.Surface))
+        b.HighlightTexture:SetColorTexture(unpack(Theme.Hover))
+        b.PushedTexture:SetColorTexture(unpack(Theme.Selected))
+        b.DisabledTexture:SetColorTexture(unpack(Theme.Background))
+    else
+        self.Border(b, 0, 0, 0, 1, 1)
+        b.Texture:SetColorTexture(1, 1, 1, 1)
+        BaseWidget.Textures.SetGradientAlpha(b.Texture, "VERTICAL", 0.05, 0.06, 0.09, 1, 0.20, 0.21, 0.25, 1)
+        b.DisabledTexture:SetColorTexture(0.20, 0.21, 0.25, 0.5)
+    end
 
     b.HideTextures = function(self)
         self.Texture:Hide()

@@ -36,7 +36,7 @@ function RaidRosterRecord:initialize(instant)
 end
 
 function RaidRosterRecord:GetInstanceName()
-	return LibEncounter:GetMapName(self.instanceId) or "N/A"
+	return self.instanceName or LibEncounter:GetMapName(self.instanceId) or "N/A"
 end
 
 function RaidRosterRecord:GetEncounterName()
@@ -73,6 +73,7 @@ function RaidRosterRecord.For(encounter)
 
 	if encounter then
 		roster.instanceId = encounter.instanceId
+		roster.instanceName = encounter.instanceName
 		roster.encounterId = encounter.id
 		roster.encounterName = encounter.name
 		roster.encounterDifficultyId = encounter.difficultyId
@@ -104,9 +105,20 @@ function RaidAttendanceStatistics:initialize()
 	self.players = {}
 end
 
+local function RecordAttendance(players, playerName, instanceId, date)
+	local raids = players[playerName] or {}
+	players[playerName] = raids
+	local dates = raids[instanceId] or {}
+	raids[instanceId] = dates
+	if not Util.Tables.ContainsValue(dates, date) then
+		Util.Tables.Push(dates, date)
+	end
+end
+
 --- @param intervalInDays number number of days in past from which to perform calculation (can be nil)
+--- @param playerMappingFn fun(character: string): string optional function mapping a character name to a main
 --- @return table<string, number> table of player name to % of raids attended
-function RaidAttendanceStatistics:GetTotals(intervalInDays)
+function RaidAttendanceStatistics:GetTotals(intervalInDays, playerMappingFn)
 	intervalInDays = tonumber(intervalInDays) or nil
 
 	--- go through the raids and collect the ones and occurrences that are within the requested window
@@ -136,9 +148,22 @@ function RaidAttendanceStatistics:GetTotals(intervalInDays)
 		end
 	)
 
+	local attendance = self.players
+	if playerMappingFn and playerMappingFn ~= Util.Functions.Id then
+		attendance = {}
+		for player, attendedRaids in pairs(self.players) do
+			local main = playerMappingFn(player)
+			for instanceId, dates in pairs(attendedRaids) do
+				for _, date in ipairs(dates) do
+					RecordAttendance(attendance, main, instanceId, date)
+				end
+			end
+		end
+	end
+
 	--- now go through players and retain raids and attendance that are within the window
 	local players = Util.Tables.Copy(
-		self.players,
+		attendance,
 		function(praids)
 			local filtered = {}
 			for raid, dates in pairs(praids) do
@@ -184,7 +209,7 @@ function RaidAttendanceStatistics:GetTotals(intervalInDays)
 
 		local allRaidDates =
 			Util.Tables.Map(
-				Util.Tables.Flatten(Util.Tables.Values(Util.Tables.Values(self.players[player]))),
+				Util.Tables.Flatten(Util.Tables.Values(Util.Tables.Values(attendance[player]))),
 				function(d) return Audit.ShortDf:parse(d).time end
 			)
 		local raidCount = Util.Tables.Count(Util.Tables.Flatten(Util.Tables.Values(praids)))
@@ -219,20 +244,9 @@ function RaidAttendanceStatistics:_AddRaidIfNotPresent(record, playerMappingFn)
 			Util.Tables.Push(self.raids[instanceId], record:FormattedDate())
 		end
 
+		local date = record:FormattedDate()
 		for _, player in pairs(record.players) do
-			local playerName = playerMappingFn(player[2])
-
-			if Util.Objects.IsNil(self.players[playerName]) then
-				self.players[playerName] = {}
-			end
-
-			if not Util.Tables.ContainsKey(self.players[playerName], instanceId) then
-				self.players[playerName][instanceId] = {}
-			end
-
-			if not Util.Tables.ContainsValue(self.players[playerName][instanceId], record:FormattedDate()) then
-				Util.Tables.Push(self.players[playerName][instanceId], record:FormattedDate())
-			end
+			RecordAttendance(self.players, playerMappingFn(player[2]), instanceId, date)
 		end
 	end
 end
@@ -260,6 +274,7 @@ function RaidStatistics:initialize()
 	--- extra stuff in case encounter cannot be looked up from id
 	--- @type table<number, string>
 	self.encountersAppendix = {}
+	self.instanceNames = {}
 end
 
 --- @param record Models.Audit.RaidRosterRecord
@@ -267,6 +282,7 @@ function RaidStatistics:_AddRaidIfNotPresent(record)
 	if record then
 		local instanceId, encounterId, success, ts =
 			record.instanceId, record.encounterId, record.success, record.timestamp
+		if record.instanceName then self.instanceNames[instanceId] = record.instanceName end
 		-- each raid has an instance id, which is key for occurrences
 		if Util.Objects.IsNil(self.raids[instanceId])then
 			self.raids[instanceId] = {}
@@ -400,7 +416,8 @@ function RaidStatistics:GetTotals(intervalInDays)
 
 
 	for instance, encounters in pairs(raids) do
-		local instanceStats= NewStats()
+		local instanceStats = NewStats()
+		instanceStats.name = self.instanceNames[instance]
 		stats.instances[instance] = instanceStats
 		stats.instances[instance]['encounters'] = {}
 

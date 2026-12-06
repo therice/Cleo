@@ -7,6 +7,7 @@ local Logging = AddOn:GetLibrary("Logging")
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type Models.Player
@@ -35,10 +36,9 @@ function ML:LayoutConfigSettings(container)
 		container.tabs:GetByName(index):Tooltip(description)
 	end
 
-	UI:New('DecorationLine', container.tabs, true, "BACKGROUND",-5)
-	  :Point("TOPLEFT", container.tabs, 0, 20)
-	  :Point("BOTTOMRIGHT", container.tabs:GetParent(),"TOPRIGHT", -2, -37)
-	  :Color(0.25, 0.78, 0.92, 1, 0.50)
+	local tabBar = Theme.Fill(container.tabs, "BACKGROUND", Theme.Surface)
+	tabBar:SetPoint("TOPLEFT", container.tabs, "TOPLEFT", 0, 20)
+	tabBar:SetPoint("BOTTOMRIGHT", container, "TOPRIGHT", -2, -37)
 
 	self:LayoutAnnouncementsTab(container.tabs:GetByName(L["announcements"]))
 	self:LayoutAutoAwardsTab(container.tabs:GetByName(L["auto_awards"]))
@@ -831,53 +831,41 @@ function ML:LayoutResponsesTab(tab)
 	self.responsesTab = tab
 end
 
-function ML:PromptForConfigSelection()
-	Dialog:Spawn(C.Popups.SelectConfiguration)
+function ML:PromptForConfigSelection(configurations, onSelected)
+	local selection = {configurations = configurations, onSelected = onSelected}
+	local popup = Dialog:ActiveDialog(C.Popups.SelectConfiguration)
+	if popup then
+		popup.data = selection
+		self:LayoutConfigSelectionPopup(popup, selection)
+	else
+		Dialog:Spawn(C.Popups.SelectConfiguration, selection)
+	end
 end
 
-function ML:LayoutConfigSelectionPopup(frame, ...)
+function ML:LayoutConfigSelectionPopup(frame, selection)
 	UIUtil.DecoratePopup(frame)
-
-	local module = self
-
-	-- a bunch of mumbo jumbo to add widgets to LibDialog popup
-	-- and then not have them show up on later reuse
 	if not frame.csContainer then
-		frame.csContainer = CreateFrame("Frame", "ConfigSelectContainer", frame)
+		frame.csContainer = CreateFrame("Frame", nil, frame)
 		frame.csContainer:SetSize(30, 250)
 		frame.csContainer:SetPoint("CENTER", frame, "CENTER")
 
 		frame.configSelection =
 			UI:New('Dropdown', frame.csContainer)
 				:Size(250)
-			    :Point("CENTER", frame.csContainer, "CENTER")
+				:Point("CENTER", frame.csContainer, "CENTER")
 				:Tooltip(L["configuration"], L['active_configs_desc'])
-				:OnShow(
-					function(self, ...)
-						local configs = AddOn:ListsModule():GetService():Configurations(true)
-						Util.Tables.Filter(configs, function(c) return c:IsAdminOrOwner(AddOn.player) end)
-						self:SetList(configs)
-
-						if Util.Tables.Count(configs) > 0 then
-							local key = Util.Tables.Keys(configs)[1]
-							self:SetViaKey(key)
-							frame.data = configs[key]
-						end
-					end,
-					false
-				)
-				:OnValueChanged(
-					function(item)
-						frame.data = item.value
-					end
-				)
-	else
-		frame.csContainer:Show()
+				:OnValueChanged(function(item) frame.selectedConfiguration = item.value end)
 	end
+
+	frame.selectedConfiguration = nil
+	frame.configSelection:ClearValue()
+	frame.configSelection:SetList(selection.configurations)
+	frame.configSelection:SetViaKey(next(selection.configurations))
+	frame.csContainer:Show()
 end
 
--- neuter the dialog we added to previously
 function ML:NeuterConfigSelectionPopup(frame)
+	frame.selectedConfiguration = nil
 	if frame.csContainer then
 		frame.csContainer:Hide()
 	end

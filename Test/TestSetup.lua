@@ -147,16 +147,9 @@ function xpcall_patch()
 end
 
 
-local LoadedAddOns = {}
-
-_G.IsAddOnLoaded = function(name)
-    --print('IsAddOnLoaded -> ' .. name)
-    return LoadedAddOns[name] or false
-end
-
 function AddOnLoaded(name, enable)
     WoWAPI_FireEvent("ADDON_LOADED", name)
-    LoadedAddOns[name] = true
+    WoWAPI_SetAddOnLoaded(name)
 
     if enable then
         _G.IsLoggedIn = function() return true end

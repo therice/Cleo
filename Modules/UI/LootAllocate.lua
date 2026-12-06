@@ -7,6 +7,7 @@ local Logging =  AddOn:GetLibrary("Logging")
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type UI.ScrollingTable
@@ -30,13 +31,26 @@ local DeferredItemAward = AddOn.Package('Models.Item').DeferredItemAward
 local LA = AddOn:GetModule('LootAllocate')
 
 local GameTooltip = GameTooltip
-local RightClickMenu, FilterMenu, Enchanters
+local RightClickMenu, Enchanters
+
+local function SortByCandidateValue(key, default)
+	return ST.SortFn(function(row)
+		local response = LA:CurrentEntry().candidates[row.name]
+		local value = response and response[key]
+		if type(default) == "number" then
+			return tonumber(value) or default
+		end
+		return value or default
+	end)
+end
 
 local ScrollColumns, ScrollColumnCells =
 	ST.ColumnBuilder()
-		:column(""):set("col", "class"):sortnext(4):width(20)                           -- 1
-		:column(_G.NAME):set("col", "name"):width(120)                                         -- 2
-		:column(L["response"]):set("col", "response"):width(240)                               -- 3
+		:column(""):set("col", "class"):sortnext(4):width(20)                                  -- 1
+			:comparesort(SortByCandidateValue("class", ""))
+		:column(_G.NAME):set("col", "name"):width(155):defaultsort(STColumnBuilder.Ascending)   -- 2
+			:comparesort(ST.SortFn(function(row) return row.name end))
+		:column(L["response"]):set("col", "response"):width(210)                               -- 3
 			:defaultsort(STColumnBuilder.Ascending):sortnext(4)
 			:comparesort(function(...) return LA.SortByResponse(...) end)
 		:column(L["priority_active"]):set("col", "pa"):width(100)                              -- 4
@@ -44,17 +58,20 @@ local ScrollColumns, ScrollColumnCells =
 			:comparesort(function(...) return LA.SortByActivePrio(...) end)
 		:column(L["priority_overall"]):set("col", "po"):sortnext(10):width(100)                -- 5
 			:comparesort(function(...) return LA.SortByOverallPrio(...) end)
-		:column(_G.ITEM_LEVEL_ABBR):set("col", "ilvl"):sortnext(7):width(45)                   -- 6
-		:column(L["diff"]):set("col", "diff"):width(40)                                        -- 7
+		:column(_G.ITEM_LEVEL_ABBR):set("col", "ilvl"):sortnext(7):width(45)                    -- 6
+			:comparesort(SortByCandidateValue("ilvl", 0))
+		:column(L["diff"]):set("col", "diff"):sortnext(2):width(40)                             -- 7
+			:comparesort(SortByCandidateValue("diff", 0))
 		:column(L["g1"]):set("col", "gear1"):width(20):align('CENTER')                         -- 8
 		:column(L["g2"]):set("col", "gear2"):width(20):align('CENTER')                         -- 9
 		:column(_G.ROLL):set("col", "roll"):sortnext(7):width(50):align('CENTER')              -- 10
+			:comparesort(SortByCandidateValue("roll", 0))
 	:build()
 
 
 function LA:GetFrame()
 	if not self.frame then
-		local f = UI:NewNamed('Frame', UIParent, 'LootAllocate', self:GetName(), L['frame_loot_allocate'], 450, 450)
+		local f = UI:NewNamed('Frame', UIParent, 'LootAllocate', self:GetName(), L['frame_loot_allocate'], 450, 492, true)
 		f.close:Hide()
 		-- override default behavior for ESC to not close the loot allocation window
 		-- too easy to make mistakes and not get an opportunity to allocate loot
@@ -73,13 +90,13 @@ function LA:GetFrame()
 		f:SetScript("OnHide", function(_) self.sw:Stop() end)
 
 		RightClickMenu = MSA_DropDownMenu_Create(C.DropDowns.AllocateRightClick, f.content)
-		FilterMenu = MSA_DropDownMenu_Create(C.DropDowns.AllocateFilter, f.content)
 		Enchanters = MSA_DropDownMenu_Create(C.DropDowns.Enchanters, f.content)
 		MSA_DropDownMenu_Initialize(RightClickMenu, self.RightClickMenu, "MENU")
-		MSA_DropDownMenu_Initialize(FilterMenu, self.FilterMenu)
 		MSA_DropDownMenu_Initialize(Enchanters, function(...) self:EnchantersMenu(...) end)
 
 		local st = ST.New(ScrollColumns, 15, 20, nil, f)
+		st.frame:ClearAllPoints()
+		st.frame:SetPoint("BOTTOMLEFT", f.content, "BOTTOMLEFT", 10, 52)
 		st:RegisterEvents({
 			["OnClick"] = function(_, cellFrame, data, _, row, realrow, _, _, button, ...)
 				if button == C.Buttons.Right and row then
@@ -146,24 +163,28 @@ function LA:GetFrame()
 		f.itemTooltip = UIUtil.CreateGameTooltip(self:GetName(), f.content)
 
 		local itemText = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+		Theme.SetFont(itemText, 16, true)
 		itemText:SetPoint("TOPLEFT", item, "TOPRIGHT", 10, 0)
 		itemText:SetText("")
 		f.itemText = itemText
 
 		-- the list to which this item corresponds
 		local itemList= f.content:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+		Theme.SetFont(itemList, 16, true)
 		itemList:SetPoint("TOPLEFT", itemText, "BOTTOMLEFT", 0, -5)
-		itemList:SetTextColor(0.90, 0.80, 0.50, 1)
+		itemList:SetTextColor(unpack(Theme.Accent))
 		itemList:SetText("")
 		f.itemList = itemList
 
 		local ilvl = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(ilvl, 13)
 		ilvl:SetPoint("TOPLEFT", itemList, "BOTTOMLEFT", 0, -4)
 		ilvl:SetTextColor(1, 1, 1)
 		ilvl:SetText("")
 		f.itemLvl = ilvl
 
 		local state = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(state, 13)
 		state:SetPoint("LEFT", ilvl, "RIGHT", 5, 0)
 		state:SetTextColor(0, 1, 0, 1)
 		state:SetText("")
@@ -175,20 +196,28 @@ function LA:GetFrame()
 		owner.icon:SetSize(15,15)
 		owner.icon:Hide()
 		owner.text = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(owner.text, 13)
 		owner.text:SetPoint("LEFT", owner.icon, "RIGHT", 5, 0)
 		owner.text:Hide()
 		f.owner = owner
 
 		local type = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(type, 13)
 		type:SetPoint("TOPLEFT", ilvl, "BOTTOMLEFT", 0, -4)
-		type:SetTextColor(0.5, 1, 1)
+		type:SetTextColor(unpack(Theme.Muted))
 		type:SetText("")
 		f.itemType  = type
+
+		local footer = Theme.Fill(f.content, "BACKGROUND", Theme.Surface)
+		footer:SetPoint("BOTTOMLEFT", f.content, "BOTTOMLEFT", 1, 1)
+		footer:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -1, 1)
+		footer:SetHeight(42)
 
 		-- abort button
 		local abort = UI:New('Button', f.content)
 		abort:SetText(_G.CLOSE)
-		abort:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -50)
+		Theme.SetSecondary(abort, true)
+		abort:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -12, 10)
 		abort:SetScript("OnClick", function()
 			if AddOn:IsMasterLooter() and self:HaveUnawardedItems() then
 				Dialog:Spawn(C.Popups.ConfirmAbort)
@@ -199,10 +228,13 @@ function LA:GetFrame()
 		f.abort = abort
 
 		-- filter
-		local filter = UI:New('Button', f.content):Tooltip(L["deselect_responses"])
-		filter:SetText(_G.FILTER)
+		local filter = CreateFrame("DropdownButton", nil, f.content, "WowStyle1DropdownTemplate")
+		filter:SetSize(100, 24)
 		filter:SetPoint("RIGHT", f.abort, "LEFT", -10, 0)
-		filter:SetScript("OnClick", function(self) MSA_ToggleDropDownMenu(1, nil, FilterMenu, self, 0, 0)  end)
+		f.filterBorder = Theme.StyleNativeDropdown(filter)
+		filter:OverrideText(_G.FILTER)
+		filter:SetTooltip(function(tooltip) tooltip:SetText(L["deselect_responses"]) end)
+		filter:SetupMenu(function(_, root) self:BuildFilterMenu(root) end)
 		f.filter = filter
 
 		-- disenchant
@@ -213,14 +245,16 @@ function LA:GetFrame()
 		f.disenchant = disenchant
 
 		local award  = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		award:SetPoint("CENTER", f.content, "TOP", 0, -35)
+		Theme.SetFont(award, 13)
+		award:SetPoint("TOPRIGHT", f.content, "TOPRIGHT", -14, -22)
 		award:SetText(L["item_awarded_to"])
-		award:SetTextColor(1, 1, 0, 1) -- Yellow
+		award:SetTextColor(unpack(Theme.Accent))
 		award:Hide()
 		f.awardString = award
 
 		local awardPlayer = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		awardPlayer:SetPoint("TOP", f.awardString, "BOTTOM", 7.5, -3)
+		Theme.SetFont(awardPlayer, 13)
+		awardPlayer:SetPoint("TOPRIGHT", f.awardString, "BOTTOMRIGHT", 0, -4)
 		awardPlayer:SetText("PlayerName")
 		awardPlayer:SetTextColor(1, 1, 1, 1)
 		awardPlayer:Hide()
@@ -278,14 +312,16 @@ function LA:UpdateSessionButton(session, texture, link, awarded)
 	-- then update it
 	btn:SetNormalTexture(texture or "Interface/InventoryItems/WoWUnknownItem01")
 	local lines = { format(L["click_to_switch_item"], link) }
-	if session == session then
-		btn:SetBorderColor("yellow")
+	if awarded then tinsert(lines, L["item_has_been_awarded"]) end
+	if session == self.session then
+		btn:SetBorderColor(Theme.Accent)
 	elseif awarded then
 		btn:SetBorderColor("green")
-		tinsert(lines, L["item_has_been_awarded"])
 	else
-		btn:SetBorderColor("white")
+		btn:SetBorderColor(Theme.Border)
 	end
+	local brightness = session ~= self.session and awarded and 0.72 or 1
+	btn:GetNormalTexture():SetVertexColor(brightness, brightness, brightness)
 	btn:SetScript("OnEnter", function(self) UIUtil.ShowTooltip(self, nil, nil, unpack(lines)) end)
 	return btn
 end
@@ -300,7 +336,7 @@ function LA:GetItemStatus(item)
 
 	local text = ""
 	if GameTooltip:NumLines() > 1 then
-		local line = getglobal(GameTooltip:GetName() .. 'TextLeft2')
+		local line = _G[GameTooltip:GetName() .. 'TextLeft2']
 		local t = line:GetText() or ""
 		--Logging:Warn("GetItemStatus() : %s", t)
 		if Util.Strings.IsSet(t) then
@@ -377,17 +413,6 @@ function LA:SwitchSession(session)
 
 	self:UpdateSessionButtons()
 
-	-- sessions have switched, we want to default sort by response
-	local j = 1
-	for i in ipairs(self.frame.st.cols) do
-		self.frame.st.cols[i].sort = nil
-		if self.frame.st.cols[i].col == "response" then
-			j = i
-		end
-	end
-	self.frame.st.cols[j].sort = 1
-	-- Reset scrolling to 0
-	FauxScrollFrame_OnVerticalScroll(self.frame.st.scrollframe, 0, self.frame.st.rowHeight, function() self.frame.st:Refresh() end)
 	self:Update(true)
 end
 
@@ -412,24 +437,26 @@ function LA:BuildScrollingTable()
 	if self.frame then
 		Logging:Trace("BuildScrollingTable()")
 
-		local rows, row = {}, 1
-		for name in AddOn:GroupIterator() do
-			rows[row] = {
-				name = name,
-				cols = self:GetScrollingTableCells()
-			}
-			row = row + 1
+		local rows, cells = {}, self:GetScrollingTableCells()
+		for name in pairs(self:CurrentEntry().candidates) do
+			rows[#rows + 1] = {name = name, cols = cells}
 		end
 
-		self.frame.st:SetData(rows)
+		local st = self.frame.st
+		for _, column in ipairs(st.cols) do
+			column.sort = column.col == "response" and STColumnBuilder.Ascending or nil
+		end
+		st:SetData(rows)
+		st:ClearSelection()
+		st.scrollframe.ScrollBar:SetValue(0)
 	end
 end
 
 LA.SortByResponse =
 	ST.SortFn(
 		function(row)
-			local cr = LA:CurrentEntry():GetCandidateResponse(row.name)
-			return AddOn:GetResponse(cr.response).sort or 9999
+			local cr = LA:CurrentEntry().candidates[row.name]
+			return cr and AddOn:GetResponse(cr.response).sort or 9999
 		end
 	)
 
@@ -457,14 +484,13 @@ LA.SortByOverallPrio =
 -- these functions will be automatically discovered and injected into ST cell values
 -- based up the column definitions (col value)
 --
-function LA:SetCellClass(_, frame, data, _, _, realrow, column, _, _, ...)
+function LA:SetCellClass(_, frame, data, _, _, realrow)
 	local name = data[realrow].name
 	local class = self:GetCandidateResponse(self.session, name).class
 	UIUtil.ClassIconFn()(frame, class)
-	data[realrow].cols[column].value = class or ""
 end
 
-function LA:SetCellName(_, frame, data, _, _, realrow, column, _, _, ...)
+function LA:SetCellName(_, frame, data, _, _, realrow)
 	local name = data[realrow].name
 	frame.text:SetText(AddOn.Ambiguate(name))
 	local r = self:GetCandidateResponse(self.session, name)
@@ -472,7 +498,6 @@ function LA:SetCellName(_, frame, data, _, _, realrow, column, _, _, ...)
 		local c = UIUtil.GetClassColor(r.class)
 		frame.text:SetTextColor(c.r, c.g, c.b, c.a)
 	end
-	data[realrow].cols[column].value = name or ""
 end
 
 function LA:SetCellResponse(_, frame, data, _, _, realrow, _, _, _, ...)
@@ -480,8 +505,11 @@ function LA:SetCellResponse(_, frame, data, _, _, realrow, _, _, _, ...)
 	local cresponse = self:GetCandidateResponse(self.session, name)
 	local response = AddOn:GetResponse(cresponse.response)
 	local text = response.text
-	if (IsInInstance() and select(4, UnitPosition("player")) ~= select(4, UnitPosition(Ambiguate(name, "short")))) or
-		((not IsInInstance()) and UnitPosition(Ambiguate(name, "short")) ~= nil) then
+	local unit = AddOn:FindGroupUnit(name)
+	local playerMap = select(4, UnitPosition("player"))
+	local candidateMap = unit and select(4, UnitPosition(unit))
+	if AddOn.CanRead(playerMap) and AddOn.CanRead(candidateMap)
+		and playerMap and candidateMap and playerMap ~= candidateMap then
 		text = text.." ("..L["out_of_instance"]..")"
 	end
 	frame.text:SetText(text)
@@ -489,36 +517,32 @@ function LA:SetCellResponse(_, frame, data, _, _, realrow, _, _, _, ...)
 end
 
 -- Priority (Active)
-function LA:SetCellPa(_, frame, data, _, _, realrow, column, _, _, ...)
+function LA:SetCellPa(_, frame, data, _, _, realrow)
 	local name, entry = data[realrow].name, self:CurrentEntry()
 	local _, priority = AddOn:ListsModule():GetActiveListAndPriority(entry:GetEquipmentLocation(), name)
 	frame.text:SetText(tostring(priority and priority or '?'))
 	frame.text:SetTextColor(C.Colors.MageBlue:GetRGB())
-	data[realrow].cols[column].value = priority
 end
 
 -- Priority (Overall)
-function LA:SetCellPo(_, frame, data, _, _, realrow, column, _, _, ...)
+function LA:SetCellPo(_, frame, data, _, _, realrow)
 	local name, entry = data[realrow].name, self:CurrentEntry()
 	local _, priority = AddOn:ListsModule():GetOverallListAndPriority(entry:GetEquipmentLocation(), name)
 	frame.text:SetText(tostring(priority and priority or '?'))
 	frame.text:SetTextColor(C.Colors.ItemArtifact:GetRGB())
-	data[realrow].cols[column].value = priority
 end
 
-function LA:SetCellIlvl(_, frame, data, _, _, realrow, column, _, _, ...)
+function LA:SetCellIlvl(_, frame, data, _, _, realrow)
 	local name = data[realrow].name
 	local cresponse = self:GetCandidateResponse(self.session, name)
 	frame.text:SetText(Util.Numbers.Round2(cresponse.ilvl, 2) or Util.Numbers.Round2(cresponse.ilvl))
-	data[realrow].cols[column].value = cresponse.ilvl or ""
 end
 
-function LA:SetCellDiff(_, frame, data, _, _, realrow, column, _, _, ...)
+function LA:SetCellDiff(_, frame, data, _, _, realrow)
 	local name = data[realrow].name
 	local cresponse = self:GetCandidateResponse(self.session, name)
 	frame.text:SetText(cresponse.diff)
 	frame.text:SetTextColor(AddOn.GetDiffColor(cresponse.diff))
-	data[realrow].cols[column].value = cresponse.diff or ""
 end
 
 function LA:SetCellGear(frame, name, gearSlot)
@@ -539,11 +563,10 @@ function LA:SetCellGear2(_, frame, data, _, _, realrow, column, _, _, ...)
 	self:SetCellGear(frame, data[realrow].name, data[realrow].cols[column].col)
 end
 
-function LA:SetCellRoll(_, frame, data, _, _, realrow, column, _, _, ...)
+function LA:SetCellRoll(_, frame, data, _, _, realrow)
 	local name = data[realrow].name
 	local cresponse = self:GetCandidateResponse(self.session, name)
 	frame.text:SetText(cresponse.roll or "")
-	data[realrow].cols[column].value = cresponse.roll or ""
 end
 --
 -- SetCellX END
@@ -579,8 +602,10 @@ function LA:Update(forceUpdate)
 
 	-- doing an actual update, restart timer
 	self.sw:Restart()
-	self.frame.st:SortData()
-	--self.frame.st:SortData()
+	local st = self.frame.st
+	-- Keep the last sort order while filtering and repainting the current candidate data.
+	st:DoFilter()
+	st:Refresh()
 
 	local entry = self:CurrentEntry()
 	if entry and entry.awarded then
@@ -609,11 +634,7 @@ function LA:Update(forceUpdate)
 		self.frame.abort:SetText(_G.CLOSE)
 	end
 
-	if #self.frame.st.filtered < #self.frame.st.data then
-		self.frame.filter.Text:SetTextColor(0.86,0.5,0.22)
-	else
-		self.frame.filter.Text:SetTextColor(_G.NORMAL_FONT_COLOR:GetRGB())
-	end
+	self.frame.filterBorder:SetColorTexture(unpack(#st.filtered < #st.data and Theme.Accent or Theme.Border))
 
 	local alwaysShowTooltip = AddOn:ModuleSettings(self:GetName()).alwaysShowTooltip
 	if alwaysShowTooltip then
@@ -912,83 +933,36 @@ do
 				end
 			end
 	)
+end
 
-	function LA.FilterMenu(_, level)
-		local settings = AddOn:ModuleSettings(LA:GetName())
-		if level == 1 then
-			if not settings.filters then
-				settings.filters = {}
-			end
-
-			local filters = settings.filters
-			local data = {
-				[C.Responses.AutoPass] = true,
-				[C.Responses.Pass]     = true,
-				['STATUS']             = true,
-				[C.Responses.Default]  = true,
-			}
-
-			for i = 1, AddOn:GetButtonCount() do
-				data[i] = i
-			end
-
-			local info = MSA_DropDownMenu_CreateInfo()
-			info.text = _G.GENERAL
-			info.isTitle = true
-			info.notCheckable = true
-			info.disabled = true
-			MSA_DropDownMenu_AddButton(info, level)
-
-			info = MSA_DropDownMenu_CreateInfo()
-			info.text = L["candidates_cannot_use"]
-			info.func = function()
-				filters.showPlayersCantUseTheItem = not filters.showPlayersCantUseTheItem
-				LA:Update(true)
-			end
-			info.checked = filters.showPlayersCantUseTheItem
-			MSA_DropDownMenu_AddButton(info, level)
-
-
-			info = MSA_DropDownMenu_CreateInfo()
-			info.text = L["responses"]
-			info.isTitle = true
-			info.notCheckable = true
-			info.disabled = true
-			MSA_DropDownMenu_AddButton(info, level)
-
-			info = MSA_DropDownMenu_CreateInfo()
-			for k in ipairs(data) do
-				local r = AddOn:GetResponse(k)
-				info.text = r.text
-				info.colorCode = UIUtil.RGBToHexPrefix(r.color:GetRGB())
-				info.func = function()
-					filters[k] = not filters[k]
-					LA:Update(true)
-				end
-				info.checked = filters[k]
-				MSA_DropDownMenu_AddButton(info, level)
-			end
-
-			for k in pairs(data) do
-				if Util.Objects.IsString(k) then
-					if k == "STATUS" then
-						info.text = L["Status texts"]
-						info.colorCode = "|cffde34e2"
-					else
-						local r = AddOn:GetResponse(k)
-						info.text = r.text
-						info.colorCode = UIUtil.RGBToHexPrefix(r.color:GetRGB())
-					end
-					info.func = function()
-						filters[k] = not filters[k]
-						LA:Update(true)
-					end
-					info.checked = filters[k]
-					MSA_DropDownMenu_AddButton(info, level)
-				end
-			end
-		end
+function LA:BuildFilterMenu(root)
+	local settings = AddOn:ModuleSettings(self:GetName())
+	settings.filters = settings.filters or {}
+	local filters = settings.filters
+	local function IsSelected(key) return filters[key] end
+	local function Toggle(key)
+		filters[key] = not filters[key]
+		self:Update(true)
 	end
+	local function AddFilter(key, label)
+		Theme.StyleMenuText(root:CreateCheckbox(label, IsSelected, Toggle, key))
+	end
+	local function AddResponse(key)
+		local response = AddOn:GetResponse(key)
+		AddFilter(key, UIUtil.ColoredDecorator(response.color):decorate(response.text))
+	end
+
+	Theme.StyleMenuText(root:CreateTitle(_G.GENERAL))
+	AddFilter("showPlayersCantUseTheItem", L["candidates_cannot_use"])
+	root:CreateDivider()
+	Theme.StyleMenuText(root:CreateTitle(L["responses"]))
+	for button = 1, AddOn:GetButtonCount() do
+		AddResponse(button)
+	end
+	AddFilter("STATUS", "|cffde34e2" .. L["Status texts"] .. "|r")
+	AddResponse(C.Responses.Default)
+	AddResponse(C.Responses.AutoPass)
+	AddResponse(C.Responses.Pass)
 end
 
 function LA:FilterFunc(_, row)
@@ -997,9 +971,10 @@ function LA:FilterFunc(_, row)
 		settings.filters = {}
 	end
 
-	local filters, name, entry, include = settings.filters, row.name, self:CurrentEntry(), true
+	local filters, entry, include = settings.filters, self:CurrentEntry(), true
+	local cresponse = entry.candidates[row.name]
+	if not cresponse then return false end
 
-	local cresponse = entry:GetCandidateResponse(name)
 	if not filters.showPlayersCantUseTheItem then
 		include = not AddOn:AutoPassCheck(cresponse.class, entry.equipLoc, entry.typeId, entry.subTypeId, entry.classes)
 	end

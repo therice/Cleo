@@ -7,6 +7,7 @@ local Util =  AddOn:GetLibrary("Util")
 local NativeUI = AddOn.Require('UI.Native')
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 --- @class UI.Widgets.Checkbox
@@ -63,6 +64,15 @@ function Checkbox:Create()
 	cb.HighlightTexture:SetPoint("TOPLEFT")
 	cb.HighlightTexture:SetPoint("BOTTOMRIGHT")
 	cb:SetHighlightTexture(cb.HighlightTexture)
+
+	if Theme.IsAppliedTo(self.parent) then
+		cb.Texture:SetColorTexture(unpack(Theme.Surface))
+		cb.CheckedTexture:SetColorTexture(unpack(Theme.Accent))
+		cb.PushedTexture:SetColorTexture(unpack(Theme.Accent))
+		cb.HighlightTexture:SetColorTexture(unpack(Theme.Hover))
+		Theme.SetFont(cb.textFont, 13)
+		cb.textFont:SetTextColor(unpack(Theme.Text))
+	end
 
 	cb.textFont:SetText(self.text)
 	cb:SetChecked(self.state)
@@ -145,6 +155,9 @@ function Checkbox.ColorState(self, isBorderInsteadText)
 		self.BorderLeft:SetColorTexture(cR, cG, cB, 1)
 		self.BorderBottom:SetColorTexture(cR, cG, cB, 1)
 		self.BorderRight:SetColorTexture(cR, cG, cB, 1)
+	elseif Theme.IsAppliedTo(self) then
+		local enabled = not self.disabled and self:IsEnabled() and self:GetChecked()
+		self.textFont:SetTextColor(unpack(enabled and Theme.Accent or Theme.Muted))
 	elseif self.disabled or not self:IsEnabled() then
 		self.textFont:SetTextColor(.5, .5, .5, 1)
 	elseif self:GetChecked() then

@@ -8,6 +8,7 @@ local Util =  AddOn:GetLibrary("Util")
 local NativeUI = AddOn.Require('UI.Native')
 ---@type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native.Widget
 local BaseWidget = AddOn.ImportPackage('UI.Native').Widget
 --- @class UI.Widgets.Tabs
@@ -30,6 +31,7 @@ function Tabs:Create()
 		}
 	)
 	tabGroup:SetBackdropColor(0, 0, 0, 0.5)
+	if Theme.IsAppliedTo(self.parent) then Theme.ApplyBackdrop(tabGroup, Theme.Surface) end
 	tabGroup.Resize = Tabs.ResizeTab
 	tabGroup.Select = Tabs.SelectTab
 	tabGroup.Deselect = Tabs.DeselectTab
@@ -231,6 +233,9 @@ function Tabs.SetTabStyle(self, selected)
 	else
 		self.TabSelectedLine:Hide()
 	end
+	if self.cleoTheme and self.Text then
+		self.Text:SetTextColor(unpack(selected and Theme.Text or Theme.Muted))
+	end
 end
 
 function Tabs.SelectTab(self)
@@ -238,9 +243,8 @@ function Tabs.SelectTab(self)
 	self.Left:Hide()
 	self.Middle:Hide()
 	self.Right:Hide()
-	Tabs.SetTabStyle(self, true)
-
 	self:Disable()
+	Tabs.SetTabStyle(self, true)
 	local offsetX = self.Icon and 8 or 0
 	self.Text:SetPoint("CENTER", self, "CENTER", offsetX, -2)
 
@@ -256,9 +260,8 @@ function Tabs.DeselectTab(self)
 	self.Left:Show()
 	self.Middle:Show()
 	self.Right:Show()
-	Tabs.SetTabStyle(self, false)
-
 	self:Enable()
+	Tabs.SetTabStyle(self, false)
 	local offsetX = self.Icon and 8 or 0
 	self.Text:SetPoint("CENTER", self, "CENTER", offsetX, -3)
 
@@ -365,12 +368,13 @@ function Tabs.CreateTabButton(parent, name)
 
 	local tabButton = CreateFrame("Button", "TabButton_" .. name, parent)
 	tabButton:SetSize(115,24)
+	tabButton.cleoTheme = Theme.IsAppliedTo(parent)
 
 	tabButton.TabSelectedLine = tabButton:CreateTexture(nil, "BORDER")
-	tabButton.TabSelectedLine:SetColorTexture(unpack(TabStyle.Selected))
+	tabButton.TabSelectedLine:SetColorTexture(unpack(tabButton.cleoTheme and Theme.Accent or TabStyle.Selected))
 	tabButton.TabSelectedLine:SetPoint("BOTTOMLEFT", tabButton, "BOTTOMLEFT", 0, 0)
 	tabButton.TabSelectedLine:SetPoint("BOTTOMRIGHT", tabButton, "BOTTOMRIGHT", 0, 0)
-	tabButton.TabSelectedLine:SetHeight(1)
+	tabButton.TabSelectedLine:SetHeight(tabButton.cleoTheme and 2 or 1)
 	Tabs.SetTabStyle(tabButton, false)
 
 	tabButton.LeftDisabled = tabButton:CreateTexture(nil, "BORDER")
@@ -401,12 +405,20 @@ function Tabs.CreateTabButton(parent, name)
 	tabButton.Text:SetPoint("CENTER", 0, -3)
 	tabButton:SetFontString(tabButton.Text)
 
-	tabButton:SetNormalFontObject(TabFont())
-	tabButton:SetHighlightFontObject(GameFontHighlightSmall)
-	tabButton:SetDisabledFontObject(GameFontNormalSmall)
+	if tabButton.cleoTheme then
+		Theme.SetButtonFonts(tabButton)
+	else
+		tabButton:SetNormalFontObject(TabFont())
+		tabButton:SetHighlightFontObject(GameFontHighlightSmall)
+		tabButton:SetDisabledFontObject(GameFontNormalSmall)
+	end
 
 	tabButton.HighlightTexture = tabButton:CreateTexture()
-	tabButton.HighlightTexture:SetColorTexture(1, 1, 1, .3)
+	if tabButton.cleoTheme then
+		tabButton.HighlightTexture:SetColorTexture(unpack(Theme.Hover))
+	else
+		tabButton.HighlightTexture:SetColorTexture(1, 1, 1, .3)
+	end
 	tabButton.HighlightTexture:SetPoint("TOPLEFT", 0, -4)
 	tabButton.HighlightTexture:SetPoint("BOTTOMRIGHT")
 	tabButton:SetHighlightTexture(tabButton.HighlightTexture)

@@ -19,6 +19,7 @@ local Message = AddOn.RequireOnUse('Core.Message')
 local Event = AddOn.RequireOnUse('Core.Event')
 --- @type Core.Comm
 local Comm = AddOn.RequireOnUse('Core.Comm')
+local UIUtil = AddOn.RequireOnUse('UI.Util')
 --- @type LibDeformat
 local Deformat =  AddOn:GetLibrary("Deformat")
 --- @type LibUtil.UUID
@@ -144,6 +145,9 @@ function LootLedger:SubscribeToMessages()
                 Logging:Debug("%s", C.Messages.LootItemReceived)
                 self:OnItemReceived(item)
             end,
+            [C.Messages.TradeTimeItemsChanged] = function()
+                UIUtil().QueueRefresh(self, self.Refresh)
+            end,
         })
 	end
 end
@@ -168,6 +172,7 @@ function LootLedger:RegisterStorageCallbacks()
 			[Dao.Events.EntityDeleted] = function(...) self:OnStorageEvent(...) end,
 			[Dao.Events.EntityUpdated] = function(...) self:OnStorageEvent(...) end,
 		})
+		UIUtil().QueueRefresh(self, self.Refresh)
 	end
 end
 
@@ -200,17 +205,15 @@ end
 --- @param detail EventDetail the associated detail
 function LootLedger:OnStorageEvent(event, detail)
 	Logging:Trace("OnStorageEvent(%s) : %s", event, Util.Objects.ToString(detail))
+	UIUtil().QueueRefresh(self, self.Refresh)
 	TradeTimesOverview():OnLootLedgerStorageEvent(event, detail)
 	AddOn:LootTradeModule():OnLootLedgerStorageEvent(event, detail)
-	-- could handle it by event and only refresh if create/delete, but the overhead
-	-- on refreshing (rebuild) is low
-	self:Refresh()
 end
 
 function LootLedger:ScheduleStorageValidation()
 	-- don't validate during testing, it can interfere with test outcomes
 	if not AddOn._IsTestContext() then
-		AddOn.Timer.Schedule(function()
+		C_Timer.After(0, function()
 			-- if there is an existing schedule to perform storage validation, which has not yet fired, then cancel it
 			if self.timer then
 				AddOn:CancelTimer(self.timer)
@@ -442,6 +445,7 @@ end
 
 --- @see LootLedger#OnItemReceived
 function Watcher:OnChatMessageLoot(message)
+	if not AddOn.CanRead(message) then return end
 	local isHandled = LootLedger:IsHandled()
 	Logging:Debug("OnChatMessageLoot(handled=%s) : %s", tostring(isHandled), tostring(message))
 
@@ -506,7 +510,7 @@ function TradeTime:initialize(id, guid, link, measured, remaining)
 	self.id = id
 	self.guid = guid
 	self.link = link
-	self.texture = select(5, GetItemInfoInstant(link))
+	self.texture = select(5, C_Item.GetItemInfoInstant(link))
 	self.measured = measured
 	self.remaining = remaining
 end

@@ -2,6 +2,18 @@ Enum = _G.Enum or {}
 
 _G.Enum = Enum
 
+Enum.ItemQuality = {
+    Poor = 0,
+    Common = 1,
+    Uncommon = 2,
+    Rare = 3,
+    Epic = 4,
+    Legendary = 5,
+    Artifact = 6,
+    Heirloom = 7,
+    WoWToken = 8,
+}
+
 Enum.ItemClass = {
 	Weapon = 2,
 	Armor = 4,
@@ -49,12 +61,43 @@ Enum.ItemMiscellaneousSubclass = {
 	Junk = 0,
 }
 
+-- The game rules read when AceDB derives the Forever realm key.
+Enum.GameRule = {
+    HardcoreRuleset = 10,
+    PvPRuleset = 213,
+    RPRuleset = 214,
+}
+
 Enum.ItemBind = {
 	None = 0,
 	OnAcquire = 1,
 	OnEquip = 2,
 	OnUse = 3,
 	Quest = 4,
+}
+
+-- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/ChatConstantsDocumentation.lua
+Enum.RegisterAddonMessagePrefixResult = {
+    Success = 0,
+    DuplicatePrefix = 1,
+    InvalidPrefix = 2,
+    MaxPrefixes = 3,
+}
+
+Enum.SendAddonMessageResult = {
+    Success = 0,
+    InvalidPrefix = 1,
+    InvalidMessage = 2,
+    AddonMessageThrottle = 3,
+    InvalidChatType = 4,
+    NotInGroup = 5,
+    TargetRequired = 6,
+    InvalidChannel = 7,
+    ChannelThrottle = 8,
+    GeneralError = 9,
+    NotInGuild = 10,
+    AddOnMessageLockdown = 11,
+    TargetOffline = 12,
 }
 
 loadfile('Test/API/LootConstants.lua')()

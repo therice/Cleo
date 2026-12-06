@@ -237,13 +237,18 @@ if not wipe then
     end
 end
 
-function hooksecurefunc(func_name, post_hook_func)
-    local orig_func = _G[func_name]
-    _G[func_name] =
-    function (...)
-        local ret = { orig_func(...) }
-        post_hook_func(...)
-        return unpack(ret)
+function hooksecurefunc(target, method, postHook)
+    if type(target) == "string" then
+        target, method, postHook = _G, target, method
+    end
+
+    local original = target[method]
+    local function RunPostHook(args, ...)
+        postHook(unpack(args, 1, args.count))
+        return ...
+    end
+    target[method] = function(...)
+        return RunPostHook({count = select("#", ...), ...}, original(...))
     end
 end
 
@@ -265,10 +270,6 @@ function GetServerTime()
     return os.time()
 end
 
-function GetAddOnInfo()
-    return
-end
-
 function GetCurrentRegion()
     return 1 -- "US"
 end
@@ -277,17 +278,21 @@ function GetCurrentRegionName()
     return "US"
 end
 
-_G.C_GuildInfo = _G.C_GuildInfo or {}
+C_GuildInfo = {}
+
+function C_GuildInfo.GetInfoText()
+    return "This is my guild info"
+end
 
 function C_GuildInfo.GuildRoster()
     -- dubious to work around issues with library using this function
     -- being called before addon is loaded
-    if _G.IsAddOnLoaded('Cleo') then
+    if C_AddOns.IsAddOnLoaded('Cleo') then
         GuildRosterUpdate()
     end
 end
 
--- https://wowpedia.fandom.com/wiki/API_GetBuildInfo
+-- https://warcraft.wiki.gg/wiki/API_GetBuildInfo
 -- version, build, date, tocversion, localizedVersion, buildType = GetBuildInfo()
 --[[
 version : string - Current patch version
@@ -298,22 +303,8 @@ localizedVersion : string - Localized translation for the string "Version"
 buildType : string - Localized build type and machine architecture
 --]]
 
--- https://warcraft.wiki.gg/wiki/API_GetBuildInfo
--- buildVersion, buildNumber, buildDate, interfaceVersion, localizedVersion, buildInfo, currentVersion = GetBuildInfo()  -- Classic
---[[
-buildVersion : string - Current patch version
-buildNumber : string - Build number
-buildDate : string - Build date
-interfaceVersion : number - Interface (.toc) version number
-localizedVersion : string - Localized description of the build version
-buildInfo : string - Localized build type and machine architecture
-currentVersion : string - Current patch version, but formatted similarly to interface version numbers (eg. "11505")
---]]
-
 function GetBuildInfo()
-    -- return "3.4.1", 47612, "Jan 11 2023", 30401
-    -- return "4.4.0", "55262", "Jun 20 2024", 40400, "40400", nil
-    return "5.5.0", "62258", "Jul 25 2025", 50500, "", "", 50500
+    return "1.60.1", "71139", "Nov 24 2026", 16001, "", " "
 end
 
 function IsInGuild() return 1 end
@@ -335,14 +326,20 @@ end
 
 function InCombatLockdown() return false end
 
+function strlenutf8(value)
+    local _, length = value:gsub("[^\128-\191]", "")
+    return length
+end
+
 function GetLootThreshold() return 2 end
 
 function GetNumLootItems() return 3 end
 
 function LootSlotHasItem(slot) return (slot % 2 ~= 0)  end
 
+-- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_UIPanels_Game/Mainline/LootFrame.lua
 function GetLootSlotInfo(slot)
-    return random(2500), "Item"..slot, 1, nil, 4
+    return 1000 + slot, "Item" .. slot, 1, nil, 4, false, false, nil, false, false
 end
 
 -- https://wowpedia.fandom.com/wiki/API_GetDifficultyInfo
@@ -385,7 +382,29 @@ function GetLootSourceInfo(slot)
     return format(CreatureGuidTemplate, Creatures[math.random(#Creatures)][1]), 1
 end
 
+-- https://github.com/ATTWoWAddon/AllTheThings/issues/2630
+-- Existing tests can keep their single-name players while exercising the rest of the harness.
+local unitNames, unitGuids = {}, {}
+
+function WoWAPI_SetUnitName(unit, firstName, surname, guid)
+    unitNames[unit] = firstName and {firstName, surname} or nil
+    unitGuids[unit] = guid
+end
+
+function RegionalUniqueNamesEnabled()
+    return unitNames.player ~= nil
+end
+
+C_GameRules = {
+    -- The default fixture and its characters use the PvE ruleset.
+    IsGameRuleActive = function() return false end,
+}
+
 function GetUnitName(unit)
+    local name = unitNames[unit]
+    if name then
+        return table.concat(name, " ")
+    end
     if unit == "target" then
         return Creatures[math.random(#Creatures)][2]
     end
@@ -401,7 +420,9 @@ function LootSlot(slot)
     -- todo : fire event
 end
 
-function IsEquippableItem(item)
+function CloseLoot() end
+
+local function IsEquippableItem(item)
     return true
 end
 
@@ -502,17 +523,25 @@ function AddPlayerGuid(name, guid, realm, class)
     end
 end
 
-function C_GuildInfo.GetGuildInfo(unit)
+function GetGuildInfo(unit)
     return "Semi Hard and Casual", "Officer", 1, nil
 end
 
-function C_GuildInfo.GetGuildInfoText()
-    return "This is my guild info"
+local guildRanks = {"Guild Master", "Officer", "Member"}
+
+function GuildControlGetNumRanks()
+    return IsInGuild() and #guildRanks or 0
 end
 
-function C_GuildInfo.GetNumGuildMembers() return 10 end
+function GuildControlGetRankName(index)
+    return guildRanks[index]
+end
 
-function C_GuildInfo.GetGuildRosterInfo(index)
+function GetMaxPlayerLevel() return 60 end
+
+function GetNumGuildMembers() return 10 end
+
+function GetGuildRosterInfo(index)
     local workingIdx = 100 + index
     local name, guid, realm = "Player" .. workingIdx, 'Player-1-' .. string.format("%08d", workingIdx), 'Realm1'
     local classInfo = C_CreatureInfo.GetClassInfo(math.random(1,5))
@@ -521,10 +550,12 @@ function C_GuildInfo.GetGuildRosterInfo(index)
 
     --  name, rankName, rankIndex, level, classDisplayName, zone, publicNote, officerNote, isOnline, status, class, achievementPoints, achievementRank, isMobile, canSoR, repStanding, GUID
     return
-        name .. '-' .. realm, 'Member', 2,760, classInfo.className, 'IronForge', "", "1240,34", 1, 0, classInfo.classFileName, -1, 64, false, false, 3, guid
+        name .. '-' .. realm, 'Member', 2, 60, classInfo.className, 'IronForge', "", "1240,34", true, 0, classInfo.classFile, -1, 64, false, false, 3, guid
 end
 
-function GetRealmName() return 'Realm 1' end
+function GetRealmName()
+    return unitNames.player and "" or "Realm 1"
+end
 function GetNormalizedRealmName() return gsub(GetRealmName(), " ", "")  end
 -- https://wowpedia.fandom.com/wiki/API_GetTradePlayerItemLink
 -- Returns the item link for an item in the trade window. chatItemLink = GetTradePlayerItemLink(ID);
@@ -538,6 +569,11 @@ function GetTradePlayerItemLink(index)
 end
 
 function UnitName(unit)
+    local name = unitNames[unit]
+    if name then
+        return unpack(name)
+    end
+    if RegionalUniqueNamesEnabled() then return nil end
     if unit == "player" then
         return "Player1"
     elseif unit == "raid1" then
@@ -547,7 +583,12 @@ function UnitName(unit)
     end
 end
 
+UnitNameUnmodified = UnitName
+
 function UnitFullName(unit)
+    if unitNames[unit] then
+        return UnitName(unit)
+    end
     return UnitName(unit), GetNormalizedRealmName()
 end
 
@@ -610,17 +651,27 @@ end
 
 function IsLoggedIn() return false end
 
-function IsMasterLooter() return true end
+function IsMasterLooter()
+    local method, partyID, raidID = C_PartyInfo.GetLootMethod()
+    return method == Enum.LootMethod.Masterlooter and (partyID == 0 or raidID == 1)
+end
 
 function UnitHealthMax() return 100  end
 
 function UnitHealth() return 50 end
 
-_G.MAX_RAID_MEMBERS = 25
+_G.MAX_RAID_MEMBERS = 40
 
-function GetNumRaidMembers() return _G.MAX_RAID_MEMBERS  end
+function GetNumRaidMembers() return GetNumGroupMembers() end
 
-function GetMasterLootCandidate(slot, i) return "Player" ..  i end
+function GetMasterLootCandidate(slot, index)
+    if index >= 1 and index <= GetNumRaidMembers() then
+        local unit = "raid" .. index
+        local name = unitNames[unit] and GetUnitName(unit) or "Player" .. index
+        local className, class = UnitClass(unit)
+        return name, class, className
+    end
+end
 
 function GetNumPartyMembers() return 5 end
 
@@ -636,6 +687,9 @@ function UnitIsGroupLeader(name)
 end
 
 function UnitGUID (name)
+    if RegionalUniqueNamesEnabled() then
+        return unitGuids[name]
+    end
     if name == 'player' then name = UnitName(name) end
     if name == 'noguid' then return nil end
     --print(format('UnitGUID(%s)', name))
@@ -644,7 +698,21 @@ end
 
 --local playerNumber = 0
 
+function UnitTokenFromGUID(guid)
+    for unit, unitGuid in pairs(unitGuids) do
+        if unitGuid == guid then return unit end
+    end
+end
+
 function GetPlayerInfoByGUID (guid)
+    if RegionalUniqueNamesEnabled() then
+        local unit = UnitTokenFromGUID(guid)
+        if unit then
+            local className, class = UnitClass(unit)
+            return className, class, nil, nil, nil, GetUnitName(unit), "", 60
+        end
+        return
+    end
     local player = PlayerGuidInfo[guid]
     if player then
         return nil,player.class, nil,nil,nil, player.name, player.realm
@@ -662,12 +730,12 @@ end
 -- invSlotId : number : InventorySlotId - The ID to use to refer to that slot in the other GetInventory functions.
 -- textureName : string - The texture to use for the empty slot on the paper doll display.
 -- checkRelic : boolean
-function GetInventorySlotInfo(slot)
+C_PaperDollInfo = {
+    GetInventorySlotInfo = function(slot) end,
+}
 
-end
-
-function GetItemFamily(item)
-    return "INVTYPE_BAG"
+local function GetItemFamily(item)
+    return 0
 end
 
 -- https://wowpedia.fandom.com/wiki/API_GetAverageItemLevel
@@ -691,20 +759,34 @@ function UnitFactionGroup(unit)
     return _G.FACTION_ALLIANCE, _G.FACTION_ALLIANCE
 end
 
-function GetSpellInfo(id)
-    if id == 7411 then return "Enchanting" end
-    return nil
+-- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/SpellDocumentation.lua
+C_Spell = {}
+
+C_StringUtil = {
+    StripHyperlinks = function(text, maintainColor, maintainBrackets, stripNewlines, maintainAtlases, maintainTextures)
+        text = text:gsub('|H.-|h(.-)|h', '%1')
+        if not maintainColor then text = text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '') end
+        if not maintainBrackets then text = text:gsub('[%[%]]', '') end
+        if stripNewlines then text = text:gsub('|n', '') end
+        if not maintainAtlases then text = text:gsub('|A.-|a', '') end
+        if not maintainTextures then text = text:gsub('|T.-|t', '') end
+        return text
+    end,
+}
+
+function C_Spell.GetSpellName(spellIdentifier)
+    if spellIdentifier == 7411 or spellIdentifier == "Enchanting" then
+        return "Enchanting"
+    end
 end
 
-function GetNumSkillLines()
-    return 20
-end
-
-function GetSkillLineInfo(index)
-    if index == 4 then return "Enchanting", nil, nil, 298 end
-
-    return "Unknown" .. index, nil, nil, random(300)
-end
+C_SkillInfo = {
+    GetSkillLineInfoByID = function(id)
+        if id == 333 then
+            return {skillID = id, name = "Enchanting", rank = 298}
+        end
+    end,
+}
 
 function GetInventoryItemLink(unit, slotId)
     local id = random(50000)
@@ -716,52 +798,77 @@ function GiveMasterLoot(slot, i)
 
 end
 
-function CanEditOfficerNote() return true end
+function C_GuildInfo.CanEditOfficerNote() return true end
 
-function ChatFrame_AddMessageEventFilter(event, fn)  end
+ChatFrameUtil = {
+    AddMessageEventFilter = function() end,
+    InsertLink = function() end,
+}
 
 function ClearCursor()  end
 
 function ClickTradeButton(...)  end
 
--- dubious
 local function SenderName()
+    if unitNames.player then
+        return GetUnitName("player")
+    end
     local player, realm = UnitFullName("player")
-    return  player .. '-' .. realm
+    return player .. "-" .. realm
 end
 
-function SendChatMessage(text, chattype, language, destination)
-    -- print('SendChatMessage -> ' .. tostring(destination))
-    assert(#text<255)
-    WoWAPI_FireEvent("CHAT_MSG_"..strupper(chattype), text, SenderName(), language or "Common")
+-- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/ChatInfoDocumentation.lua
+C_ChatInfo = {}
+
+function C_ChatInfo.SendChatMessage(text, chatType, languageID, target)
+    assert(#text <= 255)
+    WoWAPI_FireEvent("CHAT_MSG_" .. strupper(chatType or "SAY"), text, SenderName(), "Common")
 end
 
 local registeredPrefixes = {}
-function RegisterAddonMessagePrefix(prefix)
-    assert(#prefix<=16)	-- tested, 16 works /mikk, 20110327
-    registeredPrefixes[prefix] = true
-end
 
-function SendAddonMessage(prefix, message, distribution, target)
-    --print('SendAddonMessage -> ' .. tostring(distribution) .. '/' .. tostring(target))
-    if RegisterAddonMessagePrefix then --4.1+
-        assert(#message <= 255,
-                string.format("SendAddonMessage: message too long (%d bytes > 255)",
-                        #message))
-        -- CHAT_MSG_ADDON(prefix, message, distribution, sender)
-        WoWAPI_FireEvent("CHAT_MSG_ADDON", prefix, message, distribution, SenderName())
-    else -- allow RegisterAddonMessagePrefix to be nilled out to emulate pre-4.1
-        assert(#prefix + #message < 255,
-                string.format("SendAddonMessage: message too long (%d bytes)",
-                        #prefix + #message))
-        -- CHAT_MSG_ADDON(prefix, message, distribution, sender)
-        WoWAPI_FireEvent("CHAT_MSG_ADDON", prefix, message, distribution, SenderName())
+function C_ChatInfo.RegisterAddonMessagePrefix(prefix)
+    local result = Enum.RegisterAddonMessagePrefixResult
+    if #prefix == 0 or #prefix > 16 then
+        return result.InvalidPrefix
     end
+    if registeredPrefixes[prefix] then
+        return result.DuplicatePrefix
+    end
+    registeredPrefixes[prefix] = true
+    return result.Success
 end
 
-_G.C_ChatInfo = {}
-_G.C_ChatInfo.RegisterAddonMessagePrefix = RegisterAddonMessagePrefix
-_G.C_ChatInfo.SendAddonMessage = SendAddonMessage
+function C_ChatInfo.IsAddonMessagePrefixRegistered(prefix)
+    return registeredPrefixes[prefix] == true
+end
+
+function C_ChatInfo.InChatMessagingLockdown()
+    return false
+end
+
+-- Successful sends loop back locally so tests can exercise addon message delivery.
+function C_ChatInfo.SendAddonMessage(prefix, message, chatType, target)
+    local result = Enum.SendAddonMessageResult
+    if #prefix == 0 or #prefix > 16 then
+        return result.InvalidPrefix
+    end
+    if #message > 255 then
+        return result.InvalidMessage
+    end
+    if C_ChatInfo.InChatMessagingLockdown() then
+        return result.AddOnMessageLockdown
+    end
+    if registeredPrefixes[prefix] then
+        WoWAPI_FireEvent("CHAT_MSG_ADDON", prefix, message, chatType or "PARTY", SenderName(),
+                        target or "", 0, 0, "", 0)
+    end
+    return result.Success
+end
+
+_G.CANCEL = "Cancel"
+_G.YES = "Yes"
+_G.NO = "No"
 
 _G.C_FriendList = {}
 
@@ -907,16 +1014,21 @@ for _, c in pairs(_G.ITEM_QUALITY_COLORS) do
     c.hex = c.color.hex
 end
 
-function GetItemQualityColor(rarity)
-    return _G.ITEM_QUALITY_COLORS[rarity].color
+local function GetItemQualityColor(rarity)
+    local color = _G.ITEM_QUALITY_COLORS[rarity].color
+    return color.r, color.g, color.b, color.hex
 end
 
 
 _G.CreateFont = function(name)
     local font = {}
 
-    font.GetFont = function(self)  return {} end
-    font.SetFont = function()  end
+    font.GetFont = function(self)
+        if self.font then return unpack(self.font) end
+    end
+    font.SetFont = function(self, path, height, flags)
+        self.font = {path, height, flags}
+    end
     font.SetShadowColor = function()  end
     font.GetShadowColor = function()  end
     font.SetShadowOffset = function()  end
@@ -956,7 +1068,6 @@ _G.INVTYPE_2HWEAPON = "Two-Handed"
 _G.INVTYPE_WEAPONMAINHAND = "Main Hand"
 _G.INVTYPE_WEAPONOFFHAND = "Off Hand"
 _G.WEAPON = "Weapon"
--- Item LE_* globals are intentionally provided by ApiCompat.lua from Enum.*.
 -- not colored
 _G.ITEM_QUALITY0_DESC = 'Poor'
 _G.ITEM_QUALITY1_DESC = 'Common'
@@ -966,22 +1077,6 @@ _G.ITEM_QUALITY4_DESC = 'Epic'
 _G.ITEM_QUALITY5_DESC = 'Legendary'
 _G.ITEM_QUALITY6_DESC = 'Artifact'
 
---[[
-_G.Enum = {
-    ItemQuality = {
-        Poor      = 0,
-        Standard  = 1,
-        Good      = 2,
-        Rare      = 3,
-        Epic      = 4,
-        Legendary = 5,
-        Artifact  = 6,
-        Heirloom  = 7,
-        WoWToken  = 8,
-
-    }
-}
---]]
 
 _G.INVSLOT_AMMO           = 0
 _G.INVSLOT_HEAD           = 1
@@ -1021,10 +1116,7 @@ _G.LOOT_ITEM_SELF = "You receive loot: %s."
 
 _G.RandomRoll = function(low, high)
     local result = random(low, high)
-    SendChatMessage(
-            format(_G.RANDOM_ROLL_RESULT, UnitName('player'), result, low, high),
-            'SYSTEM'
-    )
+    WoWAPI_FireEvent("CHAT_MSG_SYSTEM", format(_G.RANDOM_ROLL_RESULT, UnitName('player'), result, low, high))
 end
 
 _G.RETRIEVING_ITEM_INFO = "Retrieving item information"
@@ -1040,13 +1132,13 @@ _G.TOOLTIP_DEFAULT_COLOR = {
     b = 0,
 }
 
--- Item bind LE_* globals are intentionally provided by ApiCompat.lua from Enum.ItemBind.
 
 _G.AUTO_LOOT_DEFAULT_TEXT = "Auto Loot"
 _G.ITEM_LEVEL_ABBR = "Item Level"
 
 _G.ROLL = "Roll"
 _G.GENERAL = "General"
+_G.FILTER = "Filter"
 _G.UNKNOWNOBJECT = "Unknown"
 _G.StaticPopup_DisplayedFrames = {}
 
@@ -1072,25 +1164,25 @@ _G.ITEM_THUNDERFORGED = "Thunderforged"
 _G.ITEM_WARFORGED = "Warforged"
 
 -- https://wow.gamepedia.com/API_GetItemSubClassInfo
-function GetItemSubClassInfo(classId, subClassId)
-    if classId == LE_ITEM_CLASS_WEAPON then
-        if subClassId == LE_ITEM_WEAPON_BOWS then
+local function GetItemSubClassInfo(classId, subClassId)
+    if classId == Enum.ItemClass.Weapon then
+        if subClassId == Enum.ItemWeaponSubclass.Bows then
             return "Bows"
-        elseif subClassId == LE_ITEM_WEAPON_CROSSBOW then
+        elseif subClassId == Enum.ItemWeaponSubclass.Crossbow then
             return "Crossbows"
-        elseif subClassId == LE_ITEM_WEAPON_GUNS then
+        elseif subClassId == Enum.ItemWeaponSubclass.Guns then
             return "Guns"
-        elseif subClassId == LE_ITEM_WEAPON_WAND then
+        elseif subClassId == Enum.ItemWeaponSubclass.Wand then
             return "Wands"
-        elseif subClassId == LE_ITEM_WEAPON_THROWN then
+        elseif subClassId == Enum.ItemWeaponSubclass.Thrown then
             return "Thrown"
         end
-    elseif classId == LE_ITEM_CLASS_ARMOR then
-        if subClassId == LE_ITEM_ARMOR_LIBRAM then
+    elseif classId == Enum.ItemClass.Armor then
+        if subClassId == Enum.ItemArmorSubclass.Libram then
             return "Libram"
-        elseif subClassId == LE_ITEM_ARMOR_IDOL then
+        elseif subClassId == Enum.ItemArmorSubclass.Idol then
             return "Idol"
-        elseif subClassId == LE_ITEM_ARMOR_TOTEM then
+        elseif subClassId == Enum.ItemArmorSubclass.Totem then
             return "Totem"
         end
     end
@@ -1124,5 +1216,9 @@ end
 loadfile('Test/WowApiUI.lua')()
 loadfile('Test/API/loader.lua')()
 loadfile('Test/WowItemInfo.lua')()
+C_Item.GetItemSubClassInfo = GetItemSubClassInfo
+C_Item.GetItemQualityColor = GetItemQualityColor
+C_Item.IsEquippableItem = IsEquippableItem
+C_Item.GetItemFamily = GetItemFamily
 
 

@@ -431,7 +431,7 @@ function ListsDP:RestartReplication()
 		Replicate():Shutdown()
 		-- use a random delay between 2 and 5 seconds so replication election is somewhat
 		-- staggered between players
-		AddOn.Timer.After(math.random(2, 5), function() self:InitiateReplication() end)
+		C_Timer.After(math.random(2, 5), function() self:InitiateReplication() end)
 	end
 end
 

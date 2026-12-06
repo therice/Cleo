@@ -56,6 +56,26 @@ describe("Item Model", function()
 			assert.equals("One-Hand, One-Handed Swords", item:GetTypeText())
 			assert.equals("70", item:GetLevelText())
 		end)
+		it("omits blank slot and subtype labels from the item type", function()
+			local original = _G.INVTYPE_NON_EQUIP_IGNORE
+			_G.INVTYPE_NON_EQUIP_IGNORE = ""
+			finally(function() _G.INVTYPE_NON_EQUIP_IGNORE = original end)
+
+			local item = Item.Get(18832):clone()
+			item.equipLoc = "INVTYPE_NON_EQUIP_IGNORE"
+			item.subType = "Quest"
+			assert.equals("Quest", item:GetTypeText())
+
+			item.subType = "Leatherworking"
+			assert.equals("Leatherworking", item:GetTypeText())
+
+			item.equipLoc = "INVTYPE_WEAPON"
+			item.subType = " "
+			assert.equals("One-Hand", item:GetTypeText())
+
+			item.equipLoc = nil
+			assert.equals("?", item:GetTypeText())
+		end)
 	end)
 
 	describe("ItemRef", function()

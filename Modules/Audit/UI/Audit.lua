@@ -7,6 +7,7 @@ local Logging =  AddOn:GetLibrary("Logging")
 local Util = AddOn:GetLibrary("Util")
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Util
 local UIUtil = AddOn.Require('UI.Util')
 --- @type Models.DateFormat
@@ -36,10 +37,9 @@ function Audit:LayoutConfigSettings(container)
 		container.tabs:GetByName(index):Tooltip(description)
 	end
 
-	UI:New('DecorationLine', container.tabs, true, "BACKGROUND",-5)
-	  :Point("TOPLEFT", container.tabs, 0, 20)
-	  :Point("BOTTOMRIGHT", container.tabs:GetParent(),"TOPRIGHT", -2, -37)
-	  :Color(0.25, 0.78, 0.92, 1, 0.50)
+	local tabBar = Theme.Fill(container.tabs, "BACKGROUND", Theme.Surface)
+	tabBar:SetPoint("TOPLEFT", container.tabs, 0, 20)
+	tabBar:SetPoint("BOTTOMRIGHT", container, "TOPRIGHT", -2, -37)
 
 	self:AddPurgeSettings(
 		AddOn:LootAuditModule(),
