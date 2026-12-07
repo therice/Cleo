@@ -125,21 +125,31 @@ describe("Util", function()
             assert(AddOn:IsItemGUID(location.guid))
         end
 
-        it("FindItemInBags", function()
-            local _GetItemID = _G.C_Item.GetItemID
+        local function StubBagItemIds()
+            local items = {
+                [1] = {[4] = 12345, [6] = 67890},
+                [2] = {[1] = 12345},
+            }
+            local getItemId = stub(C_Item, "GetItemID", function(location)
+                local bag, slot = location:GetBagAndSlot()
+                local contents = items[bag]
+                return contents and contents[slot] or 6948 -- Hearthstone in the remaining slots
+            end)
+            finally(function() getItemId:revert() end)
+        end
 
-            _G.C_Item.GetItemID = function(location)
-                local container, slot = location.bagID, location.slotIndex
-                if container == 1 and slot == 4 then
-                    return 12345
-                elseif container == 1 and slot == 6 then
-                    return 67890
-                elseif container == 2 and slot == 1 then
-                    return 12345
+        local function StubExpiredTradeTime(expiredBag, expiredSlot)
+            local getTradeTime = stub(AddOn, "GetInventoryItemTradeTimeRemaining", function(_, bag, slot)
+                if bag == expiredBag and slot == expiredSlot then
+                    return 0
                 end
+                return AddOn.Constants.Item.NotBoundTradeTime
+            end)
+            finally(function() getTradeTime:revert() end)
+        end
 
-                return _GetItemID(location)
-            end
+        it("FindItemInBags", function()
+            StubBagItemIds()
 
             local location = AddOn:FindItemInBags(12345)
             AssertLocation(location, 1, 4)
@@ -148,77 +158,35 @@ describe("Util", function()
             location = AddOn:FindItemInBags(12345, true)
             AssertLocation(location, 1, 4)
 
-            local _GetInventoryItemTradeTimeRemaining = AddOn.GetInventoryItemTradeTimeRemaining
-            AddOn.GetInventoryItemTradeTimeRemaining = function(_, bag, slot)
-                if bag == 1 and slot == 6 then
-                    return 0
-                end
-
-                return _GetInventoryItemTradeTimeRemaining(AddOn, bag, slot)
-            end
+            StubExpiredTradeTime(1, 6)
 
             location = AddOn:FindItemInBags(67890)
             assert.same({}, location)
             location = AddOn:FindItemInBags(67890, true)
             AssertLocation(location, 1, 6)
-
-            finally(function()
-                _G.C_Item.GetItemID = _GetItemID
-                AddOn.GetInventoryItemTradeTimeRemaining = _GetInventoryItemTradeTimeRemaining
-            end)
         end)
 
         local function AssertLocations(locations, contains)
-            assert(#locations == #contains)
+            assert.equal(#contains, #locations)
             for index, location in ipairs(locations) do
                 AssertLocation(location, unpack(contains[index]))
             end
         end
 
         it("FindItemsInBags", function()
-            local _GetItemID = _G.C_Item.GetItemID
-
-            _G.C_Item.GetItemID = function(location)
-                local container, slot = location.bagID, location.slotIndex
-                if container == 1 and slot == 4 then
-                    return 12345
-                elseif container == 1 and slot == 6 then
-                    return 67890
-                elseif container == 1 and slot == 7 then
-                    return 67891
-                elseif container == 2 and slot == 1 then
-                    return 12345
-                end
-
-                return _GetItemID(location)
-            end
-
-
+            StubBagItemIds()
             local locations = AddOn:FindItemsInBags(12345)
-            AssertLocations(locations,{{1, 4}, {2,1}})
+            AssertLocations(locations, {{1, 4}, {2, 1}})
             locations = AddOn:FindItemsInBags("item:12345:::::::::::::::::")
-            AssertLocations(locations,{{1, 4}, {2,1}})
+            AssertLocations(locations, {{1, 4}, {2, 1}})
             locations = AddOn:FindItemsInBags(12345, true)
-            AssertLocations(locations,{{1, 4}, {2,1}})
+            AssertLocations(locations, {{1, 4}, {2, 1}})
 
-            local _GetInventoryItemTradeTimeRemaining = AddOn.GetInventoryItemTradeTimeRemaining
-            AddOn.GetInventoryItemTradeTimeRemaining = function(_, bag, slot)
-                if bag == 1 and slot == 4 then
-                    return 0
-                end
-
-                return _GetInventoryItemTradeTimeRemaining(AddOn, bag, slot)
-            end
-
+            StubExpiredTradeTime(1, 4)
             locations = AddOn:FindItemsInBags(12345)
-            AssertLocations(locations,{{2,1}})
+            AssertLocations(locations, {{2, 1}})
             locations = AddOn:FindItemsInBags(12345, true)
-            AssertLocations(locations,{{1, 4}, {2,1}})
-
-            finally(function()
-                _G.C_Item.GetItemID = _GetItemID
-                AddOn.GetInventoryItemTradeTimeRemaining = _GetInventoryItemTradeTimeRemaining
-            end)
+            AssertLocations(locations, {{1, 4}, {2, 1}})
         end)
     end)
 
