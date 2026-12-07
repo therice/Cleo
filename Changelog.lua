@@ -5,6 +5,9 @@ AddOn.Changelog = [=[
 2027.0.1 (2026-12-07)
 * redesign the Cleo README banner bc68520
 
+2027.0.1 (2026-12-07)
+* redesign the Cleo README banner bc68520
+
 2027.0.0 (2026-12-06)
 
 2026.2.1 (2026-06-11)
