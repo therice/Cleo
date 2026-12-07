@@ -2,6 +2,9 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.0.2 (2026-12-07)
+* release: restore missing notes and prevent duplicate changelog entries (0dff72f)
+
 2027.0.1 (2026-12-07)
 * Restore guild description updates and defer reads while Forever restricts them 7c3ad4e
 * Release keyboard capture in combat and restore Escape handling afterward 7c3ad4e
