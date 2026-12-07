@@ -224,5 +224,52 @@ describe("Native UI Widgets", function()
             w.title:GetScript("OnMouseUp")(w)
             w.content:GetScript("OnMouseUp")(w)
         end)
+
+        it("releases the keyboard during combat and restores Escape after combat", function()
+            local inCombat = false
+            local lockdown = stub(_G, "InCombatLockdown", function() return inCombat end)
+            finally(function() lockdown:revert() end)
+
+            local frame = NativeUI:New('Frame', nil, 'KeyboardTest', 'UI_Native_Widgets')
+            frame.close.Click = function(button) button:GetScript("OnClick")(button) end
+            local onKeyDown = frame:GetScript("OnKeyDown")
+            frame:Show()
+            assert.is_true(frame:IsKeyboardEnabled())
+            onKeyDown(frame, "S")
+            assert.is_true(frame:GetPropagateKeyboardInput())
+            onKeyDown(frame, "ESCAPE")
+            assert.is_false(frame:IsShown())
+            assert.is_false(frame:GetPropagateKeyboardInput())
+
+            frame:Show()
+            WoWAPI_FireEvent("PLAYER_REGEN_DISABLED")
+            inCombat = true
+            assert.is_false(frame:IsKeyboardEnabled())
+            assert.is_nil(frame:GetScript("OnKeyDown"))
+            onKeyDown(frame, "S")
+            onKeyDown(frame, "ESCAPE")
+            assert.is_true(frame:IsShown())
+
+            local openedInCombat = NativeUI:New('Frame', nil, 'CombatKeyboardTest', 'UI_Native_Widgets')
+            openedInCombat:Show()
+            assert.is_false(openedInCombat:IsKeyboardEnabled())
+            assert.is_nil(openedInCombat:GetScript("OnKeyDown"))
+
+            inCombat = false
+            WoWAPI_FireEvent("PLAYER_REGEN_ENABLED")
+            assert.is_true(frame:IsKeyboardEnabled())
+            assert.is_true(openedInCombat:IsKeyboardEnabled())
+            onKeyDown = frame:GetScript("OnKeyDown")
+            onKeyDown(frame, "S")
+            assert.is_true(frame:GetPropagateKeyboardInput())
+
+            frame.keepOpenOnEscape = true
+            onKeyDown(frame, "ESCAPE")
+            assert.is_true(frame:IsShown())
+            assert.is_false(frame:GetPropagateKeyboardInput())
+            frame.keepOpenOnEscape = false
+            onKeyDown(frame, "ESCAPE")
+            assert.is_false(frame:IsShown())
+        end)
     end)
 end)

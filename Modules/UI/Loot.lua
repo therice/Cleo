@@ -406,18 +406,7 @@ function Loot:GetFrame()
 	if not self.frame then
 		Logging:Trace("GetFrame() : building loot frame")
 		local f = UI:NewNamed('Frame', UIParent, 'Loot', self:GetName(),  L["frame_loot"], 550, 400, true)
-		-- override default behavior for ESC to not close the loot window
-		-- too easy to make mistakes and not get an opportunity to specify a response
-		f:SetScript(
-			"OnKeyDown",
-			function(self, key)
-				if key == "ESCAPE" then
-					self:SetPropagateKeyboardInput(false)
-				else
-					self:SetPropagateKeyboardInput(true)
-				end
-			end
-		)
+		f.keepOpenOnEscape = true
 		f.itemTooltip = UIUtil.CreateGameTooltip(self:GetName(), f.content)
 		f.close:Hide()
 		f.scale:Hide()

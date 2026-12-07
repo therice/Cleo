@@ -111,7 +111,14 @@ function FrameClass:UnregisterAllEvents(frame)
     end
 end
 
-function FrameClass:SetPropagateKeyboardInput(val) end
+function FrameClass:SetPropagateKeyboardInput(propagate)
+    assert(not InCombatLockdown(), "SetPropagateKeyboardInput is protected during combat")
+    self.propagateKeyboardInput = propagate
+end
+
+function FrameClass:GetPropagateKeyboardInput()
+    return self.propagateKeyboardInput == true
+end
 
 function FrameClass:StopMovingOrSizing() end
 
@@ -162,7 +169,13 @@ end
 function FrameClass:SetFrameLevel(l)
 end
 
-function FrameClass:EnableKeyboard() end
+function FrameClass:EnableKeyboard(enabled)
+    self.keyboardEnabled = enabled
+end
+
+function FrameClass:IsKeyboardEnabled()
+    return self.keyboardEnabled == true
+end
 
 function FrameClass:SetJustifyV()
 

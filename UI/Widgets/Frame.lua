@@ -36,6 +36,30 @@ function Frame:initialize(parent, name, module, title, width, height, useTheme)
     self.useTheme = useTheme
 end
 
+local function OnKeyDown(frame, key)
+    if InCombatLockdown() then return end
+
+    local escape = key == "ESCAPE"
+    local propagate = not escape
+    if frame:GetPropagateKeyboardInput() ~= propagate then
+        frame:SetPropagateKeyboardInput(propagate)
+    end
+
+    if escape and not frame.keepOpenOnEscape then
+        local button = frame.close or frame.abort or frame.cancel
+        if button and button:IsShown() then
+            button:Click()
+        else
+            frame:Hide()
+        end
+    end
+end
+
+local function SetKeyboardCapture(frame, enabled)
+    frame:SetScript("OnKeyDown", enabled and OnKeyDown or nil)
+    frame:EnableKeyboard(enabled)
+end
+
 function Frame:Create()
     local f = CreateFrame("Frame", AddOn:Qualify(self.name), self.parent, BackdropTemplateMixin and "BackdropTemplate")
     f:Hide()
@@ -53,44 +77,15 @@ function Frame:Create()
 
     UIUtil.EmbedExtras(f, getStorage)
     f:SetScript("OnMouseWheel", function(f,delta) if IsControlKeyDown() then Window.OnMouseWheel(f,delta) end end)
-    f:SetScript("OnKeyDown",
-            function(self, key)
-                -- Logging:Trace("OnKeyDown(%s) : %s", self:GetName(), key)
-                if key == "ESCAPE" then
-                    self:SetPropagateKeyboardInput(false)
-
-                    -- Attempt to locate the appropriate button and click it, one of
-                    --      close
-                    --      abort
-                    --      cancel
-                    local function closeOrCancel()
-                        local button
-                        if self.close then
-                            button = self.close
-                        elseif self.abort then
-                            button = self.abort
-                        elseif self.cancel then
-                            button = self.cancel
-                        end
-
-                        if button and button:IsShown() then
-                            --Logging:Trace("OnKeyDown(): Closing via %s", button:GetName())
-                            button:Click()
-                            return true
-                        else
-                            return false
-                        end
-                    end
-
-                    if not closeOrCancel() then
-                        --Logging:Trace("OnKeyDown(): Closing via Hide()")
-                        self:Hide()
-                    end
-                else
-                    self:SetPropagateKeyboardInput(true)
-                end
-            end
-    )
+    -- Release the keyboard before propagation locks in combat.
+    f:RegisterEvent("PLAYER_REGEN_DISABLED")
+    f:RegisterEvent("PLAYER_REGEN_ENABLED")
+    f:SetScript("OnEvent", function(frame, event)
+        SetKeyboardCapture(frame, event == "PLAYER_REGEN_ENABLED")
+    end)
+    if not InCombatLockdown() then
+        SetKeyboardCapture(f, true)
+    end
 
     self:CreateTitle(f)
     self:CreateContent(f)

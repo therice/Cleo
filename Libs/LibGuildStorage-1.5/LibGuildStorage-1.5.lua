@@ -1,6 +1,7 @@
 local MAJOR_VERSION = "LibGuildStorage-1.5"
-local MINOR_VERSION = 40400
+local MINOR_VERSION = 40401
 local LIB_MESSAGE_PREFIX = "GuildStorage15"
+local GUILD_INFO_RETRY_DELAY = 60
 
 --- @class LibGuildStorage
 local lib, _ = LibStub:NewLibrary(MAJOR_VERSION, MINOR_VERSION)
@@ -53,8 +54,9 @@ lib.Events = {
     GuildMemberOnlineChanged =   "GuildMemberOnlineChanged",
 }
 
-local state, initialized, refreshing, index, cache, guildInfo, guildName =
-    States.StaleAwaitingUpdate, false, false, nil, {}, nil, nil
+local state, initialized, refreshing, index, cache, guildName =
+    States.StaleAwaitingUpdate, false, false, nil, {}, nil
+local guildInfo, guildInfoPending, guildInfoRetryAt = nil, false, 0
 
 local function RefreshGuildRoster()
     return C_GuildInfo.GuildRoster()
@@ -170,9 +172,57 @@ local function ScheduleRefresh()
 	C_Timer.After(1, Refresh)
 end
 
+local function CanReadGuildInfo()
+    if InCombatLockdown() or C_ChatInfo.InChatMessagingLockdown() then
+        return false
+    end
+
+    for _, restrictionType in pairs(Enum.AddOnRestrictionType) do
+        if C_RestrictedActions.GetAddOnRestrictionState(restrictionType) ~= Enum.AddOnRestrictionState.Inactive then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function RefreshGuildInfo()
+    if not guildInfoPending or state ~= States.Current or not IsInGuild() then
+        return
+    end
+
+    local now = GetTime()
+    if now < guildInfoRetryAt or not CanReadGuildInfo() then
+        return
+    end
+
+    -- Back off if the getter is unavailable despite the reported restriction states.
+    local ok, infoText = pcall(C_GuildInfo.GetInfoText)
+    if not ok or (_G.issecretvalue and _G.issecretvalue(infoText)) or type(infoText) ~= "string" then
+        guildInfoRetryAt = now + GUILD_INFO_RETRY_DELAY
+        Logging:Debug("Guild information text unavailable during refresh")
+        return
+    end
+
+    guildInfoPending = false
+    if infoText ~= guildInfo then
+        guildInfo = infoText
+        callbacks:Fire(lib.Events.GuildInfoChanged)
+    end
+end
+
+local function ScheduleGuildInfoRefresh()
+    if guildInfoPending then
+        C_Timer.After(0, RefreshGuildInfo)
+    end
+end
+
 -- Fired when a player is gkicked, gquits, etc.
 function lib:OnPlayerGuildUpdate(...)
     Logging:Trace("OnPlayerGuildUpdate(%d)", state)
+    if not IsInGuild() then
+        guildInfo, guildInfoPending, guildInfoRetryAt = nil, false, 0
+    end
     SetState(States.StaleAwaitingUpdate)
 	ScheduleRefresh()
 end
@@ -199,6 +249,12 @@ end
 lib:RegisterEvent("PLAYER_GUILD_UPDATE", function(...) lib:OnPlayerGuildUpdate(...) end)
 lib:RegisterEvent("PLAYER_ENTERING_WORLD", function(...) lib:OnPlayerEnteringWorld(...) end)
 lib:RegisterEvent("GUILD_ROSTER_UPDATE", function(...) lib:OnGuildRosterUpdate(...) end)
+lib:RegisterEvent("PLAYER_REGEN_ENABLED", ScheduleGuildInfoRefresh)
+lib:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED", function(_, _, restrictionState)
+    if restrictionState == Enum.AddOnRestrictionState.Inactive then
+        ScheduleGuildInfoRefresh()
+    end
+end)
 
 -- Order of events and functions when first logging into game
 --  PLAYER_ENTERING_WORLD
@@ -251,13 +307,8 @@ Refresh = function(...)
                 local newGuildName = GetGuildInfo("player") or nil
                 if newGuildName ~= guildName then
                     guildName = newGuildName
+                    guildInfo, guildInfoRetryAt = nil, 0
                     callbacks:Fire(lib.Events.GuildNameChanged)
-                end
-
-                local newGuildInfo = C_GuildInfo.GetInfoText() or nil
-                if newGuildInfo ~= guildInfo then
-                    guildInfo = newGuildInfo
-                    callbacks:Fire(lib.Events.GuildInfoChanged)
                 end
             end
 
@@ -326,6 +377,7 @@ Refresh = function(...)
 		        end
 
 		        if state == States.Stale then
+			        guildInfoPending = guildName ~= nil
 			        SetState(States.Current)
 		        end
 	        else
@@ -340,6 +392,7 @@ Refresh = function(...)
 		    refreshing = false
 	    end
     )
+    ScheduleGuildInfoRefresh()
 end
 
 

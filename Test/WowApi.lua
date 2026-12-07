@@ -292,6 +292,12 @@ function C_GuildInfo.GuildRoster()
     end
 end
 
+C_RestrictedActions = {}
+
+function C_RestrictedActions.GetAddOnRestrictionState(restrictionType)
+    return Enum.AddOnRestrictionState.Inactive
+end
+
 -- https://warcraft.wiki.gg/wiki/API_GetBuildInfo
 -- version, build, date, tocversion, localizedVersion, buildType = GetBuildInfo()
 --[[

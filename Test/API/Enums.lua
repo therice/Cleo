@@ -76,6 +76,22 @@ Enum.ItemBind = {
 	Quest = 4,
 }
 
+-- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/RestrictedActionsConstantsDocumentation.lua
+Enum.AddOnRestrictionState = {
+    Inactive = 0,
+    Activating = 1,
+    Active = 2,
+}
+
+Enum.AddOnRestrictionType = {
+    Combat = 0,
+    Encounter = 1,
+    ChallengeMode = 2,
+    PvPMatch = 3,
+    Map = 4,
+    Chat = 5,
+}
+
 -- https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/ChatConstantsDocumentation.lua
 Enum.RegisterAddonMessagePrefixResult = {
     Success = 0,

@@ -73,18 +73,7 @@ function LA:GetFrame()
 	if not self.frame then
 		local f = UI:NewNamed('Frame', UIParent, 'LootAllocate', self:GetName(), L['frame_loot_allocate'], 450, 492, true)
 		f.close:Hide()
-		-- override default behavior for ESC to not close the loot allocation window
-		-- too easy to make mistakes and not get an opportunity to allocate loot
-		f:SetScript(
-			"OnKeyDown",
-			function(self, key)
-				if key == "ESCAPE" then
-					self:SetPropagateKeyboardInput(false)
-				else
-					self:SetPropagateKeyboardInput(true)
-				end
-			end
-		)
+		f.keepOpenOnEscape = true
 
 		f:SetScript("OnShow", function(_) self.sw:Restart() end)
 		f:SetScript("OnHide", function(_) self.sw:Stop() end)
