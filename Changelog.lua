@@ -3,12 +3,17 @@ local _, AddOn = ...
 
 AddOn.Changelog = [=[
 2027.0.1 (2026-12-07)
-* redesign the Cleo README banner bc68520
-
-2027.0.1 (2026-12-07)
+* Restore guild description updates and defer reads while Forever restricts them 7c3ad4e
+* Release keyboard capture in combat and restore Escape handling afterward 7c3ad4e
 * redesign the Cleo README banner bc68520
 
 2027.0.0 (2026-12-06)
+* Breaking change — Cleo now requires WoW: Forever (interface 16001). Mists of Pandaria Classic support has ended.
+* Use native Forever APIs, preserve character surnames, and update encounter tracking, embedded libraries, and packaging e23e02f
+* Apply the charcoal and teal theme across Launchpad, loot, and history windows.
+* Expand dungeon loot testing and improve Award Later, loot allocation, and session closure.
+* Refresh histories live and improve raid attendance, priority lists, and guild and raid roster scrolling.
+* Improve custom item tools and add log filtering and copyable captures.
 
 2026.2.1 (2026-06-11)
 * allow shaman shields with preferred armor filtering a88db19
