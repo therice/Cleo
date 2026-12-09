@@ -145,6 +145,100 @@ describe("Loot", function()
 			assert.equal(#loot.awaitingRolls, 0)
 			assert(tonumber(entry.rollResult:GetText()) >= 0)
 		end)
+		it("keeps a rejected response visible and allows a retry", function()
+			local blocked = true
+			local lockdown = stub(C_ChatInfo, "InChatMessagingLockdown", function() return blocked end)
+			finally(function()
+				lockdown:revert()
+				loot:Stop()
+			end)
+
+			loot:Start({ItemRef('item:18832')}, false)
+			local item = loot.items[1]
+			local entry = loot.EntryManager:GetEntry(item)
+			local button = entry.buttons[1]
+			button:GetScript("OnClick")(button)
+			WoWAPI_FireUpdate(GetTime() + 10)
+
+			assert.is_falsy(item.rolled)
+			assert.is_true(entry.frame:IsShown())
+			assert.is_truthy(button:IsEnabled())
+			assert.equals(AddOn.Locale.response_send_failed, entry.timeoutBar.text:GetText())
+			assert.is_nil(item.responders[1])
+
+			-- An expired countdown must leave the prompt available after a failed send.
+			item.timeLeft = 0
+			entry.timer:GetScript("OnUpdate")(entry.timer, 1)
+			assert.is_falsy(item.responsePending)
+			assert.is_falsy(item.rolled)
+
+			blocked = false
+			button:GetScript("OnClick")(button)
+			WoWAPI_FireUpdate(GetTime() + 10)
+
+			assert.is_true(item.rolled)
+			assert.is_false(entry.frame:IsShown())
+			assert.same({AddOn.player:GetName()}, item.responders[1])
+		end)
+
+		it("retries only the rejected copy when responding to identical items", function()
+			local requests = {}
+			local send = stub(AddOn, "SendResponse", function(_, target, session, response, _, callback)
+				assert.equals(C.group, target)
+				assert.equals(C.Responses.Pass, response)
+				requests[#requests + 1] = {session = session, complete = callback}
+			end)
+			finally(function()
+				send:revert()
+				loot:Stop()
+			end)
+
+			loot:Start({ItemRef('item:18832'), ItemRef('item:18832')}, false)
+			local item = loot.items[1]
+			local entry = loot.EntryManager:GetEntry(item)
+			loot:OnRoll(entry, C.Responses.Pass)
+
+			assert.equals(2, #requests)
+			assert.is_true(item.responsePending)
+			loot:OnRoll(entry, C.Responses.Pass)
+			assert.equals(2, #requests)
+
+			requests[1].complete(true)
+			requests[2].complete(false)
+			assert.is_falsy(item.rolled)
+			assert.is_true(entry.frame:IsShown())
+
+			loot:OnRoll(entry, C.Responses.Pass)
+			assert.equals(3, #requests)
+			assert.equals(requests[2].session, requests[3].session)
+			requests[3].complete(true)
+			assert.is_true(item.rolled)
+		end)
+
+		it("ignores send results from an ended session", function()
+			local complete
+			local send = stub(AddOn, "SendResponse", function(_, _, _, _, _, callback) complete = callback end)
+			finally(function()
+				send:revert()
+				loot:Stop()
+			end)
+
+			loot:Start({ItemRef('item:18832')}, false)
+			local oldItem = loot.items[1]
+			loot:OnRoll(loot.EntryManager:GetEntry(oldItem), C.Responses.Pass)
+			loot:Stop()
+
+			loot:Start({ItemRef('item:18835')}, false)
+			local newItem = loot.items[1]
+			local currentEntry = loot.EntryManager:GetEntry(newItem)
+
+			complete(true)
+			assert.is_falsy(oldItem.rolled)
+			assert.is_falsy(newItem.rolled)
+			assert.is_true(currentEntry.frame:IsShown())
+			assert.equals(1, loot.EntryManager.numEntries)
+		end)
+
 		it("handles non-rolls", function()
 			local lt = {
 				ItemRef('item:18832'),

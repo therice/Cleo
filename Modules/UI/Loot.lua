@@ -111,6 +111,7 @@ function Entry:Create(id, parent)
 	self.timer:SetScript(
 		"OnUpdate",
 		function(_, elapsed)
+			if self.item.responsePending or self.item.responseFailed then return end
 			local bar = self.timeoutBar
 			if self.item.timeLeft <= 0 then
 				bar.text:SetText(L["timeout"])
@@ -228,6 +229,19 @@ function Entry:UpdateButtons()
 	self.width = math.max(self.width, 90 + self.itemText:GetStringWidth())
 	self.width = math.max(self.width, 99 + self.itemLvl:GetStringWidth())
 	self.width = math.max(self.width, 90 + self.listWithPrio:GetStringWidth())
+	self:UpdateResponseControls()
+end
+
+function Entry:UpdateResponseControls()
+	local pending = self.item.responsePending
+	for _, button in ipairs(self.buttons) do
+		button:SetEnabled(not pending)
+	end
+	if pending or self.item.responseFailed then
+		self.timeoutBar:SetValue(0)
+		self.timeoutBar.text:SetText(pending and L["response_sending"] or L["response_send_failed"])
+		self.timer:Show()
+	end
 end
 
 ---@class Loot.EntryManager

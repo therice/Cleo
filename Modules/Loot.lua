@@ -211,41 +211,78 @@ end
 
 --- @param entry Loot.Entry
 --- @param button string|number the button's key, either a string or a number
+function Loot:SendItemResponse(entry, button)
+	local item = entry.item
+	if item.responsePending or item.rolled then return end
+
+	local sentResponses = item.sentResponses or {}
+	item.sentResponses = sentResponses
+	local pendingSessions = {}
+	for _, session in ipairs(item.sessions) do
+		if sentResponses[session] ~= button then
+			pendingSessions[#pendingSessions + 1] = session
+		end
+	end
+
+	local remaining = #pendingSessions
+	local failed = false
+	item.responsePending = true
+	entry:UpdateResponseControls()
+
+	for _, session in ipairs(pendingSessions) do
+		-- Keep broadcasting responses so other raiders can see them when enabled.
+		AddOn:SendResponse(C.group, session, button, nil, function(sent)
+			-- The response window may have closed and reused this entry while the send was queued.
+			if self.EntryManager.entries[item] ~= entry then return end
+			if sent then
+				sentResponses[session] = button
+			else
+				failed = true
+			end
+			remaining = remaining - 1
+			if remaining > 0 then return end
+
+			item.responsePending = nil
+			item.responseFailed = failed
+			if failed then
+				entry:UpdateResponseControls()
+				return
+			end
+
+			local response = AddOn:GetResponse(button)
+			AddOn:Print(
+				format(L["response_to_item"], AddOn.GetItemTextWithCount(item.link, #item.sessions)) ..
+				" : " .. (response and response.text or "???")
+			)
+			item.rolled = true
+			item.sentResponses = nil
+			self.EntryManager:Recycle(entry)
+			self:Update()
+		end)
+	end
+end
+
+--- @param entry Loot.Entry
+--- @param button string|number the button's key, either a string or a number
 function Loot:OnRoll(entry, button)
 	local item = entry.item
 	if not item.isRoll then
-		for _, session in ipairs(item.sessions) do
-			-- send to group and not master looter to support  showing responses during loot window
-			AddOn:SendResponse(C.group, session, button)
+		self:SendItemResponse(entry, button)
+	elseif button == C.Responses.Roll then
+		local el = { sessions = item.sessions, entry = entry}
+		Util.Tables.Push(self.awaitingRolls, el)
+		-- In case roll result is not received within time limit, discard the result.
+		-- Test timers fire immediately, so skip the timer in the test context.
+		if not AddOn._IsTestContext() then
+			el.timer = self:ScheduleTimer("OnRollTimeout", ROLL_TIMEOUT, el)
 		end
-
-		local response = AddOn:GetResponse(button)
-		AddOn:Print(
-			format(L["response_to_item"], AddOn.GetItemTextWithCount(item.link,#item.sessions)) ..
-			" : " .. (response and response.text or "???")
-		)
-
+		RandomRoll(1, 100)
+		entry:DisableButtons()
+	else
 		item.rolled = true
 		self.EntryManager:Recycle(entry)
 		self:Update()
-	else
-		if button == C.Responses.Roll then
-			local el = { sessions = item.sessions, entry = entry}
-			Util.Tables.Push(self.awaitingRolls, el)
-			-- for test context, scheduled timers are executed immediately
-			-- don't want that during this workflow
-			if not AddOn._IsTestContext() then
-				-- In case roll result is not received within time limit, discard the result.
-				el.timer = self:ScheduleTimer("OnRollTimeout", ROLL_TIMEOUT, el)
-			end
-			RandomRoll(1, 100)
-			entry:DisableButtons()
-		else
-			item.rolled = true
-			self.EntryManager:Recycle(entry)
-			self:Update()
-			AddOn:Send(C.group, C.Commands.Roll, AddOn.player:GetName(), "-", item.sessions)
-		end
+		AddOn:Send(C.group, C.Commands.Roll, AddOn.player:GetName(), "-", item.sessions)
 	end
 end
 

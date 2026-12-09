@@ -98,8 +98,9 @@ end
 --- @param target string|Models.Player
 --- @param session number the session associated with the award
 --- @param response string the candidate's (player) response key/id (see Constants.Responses and ML DB's responses
---- @param extra table any additional data to send along with response
-function AddOn:SendResponse(target, session, response, extra)
+--- @param extra table? any additional data to send along with response
+--- @param onComplete function? receives whether the client accepted the response for sending
+function AddOn:SendResponse(target, session, response, extra, onComplete)
     assert(Util.Objects.IsSet(target), "target was not provided")
     assert(Util.Objects.IsNumber(session), "session was not provided")
     assert(Util.Objects.IsSet(response), "reason was not provided")
@@ -116,7 +117,21 @@ function AddOn:SendResponse(target, session, response, extra)
     -- could potentially require the message is sent by another player (i.e. ML) on
     -- behalf of the actual candidate. therefore, treat them consistently
     -- for reference, see MasterLooter:GetItemsFromMessage()
-    self:Send(target, C.Commands.Response, session, self.player:GetName(), args)
+    local callback
+    if onComplete then
+        local sendFailed = false
+        callback = function(_, sent, total, didSend)
+            sendFailed = sendFailed or didSend == false
+            if sent == total then onComplete(not sendFailed) end
+        end
+    end
+
+    self:Send {
+        target = target,
+        command = C.Commands.Response,
+        data = {session, self.player:GetName(), args},
+        callback = callback,
+    }
 end
 
 

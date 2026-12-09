@@ -35,6 +35,20 @@ describe("Core", function()
             assert.Is.Not.Nil(f)
         end)
 
+        it("shows usable non-preferred armor by default", function()
+            local saved = AddOn.mlDb
+            finally(function() AddOn.mlDb = saved end)
+
+            assert.is_true(AddOn:MasterLooterModule().db.profile.showNonPreferredArmorTypes)
+            AddOn.mlDb = {}
+            local armor, leather = Enum.ItemClass.Armor, Enum.ItemArmorSubclass.Leather
+            assert.is_false(AddOn:AutoPassCheck("PALADIN", "INVTYPE_CHEST", armor, leather, 0xffffffff))
+            assert.is_true(AddOn:AutoPassCheck("MAGE", "INVTYPE_CHEST", armor, leather, 0xffffffff))
+
+            AddOn.mlDb.showNonPreferredArmorTypes = false
+            assert.is_true(AddOn:AutoPassCheck("PALADIN", "INVTYPE_CHEST", armor, leather, 0xffffffff))
+        end)
+
         it("handles launchpad supplement", function()
             local n, m = AddOn:GeLaunchpadSupplement({
               GetName = function() return "Dummy" end

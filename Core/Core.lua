@@ -774,7 +774,8 @@ function AddOn:AutoPassCheck(class, equipLoc, typeId, subTypeId, classes)
             "AutoPassCheck() : %s, %s, %s, %s, %s",
             tostring(class), tostring(equipLoc), tostring(typeId), tostring(subTypeId), tostring(classes)
     )
-    return not ItemUtil:ClassCanUse(class, classes, equipLoc, typeId, subTypeId, not self:MasterLooterDbValue('showNonPreferredArmorTypes'))
+    local preferredOnly = self:MasterLooterDbValue('showNonPreferredArmorTypes') == false
+    return not ItemUtil:ClassCanUse(class, classes, equipLoc, typeId, subTypeId, preferredOnly)
 end
 
 function AddOn:DoAutoPass(lt, skip)

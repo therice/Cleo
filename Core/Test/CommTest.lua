@@ -148,6 +148,29 @@ describe("Comm", function()
                 assert.spy(onReceiveSpy).was_called_with(match.is_table(), "Player1-Realm1", "test_cmd", C.Channels.Raid)
             end)
 
+            it("via GetSender with send options and a callback uses its bound prefix", function()
+                local module = {Send = Comm:GetSender(C.CommPrefixes.Version)}
+                local receive = spy.new(function(data) return unpack(data) end)
+                local callback = spy.new(function() end)
+                local sub = Comm:Subscribe(C.CommPrefixes.Version, "test_options", receive)
+                finally(function() sub:unsubscribe() end)
+
+                local options = {
+                    command = "test_options",
+                    target = C.group,
+                    data = {"test", 42},
+                    callback = callback,
+                }
+                module:Send(options)
+                module.Send(options)
+                WoWAPI_FireUpdate(GetTime()+10)
+
+                assert.spy(receive).was_called(2)
+                assert.spy(receive).returned_with("test", 42)
+                assert.spy(callback).was_called(2)
+                assert.spy(callback).was_called_with(nil, match.is_number(), match.is_number(), true)
+            end)
+
             it("via GetSender with multiple arguments", function()
                 local arg1,arg2,arg3 = 3, "test", {"args"}
                 Comm:GetSender(C.CommPrefixes.Main)(C.group, "test_cmd", arg1,arg2,arg3)

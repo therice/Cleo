@@ -1,5 +1,5 @@
 local MAJOR_VERSION = "LibItemUtil-1.2"
-local MINOR_VERSION = 40400
+local MINOR_VERSION = 40401
 
 --- @class LibItemUtil
 local lib, _ = LibStub:NewLibrary(MAJOR_VERSION, MINOR_VERSION)
@@ -155,6 +155,7 @@ local DisallowedByClass = {
             [WeaponSubclass.Crossbow] = true,
             [WeaponSubclass.Guns]     = true,
             [WeaponSubclass.Unarmed]  = true,
+            [WeaponSubclass.Dagger]   = true,
             [WeaponSubclass.Staff]    = true,
             [WeaponSubclass.Wand]     = true,
             [WeaponSubclass.Thrown]   = true,

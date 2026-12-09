@@ -169,7 +169,7 @@ ML.defaults = {
 		-- are player's responses available (shown) in the loot dialogue
 		showLootResponses = false,
 		-- are player's given option to roll on armor which isn't of their preferred type (e.g. leather)
-		showNonPreferredArmorTypes = false,
+		showNonPreferredArmorTypes = true,
 		-- are whispers supported for candidate responses
 		acceptWhispers = true,
 		-- are awards announced via specified channel
@@ -316,6 +316,8 @@ end
 
 function ML:OnDisable()
 	Logging:Debug("OnDisable(%s)", self:GetName())
+	self.pendingLootSend = nil
+	AddOn:YieldModule("LootSession")
 	self:UnsubscribeFromEvents()
 	self:UnregisterAllBuckets()
 	self:UnregisterAllMessages()
@@ -427,6 +429,7 @@ function ML:GetLootTable()
 end
 
 function ML:ClearLootTable()
+	self.pendingLootSend = nil
 	self.lootTable = {}
 end
 
@@ -636,28 +639,60 @@ end
 function ML:StartSession()
 	Logging:Debug("StartSession(%s)", tostring(self.running))
 
+	if self.pendingLootSend then return end
+
 	local forTransmit = self:GetLootTableForTransmit()
-	if self.running then
-		self:Send(C.group, C.Commands.LootTableAdd, forTransmit)
-	else
-		self:Send(C.group, C.Commands.LootTable, forTransmit)
-	end
+	if not next(forTransmit) then return end
 
-	-- don't re-announce items that were previously sent only the new ones
-	local announce = {}
-	for session, _ in pairs(forTransmit) do
-		announce[session] = self.lootTable[session]
-	end
+	local lootCount = #self.lootTable
+	local sessionUI = AddOn:LootSessionModule()
+	local sendFailed = false
+	self.pendingLootSend = forTransmit
+	sessionUI:Refresh()
+	self:Send {
+		target = C.group,
+		command = self.running and C.Commands.LootTableAdd or C.Commands.LootTable,
+		data = {forTransmit},
+		callback = function(_, sent, total, didSend)
+			if self.pendingLootSend ~= forTransmit then return end
 
-	Util.Tables.Call(self.lootTable, function(e) e.sent = true end)
-	self.running = true
-	self:AnnounceItems(announce)
+			-- A multipart message can fail before the last chunk.
+			sendFailed = sendFailed or didSend == false
+			if sent ~= total then return end
+			self.pendingLootSend = nil
+
+			if sendFailed then
+				AddOn:PrintWarning(L["session_send_failed"])
+			else
+				local announced = {}
+				for session in pairs(forTransmit) do
+					local entry = self.lootTable[session]
+					entry.sent = true
+					announced[session] = entry
+				end
+				self.running = true
+				self:AnnounceItems(announced)
+			end
+
+			if sendFailed or #self.lootTable > lootCount then
+				if sessionUI:IsRunning() then
+					sessionUI:Refresh(self.lootTable)
+				else
+					AddOn:CallModule(sessionUI:GetName())
+					sessionUI:Show(self.lootTable)
+				end
+			else
+				sessionUI:Disable()
+			end
+		end
+	}
 end
 
 function ML:EndSession(aborted)
 	Logging:Debug("EndSession()")
 	self.oldLootTable = self.lootTable
-	self.lootTable = {}
+	self:ClearLootTable()
+	AddOn:YieldModule("LootSession")
 	self:Send(C.group, C.Commands.LootSessionEnd, aborted)
 	self.running = false
 	self:CancelAllTimers()
@@ -1612,7 +1647,12 @@ function ML:RegisterAndAnnounceAward(award)
 	-- not more items to award, end the session
 	if not self:HaveUnawardedItems() then
 		AddOn:Print(L["all_items_have_been_awarded"])
-		self:ScheduleTimer(function() self:EndSession() end, 1)
+		local lootTable = self.lootTable
+		self:ScheduleTimer(function()
+			if self.lootTable == lootTable and not self:HaveUnawardedItems() then
+				self:EndSession()
+			end
+		end, 1)
 	end
 end
 

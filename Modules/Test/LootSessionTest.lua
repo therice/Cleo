@@ -40,15 +40,16 @@ describe("LootSession", function()
         local module
 
         before_each(function()
-            AddOn:ToggleModule("LootSession")
+            AddOn:CallModule("LootSession")
             module = AddOn:LootSessionModule()
             PlayerEnteredWorld()
             GuildRosterUpdate()
+            module.ml:ClearLootTable()
+            module.ml.running = false
         end)
 
-        teardown(function()
-            AddOn:ToggleModule("LootSession")
-            module = nil
+        after_each(function()
+            AddOn:YieldModule("LootSession")
         end)
 
         it("fails to start when loading items", function()
@@ -60,19 +61,107 @@ describe("LootSession", function()
             module:Start()
         end)
         it("fails to start in combat lockdown", function()
-            module.loadingItems = false
-            module.ml.lootTable = {1, 2, 3}
-            _G.InCombatLockdown = function() return true end
+            local combat = stub(_G, "InCombatLockdown", function() return true end)
+            finally(function() combat:revert() end)
+
+            local ml = module.ml
+            ml:AddLootTableItem(12952, AddOn.Testing.LootSource)
+            module:Show(ml:GetLootTable(), true)
             module:Start()
+            assert.is_true(module:IsRunning())
+            assert.is_false(ml.running)
         end)
-        it("disables after starting", function()
-            module.loadingItems = false
-            module.ml.lootTable = {1, 2, 3}
-            _G.InCombatLockdown = function() return false end
-            module.ml.StartSession = function() end
+
+        it("keeps a rejected session ready to retry", function()
+            local blocked = true
+            local lockdown = stub(C_ChatInfo, "InChatMessagingLockdown", function() return blocked end)
+            local receive = stub(AddOn, "OnLootTableReceived")
+            finally(function()
+                receive:revert()
+                lockdown:revert()
+            end)
+
+            local ml = module.ml
+            ml:AddLootTableItem(12952, AddOn.Testing.LootSource)
+            module:Show(ml:GetLootTable(), true)
+            local entry = ml:GetLootTableEntry(1)
             module:Start()
-            assert(not module:IsEnabled())
+            WoWAPI_FireUpdate(GetTime() + 10)
+
+            assert.is_true(module:IsRunning())
+            assert.is_false(module:IsBusy())
+            assert.is_false(ml.running)
+            assert.is_falsy(entry.sent)
+            assert.stub(receive).was_not_called()
+
+            blocked = false
+            module:Start()
+            WoWAPI_FireUpdate(GetTime() + 10)
+
+            assert.is_true(ml.running)
+            assert.is_true(entry.sent)
+            assert.stub(receive).was_called(1)
+            assert.is_false(module:IsEnabled())
+            assert.is_false(module.frame:IsShown())
         end)
+
+        it("retains unsent additions if any chunk of their message is rejected", function()
+            local comm = AddOn.Require("Core.Comm")
+            local packet
+            local send = stub(comm, "Send", function(_, args) packet = args end)
+            finally(function() send:revert() end)
+
+            local ml = module.ml
+            ml:AddLootTableItem(18832, AddOn.Testing.LootSource)
+            ml:AddLootTableItem(12952, AddOn.Testing.LootSource)
+            local previous, added = ml:GetLootTableEntry(1), ml:GetLootTableEntry(2)
+            previous.sent = true
+            ml.running = true
+            module:Show(ml:GetLootTable(), true)
+            module:Start()
+
+            assert.equals(AddOn.Constants.Commands.LootTableAdd, packet.command)
+            assert.is_nil(packet.data[1][1])
+            assert.is_not_nil(packet.data[1][2])
+            packet.callback(nil, 254, 300, false)
+            assert.is_true(module:IsBusy())
+            packet.callback(nil, 300, 300, true)
+
+            assert.is_true(ml.running)
+            assert.is_true(previous.sent)
+            assert.is_falsy(added.sent)
+            assert.is_false(module:IsBusy())
+            module:Cancel()
+            assert.same({previous}, ml:GetLootTable())
+        end)
+
+        it("retains only failed unsent awards in an Award Later batch", function()
+            local ml = module.ml
+            local award = stub(ml, "Award", function(self, item, callback)
+                local status = item.session == 3 and self.AwardStatus.Failure.LootNotOpen
+                    or self.AwardStatus.Neutral.AwardLaterAlreadyInBags
+                callback(false, item.session, nil, status)
+            end)
+            finally(function() award:revert() end)
+
+            ml:AddLootTableItem(18832, AddOn.Testing.LootSource)
+            ml:AddLootTableItem(18834, AddOn.Testing.LootSource)
+            ml:AddLootTableItem(12952, AddOn.Testing.LootSource)
+            local sent, failed = ml:GetLootTableEntry(1), ml:GetLootTableEntry(3)
+            sent.sent = true
+            ml.running = true
+            module:Show(ml:GetLootTable())
+            module.awardLater = true
+            module:Start()
+
+            assert.stub(award).was_called(2)
+            assert.same({sent, failed}, ml:GetLootTable())
+            assert.is_true(ml.running)
+            assert.is_true(module:IsRunning())
+            assert.is_false(module:IsBusy())
+            assert.is_true(module.awardLater)
+        end)
+
         it("disables after cancel", function()
             module:Enable()
             assert(module:IsEnabled())

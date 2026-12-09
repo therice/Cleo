@@ -70,7 +70,11 @@ function LootSession:GetFrame()
 		f.close:SetScript("OnClick", function() self:Cancel() end)
 
 		f.Update = function()
-			self.frame.toggle:SetChecked(self.awardLater)
+			local available = not self:IsBusy()
+			f.start:SetEnabled(available)
+			f.cancel:SetEnabled(available)
+			f.toggle:SetEnabled(available and not self.disableAwardLater)
+			f.toggle:SetChecked(self.awardLater)
 			if self.ml.running then
 				self.frame.start:SetText(_G.ADD)
 			else
@@ -193,6 +197,7 @@ function LootSession:AddItems(items)
 end
 
 function LootSession:DeleteItem(session)
+	if self:IsBusy() then return end
 	Logging:Debug("DeleteItem(%s)", tostring(session))
 	self.ml:RemoveLootTableEntry(session)
 	self:Show(self.ml:GetLootTable())
@@ -201,30 +206,22 @@ end
 --- @param items table<number, Models.Item.LootTableEntry>
 --- @param disableAwardLater boolean should option for awarding later be disabled
 function LootSession:Show(items, disableAwardLater)
-	disableAwardLater = (disableAwardLater == true)
-
-	if self.pendingEndSession then
-		Logging:Trace("Show() : pending end of session, not showing")
-		return
-	end
-
-	local frame = self:GetFrame()
-	frame:Show()
 	self.showPending = false
+	if self:IsBusy() then return end
 
-	if disableAwardLater then
-		self.awardLater = false
-		self.frame.toggle:Disable()
-	else
-		self.awardLater = self.ml.db.profile.awardLater
-		self.frame.toggle:Enable()
-	end
+	self.disableAwardLater = disableAwardLater == true
+	self.awardLater = not self.disableAwardLater and self.ml.db.profile.awardLater
+	self:GetFrame():Show()
+	self:Refresh(items)
+end
 
+function LootSession:Refresh(items)
+	if not self:IsRunning() then return end
 	if items then
 		self.loadingItems = false
 		self:AddItems(items)
-		frame:Update()
 	end
+	self.frame:Update()
 end
 
 function LootSession:Hide()

@@ -265,28 +265,28 @@ function Comm:BulkSubscribe(prefix, funcs)
     return subs
 end
 
---- @return function
+--- @return function accepts a target, command and payload or a Send options table
 function Comm:GetSender(prefix)
     assert(Util.Strings.IsSet(prefix), "prefix was not provided")
     self.private:RegisterComm(prefix)
     return function(module, target, command, ...)
-        -- if the function is attached to a module, the first argument will be implicitly 'self'
-        -- so check if that's the case by looking at type and shifting if necessary
         if Util.Objects.IsString(module) then
             self.private:SendComm(prefix, module, 'NORMAL', nil, nil, target, command, ...)
+        elseif command == nil and Util.Objects.IsTable(target or module) then
+            -- The options table is the only argument apart from an optional module receiver.
+            self:Send(target or module, prefix)
         else
-            -- left shift args
             self.private:SendComm(prefix, target, "NORMAL", nil, nil, command, ...)
         end
     end
 end
 
-function Comm:Send(args)
+function Comm:Send(args, prefix)
     assert(Util.Objects.IsTable(args), "args must be a table")
     assert(Util.Objects.IsSet(args.command), "command was not provided")
     args.data = Util.Objects.IsTable(args.data) and args.data or {args.data}
     self.private:SendComm(
-            args.prefix or C.CommPrefixes.Main, args.target or C.group,
+            prefix or args.prefix or C.CommPrefixes.Main, args.target or C.group,
             args.prio, args.callback, args.callbackarg, args.command, unpack(args.data)
     )
 end
