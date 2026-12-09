@@ -2,6 +2,9 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.0.3 (2026-12-09)
+* forever: make loot sessions recoverable (953ab53)
+
 2027.0.2 (2026-12-07)
 * release: restore missing notes and prevent duplicate changelog entries (0dff72f)
 
