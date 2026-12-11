@@ -2,6 +2,9 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.0.5 (2026-12-11)
+* audit: use Forever's native codec for audit storage (8a287fc)
+
 2027.0.4 (2026-12-11)
 * ui: show saved boss names and theme history details (c100eb3)
 
