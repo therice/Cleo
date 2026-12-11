@@ -25,21 +25,42 @@ elseif SerializerType == 'M' then
     Deserialize = function(s) return pcall(function() return Serializer.unpack(s) end) end
 end
 
+-- Both backends store MessagePack as raw DEFLATE wrapped in standard Base64.
+local function nativeCompress(encoding, serialized)
+    local compressed = encoding.CompressString(serialized, Enum.CompressionMethod.Deflate, Enum.CompressionLevel.OptimizeForSize)
+    return compressed and encoding.EncodeBase64(compressed)
+end
+
+local function nativeDecompress(encoding, data)
+    local decoded = encoding.DecodeBase64(data)
+    return decoded and encoding.DecompressString(decoded, Enum.CompressionMethod.Deflate)
+end
+
+local function tryNative(codec, data)
+    local encoding = _G.C_EncodingUtil
+    if not encoding then return end
+
+    local ok, result = pcall(codec, encoding, data)
+    if ok and type(result) == 'string' and #result > 0 then
+        return result
+    end
+end
+
 local function compress(data)
     if data == nil then return nil end
     local serialized = Serialize(data)
-    local compressed = Compressor:compress(serialized)
-    local encoded = Base64:Encode(compressed)
-    return encoded
+    return tryNative(nativeCompress, serialized) or Base64:Encode(Compressor:compress(serialized))
 end
 
 local function decompress(data)
     if data == nil then return nil end
-    local decoded = Base64:Decode(data)
-    local decompressed, message = Compressor:decompress(decoded)
+    local decompressed = tryNative(nativeDecompress, data)
     if not decompressed then
-        error('Could not de-compress decoded data : ' .. message)
-        return
+        local message
+        decompressed, message = Compressor:decompress(Base64:Decode(data))
+        if not decompressed then
+            error('Could not de-compress decoded data : ' .. message)
+        end
     end
     local success, raw = Deserialize(decompressed)
     if not success then

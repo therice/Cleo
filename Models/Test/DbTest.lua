@@ -46,6 +46,78 @@ describe("DB", function()
                 assert.is.same(v, d)
             end
         end)
+        describe("audit codec compatibility", function()
+            -- Captured from C_EncodingUtil on Forever 1.60.1 (71346).
+            local clientBlob =
+                'a1ubmpecX5pXklrkl5ibuto5PyU1WSGgKD8pdXlxaXJyanHxoTWJpSmZJWGpRcWZ+XnNS3Mz8' ..
+                '/KLGJbmJmblFzEuLUgsSc5gWJSZsjYZpFW3AKRV13BlSWZuanFJYm7BudTgjwzLC3ISK4EGTJrEuNEts6i4RCEEKKsQABadxLQpODU5Py8FWRAA'
+            local record = {
+                id = 'codec-probe-1',
+                timestamp = 1700000000,
+                auditVersion = {major = 1, minor = 0, patch = 0},
+                encounterName = 'Codec Probe',
+                players = {{1, 'First Test Player'}, {2, 'Second Test Player'}},
+                success = false,
+            }
+
+            local encoding
+            before_each(function()
+                encoding = _G.C_EncodingUtil
+            end)
+
+            after_each(function()
+                _G.C_EncodingUtil = encoding
+            end)
+
+            it("reads a client-produced record with the offline Lua codecs", function()
+                _G.C_EncodingUtil = nil
+                local _, db = NewDb({record = clientBlob})
+                assert.same(record, db:get('record'))
+            end)
+
+            it("prefers the client API and exchanges records with the Lua codecs", function()
+                local _, db = NewDb()
+                _G.C_EncodingUtil = nil
+                db:put('lua', record)
+                _G.C_EncodingUtil = encoding
+
+                local compress = spy.on(encoding, 'CompressString')
+                local decompress = spy.on(encoding, 'DecompressString')
+                local encode = spy.on(encoding, 'EncodeBase64')
+                local decode = spy.on(encoding, 'DecodeBase64')
+                finally(function()
+                    compress:revert()
+                    decompress:revert()
+                    encode:revert()
+                    decode:revert()
+                end)
+
+                db:put('client', record)
+                assert.same(record, db:get('lua'))
+                assert.spy(compress).was.called(1)
+                assert.spy(encode).was.called(1)
+                assert.spy(decode).was.called(1)
+                assert.spy(decompress).was.called(1)
+
+                _G.C_EncodingUtil = nil
+                assert.same(record, db:get('client'))
+            end)
+
+            it("falls back to Lua when client encoding returns nothing or decoding raises an error", function()
+                _G.C_EncodingUtil = {
+                    CompressString = encoding.CompressString,
+                    EncodeBase64 = function() end,
+                    DecodeBase64 = encoding.DecodeBase64,
+                    DecompressString = function() error('Client decompression failed') end,
+                }
+
+                local _, db = NewDb({record = clientBlob})
+                db:put('fallback', record)
+                assert.same(record, db:get('fallback'))
+                assert.same(record, db:get('record'))
+            end)
+        end)
+
         it("handles single-value set/get via key", function()
             local _, db = NewDb()
             for k, v in pairs(TestData) do

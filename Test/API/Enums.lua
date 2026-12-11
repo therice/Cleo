@@ -2,6 +2,10 @@ Enum = _G.Enum or {}
 
 _G.Enum = Enum
 
+Enum.CompressionMethod = {Deflate = 0, Zlib = 1, Gzip = 2}
+Enum.CompressionLevel = {Default = 0, OptimizeForSpeed = 1, OptimizeForSize = 2}
+Enum.Base64Variant = {Standard = 0, StandardUrlSafe = 1}
+
 Enum.ItemQuality = {
     Poor = 0,
     Common = 1,
