@@ -13,6 +13,7 @@ local STColumnBuilder = AddOn.Package('UI.ScrollingTable').ColumnBuilder
 local STCellBuilder = AddOn.Package('UI.ScrollingTable').CellBuilder
 --- @type UI.MoreInfo
 local MI = AddOn.Require('UI.MoreInfo')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.Native
 local UI = AddOn.Require('UI.Native')
 --- @type Models.CompressedDb
@@ -409,45 +410,36 @@ function TrafficAudit:SetCellLootRecord(_, frame, data, _, _, realrow, _, _)
 	end
 end
 
-local ColorConfiguration, ColorList, ColorUnknown =
-	{UIUtil.GetResourceTypeColor(TrafficRecord.ResourceType.Configuration):GetRGB()},
-	{UIUtil.GetResourceTypeColor(TrafficRecord.ResourceType.List):GetRGB()},
-	{C.Colors.Aluminum:GetRGB()}
+local ColorConfiguration = {UIUtil.GetResourceTypeColor(TrafficRecord.ResourceType.Configuration):GetRGB()}
+local ColorList = {UIUtil.GetResourceTypeColor(TrafficRecord.ResourceType.List):GetRGB()}
 
 local AttributeChangeHandlers = {
 	['permissions'] = function(tip, player, permissions)
 		local c = UIUtil.GetPlayerClassColor(player:GetShortName())
 		-- Logging:Debug("%s", Util.Objects.ToString(c))
-		tip:AddDoubleLine(
-			AddOn.Ambiguate(player),
-			permissions,
-			c.r, c.g, c.b, 1, 1, 1
-		)
+		MI.AddDetailsRow(tip, AddOn.Ambiguate(player), permissions, Theme.Text, {c.r, c.g, c.b})
 	end,
 	['equipment'] = function(tip, index, equipment)
 		if equipment then
-			tip:AddLine(equipment, 0.12, 1.00, 0.00)
+			tip:AddLine(equipment, unpack(Theme.Accent, 1, 3))
 		else
-			tip:AddLine(format("%s [#%s]", L['removed'], tostring(index)), 0.99216, 0.48627, 0.43137)
+			tip:AddLine(format("%s [#%s]", L['removed'], tostring(index)), C.Colors.Salmon:GetRGB())
 		end
 	end,
 	['players'] = function(tip, priority, player)
-		local c = player and UIUtil.GetPlayerClassColor(player:GetShortName()) or C.Colors.Aluminum
-		tip:AddDoubleLine(
-			format("%s #%s", L['priority'], tostring(priority)),
+		local c = player and UIUtil.GetPlayerClassColor(player:GetShortName())
+		MI.AddDetailsRow(
+			tip, format("%s #%s", L['priority'], tostring(priority)),
 			player and AddOn.Ambiguate(player) or L['unknown'],
-			1, 1, 1,
-			c.r, c.g, c.b
+			c and {c.r, c.g, c.b} or Theme.Muted
 		)
 	end,
 	['alts'] = function(tip, main, alts)
 		-- Logging:Debug("%s => %s", tostring(main), Util.Objects.ToString(alts))
 
-		local c = main and UIUtil.GetPlayerClassColor(main:GetShortName()) or C.Colors.Aluminum
-		tip:AddLine(
-			main and AddOn.Ambiguate(main) or L['unknown'],
-			c.r, c.g, c.b
-		)
+		local classColor = main and UIUtil.GetPlayerClassColor(main:GetShortName())
+		local mainColor = classColor and {classColor.r, classColor.g, classColor.b} or Theme.Muted
+		tip:AddLine(main and AddOn.Ambiguate(main) or L['unknown'], unpack(mainColor, 1, 3))
 
 		local removed, added = 0, {}
 		for _, alt in pairs(alts) do
@@ -459,22 +451,12 @@ local AttributeChangeHandlers = {
 		end
 
 		for _, alt in pairs(added) do
-			c = alt and UIUtil.GetPlayerClassColor(alt:GetShortName()) or C.Colors.Aluminum
-			tip:AddDoubleLine(
-				L['added'],
-				alt and AddOn.Ambiguate(alt) or L['unknown'],
-				1, 1, 1,
-				c.r, c.g, c.b
-			)
+			local c = alt and UIUtil.GetPlayerClassColor(alt:GetShortName())
+			MI.AddDetailsRow(tip, L['added'], alt and AddOn.Ambiguate(alt) or L['unknown'], c and {c.r, c.g, c.b} or Theme.Muted)
 		end
 
 		if removed > 0 then
-			tip:AddDoubleLine(
-				L['removed'],
-				tostring(removed),
-				1, 1, 1,
-				1, 1, 1
-			)
+			MI.AddDetailsRow(tip, L['removed'], tostring(removed))
 		end
 	end
 }
@@ -487,39 +469,18 @@ function TrafficAudit:UpdateMoreInfo(f, data, row)
 	end
 
 	if proceed then
-		local function GetNameColor(resource)
-			if resource then
-				return 1, 1, 1
-			else
-				return unpack(ColorUnknown)
-			end
-		end
-
 		local resourceType, config, list = entry:GetResourceType(), resources[1], resources[2]
 
 		local tip = f.moreInfo
 		tip:SetOwner(f, "ANCHOR_RIGHT")
 
-		-- everything is attached to a configuration
-		tip:AddDoubleLine(
-			L['configuration'],
-			config and config.name or L['unknown'],
-			ColorConfiguration[1], ColorConfiguration[2], ColorConfiguration[3],
-			GetNameColor(config)
-		)
-
-		-- if a list, add additional contet
+		MI.AddDetailsRow(tip, L['configuration'], config and config.name or L['unknown'], config and ColorConfiguration or Theme.Muted)
 		if resourceType == TrafficRecord.ResourceType.List then
-			tip:AddDoubleLine(
-				L['list'],
-				list and list.name or L['unknown'],
-				ColorList[1], ColorList[2], ColorList[3],
-				GetNameColor(list)
-			)
+			MI.AddDetailsRow(tip, L['list'], list and list.name or L['unknown'], list and ColorList or Theme.Muted)
 		end
 
 		tip:AddLine(" ")
-		tip:AddLine(L['version'])
+		tip:AddLine(L['version'], unpack(Theme.Accent, 1, 3))
 		tip:AddLine(" ")
 
 		local refs = {entry:GetResource(), entry.ref}
@@ -528,12 +489,8 @@ function TrafficAudit:UpdateMoreInfo(f, data, row)
 		-- adding versioning information (hash and revision)
 		for _, attr in pairs({'hash', 'revision'}) do
 			for index, ref in pairs(refs) do
-				tip:AddDoubleLine(
-					L[attr] .. (refCount == 1 and '' or format(" (%s)", (index == 1 and L['after'] or L['before']))),
-					ref[attr],
-					0.90, 0.80, 0.50,
-					1, 1, 1
-				)
+				local label = L[attr] .. (refCount == 1 and '' or format(" (%s)", (index == 1 and L['after'] or L['before'])))
+				MI.AddDetailsRow(tip, label, ref[attr])
 			end
 		end
 
@@ -542,7 +499,7 @@ function TrafficAudit:UpdateMoreInfo(f, data, row)
 			local parser = AttributeChangeHandlers[entry:GetModifiedAttribute()]
 			if parser then
 				tip:AddLine(" ")
-				tip:AddLine(L['changes'])
+				tip:AddLine(L['changes'], unpack(Theme.Accent, 1, 3))
 				tip:AddLine(" ")
 				entry:ParseModification(function(k, v) parser(tip, k, v) end)
 			end

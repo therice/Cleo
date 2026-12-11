@@ -155,6 +155,24 @@ describe("Traffic Audit", function()
 			assert.equals(2, #frame.st.filtered)
 			assert.equals('players', frame.st.data[2].entry:GetModifiedAttribute())
 
+			local theme, locale = AddOn.Require('UI.Theme'), AddOn.Locale
+			local headings, rows = {}, {}
+			local line = stub(frame.moreInfo, "AddLine", function(_, label, ...) headings[label] = {...} end)
+			local row = stub(frame.moreInfo, "AddDoubleLine", function(_, label, ...) rows[label] = {...} end)
+			finally(function()
+				line:revert()
+				row:revert()
+			end)
+			ta:UpdateMoreInfo(frame, frame.st.data, 2)
+			local accent = {unpack(theme.Accent, 1, 3)}
+			assert.same(accent, headings[locale["version"]])
+			assert.same(accent, headings[locale["changes"]])
+			local classColor = AddOn.Require('UI.Util').GetPlayerClassColor(AddOn.player:GetShortName())
+			assert.same({
+				AddOn.Ambiguate(AddOn.player),
+				theme.Muted[1], theme.Muted[2], theme.Muted[3], classColor.r, classColor.g, classColor.b
+			}, rows[locale["priority"] .. " #1"])
+
 			local remove = frame.st.rows[1].cols[10].deleteButton
 			local click = remove:GetScript('OnClick')
 			click(remove)

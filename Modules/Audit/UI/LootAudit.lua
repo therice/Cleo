@@ -58,6 +58,12 @@ local FilterFields = {
 	{key = "encounterId", label = L["dropped_by"], width = 214},
 }
 
+local function GetDroppedBy(entry)
+	local name = AddOn.GetEncounterCreatures(entry.encounterId)
+	if Util.Strings.IsSet(name) then return name end
+	return Util.Strings.IsSet(entry.encounterName) and entry.encounterName or L["unknown"]
+end
+
 local FilterSelection = {}
 local RecordSelection = {
 	player = nil,
@@ -273,7 +279,6 @@ function LootAudit:BuildData(container)
 				if not Util.Objects.IsTable(entry.encounterId) then
 					local instanceId = entry.instanceId or entry.instance
 					local instanceName = entry.instanceName or LibEncounter:GetMapName(instanceId) or "N/A"
-					local droppedBy = AddOn.GetEncounterCreatures(entry.encounterId) or entry.encounterName or L['unknown']
 					local player = AddOn.Ambiguate(entry.owner)
 					local date = entry:FormattedDate()
 					container.rows[row] = {
@@ -311,7 +316,7 @@ function LootAudit:BuildData(container)
 					options.date[date] = math.max(options.date[date] or entry.timestamp, entry.timestamp)
 					options.name[player] = player
 					if Util.Objects.IsNumber(instanceId) then options.instance[instanceId] = instanceName end
-					if Util.Objects.IsNumber(entry.encounterId) then options.encounterId[entry.encounterId] = droppedBy end
+					if Util.Objects.IsNumber(entry.encounterId) then options.encounterId[entry.encounterId] = GetDroppedBy(entry) end
 					row = row + 1
 
 				end
@@ -514,15 +519,15 @@ function LootAudit:UpdateMoreInfo(f, data, row)
 		local color = UIUtil.GetClassColor(entry.class)
 		tip:AddLine(AddOn.Ambiguate(entry.owner), color.r, color.g, color.b)
 		tip:AddLine(" ")
-		tip:AddDoubleLine(L["date"] .. ":", entry:FormattedTimestamp() or _G.UNKNOWN, 1,1,1, 1,1,1)
-		tip:AddDoubleLine(L["loot_won"] .. ":", entry.item or _G.UNKNOWN, 1,1,1, 1,1,1)
-		tip:AddDoubleLine(L["dropped_by"] .. ":", AddOn.GetEncounterCreatures(entry.encounterId) or _G.UNKNOWN, 1,1,1, 0.862745, 0.0784314, 0.235294)
+		MI.AddDetailsRow(tip, L["date"], entry:FormattedTimestamp() or L["unknown"])
+		MI.AddDetailsRow(tip, L["loot_won"], entry.item or L["unknown"])
+		MI.AddDetailsRow(tip, L["dropped_by"], GetDroppedBy(entry))
 		tip:AddLine(" ")
 
 		local stats, interval = self:GetStatistics():Get(entry.owner), LootAudit.StatsIntervalInDays
 		if stats then
 			stats:CalculateTotals()
-			tip:AddLine(L["total_awards"] .. " for the past " .. tostring(interval) .. " days")
+			tip:AddLine(L["total_awards"] .. " for the past " .. tostring(interval) .. " days", unpack(Theme.Accent, 1, 3))
 			tip:AddLine(" ")
 
 			table.sort(
@@ -536,15 +541,15 @@ function LootAudit:UpdateMoreInfo(f, data, row)
 			for _, v in pairs(stats.totals.responses) do
 				local text, count, id = v[1], v[2], v[3]
 				local r, g, b = AddOn:GetResponseColor(id)
-				tip:AddDoubleLine(text, count, r, g, b, 1, 1, 1)
+				tip:AddDoubleLine(text, count, r, g, b, unpack(Theme.Text, 1, 3))
 			end
 
 			tip:AddLine(" ")
-			tip:AddDoubleLine(L["number_of_raids_from_which_loot_was_received"] .. ":", stats.totals.raids.count, 1,1,1, 1,1,1)
-			tip:AddDoubleLine(L["total_items_won"] .. ":", stats.totals.count, 1,1,1, 0,1,0)
+			MI.AddDetailsRow(tip, L["number_of_raids_from_which_loot_was_received"], stats.totals.raids.count)
+			MI.AddDetailsRow(tip, L["total_items_won"], stats.totals.count, Theme.Accent)
 
 		else
-			tip:AddLine("No awards in the past " .. tostring(interval) .. " days")
+			tip:AddLine("No awards in the past " .. tostring(interval) .. " days", unpack(Theme.Text, 1, 3))
 		end
 
 		tip:Show()

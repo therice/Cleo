@@ -109,6 +109,16 @@ describe("Raid Audit", function()
 			dates.events.OnClick(nil, nil, dates.data, nil, 1, 1, 1, dates, AddOn.Constants.Buttons.Left)
 			assert.equals(1, #frame.st.filtered)
 
+			local theme = AddOn.Require('UI.Theme')
+			local heading
+			local details = stub(frame.moreInfo, "AddDoubleLine", function(_, ...) heading = {...} end)
+			finally(function() details:revert() end)
+			ra.raidTab:UpdateMoreInfo(frame, frame.st.data, 1, ra.interfaceFrame)
+			assert.same({
+				AddOn.Locale["members"], 1,
+				theme.Accent[1], theme.Accent[2], theme.Accent[3], unpack(theme.Text, 1, 3)
+			}, heading)
+
 			AddRecord(first + 60, 664)
 			assert.equals(2, #frame.st.filtered)
 			assert.equals(2, ra:GetRaidStatistics(start, earlier).instances[409].total)

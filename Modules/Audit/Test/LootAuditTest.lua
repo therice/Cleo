@@ -61,7 +61,7 @@ describe("Loot Audit", function()
 			assert.is_true(rawequal(theme.GetControlFont("Text"), fontObject))
 			assert.equals(emptyChoice.text, fittedText)
 
-			local function AddAward(owner, timestamp)
+			local function AddAward(owner, timestamp, encounterId, encounterName)
 				local award = LootRecord(timestamp)
 				award.owner = owner
 				award.class = "WARRIOR"
@@ -69,19 +69,36 @@ describe("Loot Audit", function()
 				award.response = "Need"
 				award.responseId = 1
 				award.responseOrigin = ItemAward.Origin.Response
+				award.encounterId = encounterId
+				award.encounterName = encounterName
 				audit:OnRecordAdd(award)
 				return award
 			end
 
 			local refresh
 			local timer = stub(C_Timer, 'After', function(_, callback) refresh = callback end)
-			local first = AddAward("Mira", 1585928063)
+			local first = AddAward("Mira", 1585928063, 3484, "Amethrax")
 			local second = AddAward("Vex", 1586014463)
 			assert.stub(timer).was.called(1)
 			timer:revert()
 			refresh()
 			assert.is_false(frame.empty:IsShown())
 			assert.equals(2, #frame.st.filtered)
+
+			local sources = frame.filterControls.encounterId
+			sources:OpenMenu()
+			assert.equals("Amethrax", sources:GetMenuDescription().entries[2].text)
+
+			local droppedBy
+			local detail = stub(frame.moreInfo, "AddDoubleLine", function(_, label, value)
+				if label == L["dropped_by"] then droppedBy = value end
+			end)
+			finally(function() detail:revert() end)
+			audit:UpdateMoreInfo(frame, {{entry = first}}, 1)
+			assert.equals("Amethrax", droppedBy)
+			audit:UpdateMoreInfo(frame, {{entry = second}}, 1)
+			assert.equals(L["unknown"], droppedBy)
+			frame.moreInfo:Hide()
 
 			dates:OpenMenu()
 			local dateEntries = dates:GetMenuDescription().entries

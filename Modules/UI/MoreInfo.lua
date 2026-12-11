@@ -34,6 +34,29 @@ local function Toggle(module)
 end
 
 
+local function CreateDetailsTooltip(parent)
+    local tip = UI:New('GameTooltip', parent)
+    local border = Theme.Fill(tip, "BACKGROUND", Theme.Border)
+    border:SetAllPoints(tip)
+    local surface = Theme.Fill(tip, "BORDER", Theme.Surface)
+    surface:SetPoint("TOPLEFT", tip, "TOPLEFT", 1, -1)
+    surface:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", -1, 1)
+
+    local show = tip.Show
+    tip.Show = function(self)
+        local name = self:GetName()
+        for line = 1, self:NumLines() do
+            local left, right = _G[name .. "TextLeft" .. line], _G[name .. "TextRight" .. line]
+            local size = line == 1 and 14 or 13
+            if left then Theme.SetFont(left, size, line == 1) end
+            if right then Theme.SetFont(right, size, line == 1) end
+        end
+        show(self)
+        if self.NineSlice then self.NineSlice:Hide() end
+    end
+    return tip
+end
+
 -- fn : function(frame [frame on which widget was embedded], data, row)
 function MI.EmbedWidgets(module, frame, fn)
     if not Util.Objects.IsFunction(fn) then error("no function provided for updating more info") end
@@ -64,7 +87,7 @@ function MI.EmbedWidgets(module, frame, fn)
     miButton:SetScript("OnLeave", function() UIUtil:HideTooltip() end)
     frame.moreInfoBtn = miButton
 
-    local mi = UI:New('GameTooltip', frame.content or frame)
+    local mi = CreateDetailsTooltip(frame.content or frame)
     mi.Update = function(...)
         -- no more information widget, cannot update
         if not frame.moreInfo then return end
@@ -76,6 +99,11 @@ function MI.EmbedWidgets(module, frame, fn)
 
     frame:HookScript("OnHide", function() frame.moreInfo:Hide() end)
     frame.moreInfo = mi
+end
+
+function MI.AddDetailsRow(tip, label, value, valueColor, labelColor)
+    local left, right = labelColor or Theme.Muted, valueColor or Theme.Text
+    tip:AddDoubleLine(label, value, left[1], left[2], left[3], right[1], right[2], right[3])
 end
 
 function MI.Update(frame, ...)

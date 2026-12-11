@@ -21,6 +21,7 @@ local CDB = AddOn.Package('Models').CompressedDb
 local RaidRosterRecord = AddOn.ImportPackage('Models.Audit').RaidRosterRecord
 --- @type UI.MoreInfo
 local MI = AddOn.Require('UI.MoreInfo')
+local Theme = AddOn.Require('UI.Theme')
 --- @type UI.DropDown
 local DropDown = AddOn.Require('UI.DropDown')
 --- @type LibEncounter
@@ -392,7 +393,7 @@ function RaidTab:UpdateMoreInfo(f, data, row, anchor)
 	if proceed then
 		local tip, playerCount = f.moreInfo, Util.Tables.Count(entry.players)
 		tip:SetOwner(anchor, "ANCHOR_RIGHT")
-		tip:AddDoubleLine(L["members"], playerCount)
+		MI.AddDetailsRow(tip, L["members"], playerCount, Theme.Text, Theme.Accent)
 		tip:AddLine(" ")
 
 		local shown, class, name, color = 0, nil, nil, nil
@@ -404,7 +405,7 @@ function RaidTab:UpdateMoreInfo(f, data, row, anchor)
 				tip:AddLine(AddOn.Ambiguate(name), color.r, color.g, color.b)
 				shown = shown + 1
 			else
-				tip:AddLine("... (" .. tostring(playerCount - shown) .. " more)")
+				tip:AddLine("... (" .. tostring(playerCount - shown) .. " more)", unpack(Theme.Muted, 1, 3))
 				break
 			end
 		end
