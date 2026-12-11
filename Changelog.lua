@@ -2,6 +2,9 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.0.4 (2026-12-11)
+* ui: show saved boss names and theme history details (c100eb3)
+
 2027.0.3 (2026-12-09)
 * forever: make loot sessions recoverable (953ab53)
 
