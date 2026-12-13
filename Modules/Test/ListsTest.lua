@@ -197,7 +197,7 @@ describe("Lists", function()
 			local labels = {}
 			local tip = {
 				AddDoubleLine = function(_, label, value) labels[label] = value end,
-				SetOwner = Util.Functions.Noop, AddLine = Util.Functions.Noop,
+				SetOwner = Util.Functions.Noop, AddLine = Util.Functions.Noop, ClearLines = Util.Functions.Noop,
 				Show = Util.Functions.Noop, SetAnchorType = Util.Functions.Noop,
 				GetHeight = function() return 100 end,
 			}
@@ -205,6 +205,96 @@ describe("Lists", function()
 			local formatter = AddOn.Package('Models').DateFormat('mm/dd/yyyy HH:MM:SS')
 			assert.equals(formatter:format(list.modifiedAt), labels[AddOn.Locale.modified])
 			assert.equals(list.revision, labels[AddOn.Locale.revision])
+			assert.is_nil(labels[AddOn.Locale.replication_status])
+			assert.is_nil(labels[AddOn.Locale.local_checkpoints])
+		end)
+
+		it("refreshes replication status and local checkpoints in open configuration details", function()
+			local updates, hookScript = {}, Frame.HookScript
+			Frame.HookScript = function(self, script, handler)
+				if script == "OnUpdate" then updates[self] = handler end
+				hookScript(self, script, handler)
+			end
+			finally(function() Frame.HookScript = hookScript end)
+			AddOn:PrepareForLaunch()
+			Frame.HookScript = hookScript
+
+			local service, tab, locale = lists:GetService(), lists.configTab, AddOn.Locale
+			local config = service.Configuration:Create()
+			assert.is_true(service.Configuration.ShouldPersist())
+			service.Configuration:Add(config, false)
+			local settings = AddOn:ModuleSettings(lists:GetName() .. "_Configuration")
+			local wasEnabled = settings.moreInfo
+			local wasReplicating = AddOn:ReplicationModeEnabled()
+			local tip, labels, draws = tab.moreInfo, {}, 0
+			local clearLines, addLine = tip.ClearLines, tip.AddDoubleLine
+			tip.ClearLines = function()
+				labels, draws = {}, draws + 1
+			end
+			tip.AddDoubleLine = function(_, label, value) labels[label] = value end
+			local status, inRaid
+			local replication = AddOn.Require('Models.Replication.Engine')
+			local getStatus = replication.GetStatus
+			replication.GetStatus = function(_, configId)
+				assert.equals(config.id, configId)
+				return status
+			end
+			local raid = stub(_G, "IsInRaid", function() return inRaid or false end)
+			finally(function()
+				replication.GetStatus = getStatus
+				raid:revert()
+				tip.ClearLines, tip.AddDoubleLine = clearLines, addLine
+				settings.moreInfo = wasEnabled
+				if wasReplicating then AddOn.mode:Enable(C.Modes.Replication)
+				else AddOn.mode:Disable(C.Modes.Replication) end
+				service.configurationState[config.id] = nil
+				service.Configuration:Remove(config, false)
+				tab.configList:ClearSelection()
+				tab:Refresh()
+			end)
+
+			AddOn.mode:Disable(C.Modes.Replication)
+			settings.moreInfo = true
+			tab:Refresh(config)
+			local index = Util.Tables.FindFn(tab.configList:GetList(), function(entry) return entry.id == config.id end)
+			tab.configList:SetTo(index)
+			tab:Update()
+			assert.is_true(tip:IsShown())
+			assert.equals(config.id, labels[locale.configuration_id])
+			assert.equals(locale.replication_off, labels[locale.replication_status])
+			assert.equals("0", labels[locale.local_checkpoints])
+			assert.is_nil(labels[locale.latest_checkpoint])
+			assert.is_nil(labels[locale.automatic_guild_pulls])
+
+			local refresh = assert(updates[tip])
+			local initialDraws = draws
+			refresh(tip, 1)
+			assert.equals(initialDraws, draws)
+
+			AddOn.mode:Enable(C.Modes.Replication)
+			refresh(tip, 1)
+			assert.equals(locale.replication_unavailable, labels[locale.replication_status])
+			status = {guildPull = true}
+			refresh(tip, 1)
+			assert.equals(locale.replication_checking, labels[locale.replication_status])
+			status = {guildPull = false}
+			refresh(tip, 1)
+			assert.equals(locale.replication_idle, labels[locale.replication_status])
+			inRaid = true
+			refresh(tip, 1)
+			assert.equals(locale.replication_paused_in_raid, labels[locale.replication_status])
+
+			AddOn.mode:Disable(C.Modes.Replication)
+			assert(service:CreateCheckpoint(config.id))
+			assert(service:CreateCheckpoint(config.id))
+			service:SetAutomaticPullPaused(config.id, true)
+			refresh(tip, 1)
+			local formatter = AddOn.Package('Models').DateFormat('mm/dd/yyyy HH:MM:SS')
+			local latest = service:GetCheckpoints(config.id)[1]
+			assert.equals("2", labels[locale.local_checkpoints])
+			assert.equals(formatter:format(latest.timestamp), labels[locale.latest_checkpoint])
+			assert.equals(locale.replication_off, labels[locale.replication_status])
+			assert.equals(locale.replication_paused_after_recovery, labels[locale.automatic_guild_pulls])
 		end)
 
 		it("handles dao events", function()

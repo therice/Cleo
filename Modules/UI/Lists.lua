@@ -16,6 +16,7 @@ local DropDown = AddOn.Require('UI.DropDown')
 local MI = AddOn.Require('UI.MoreInfo')
 --- @type Models.DateFormat
 local DateFormat = AddOn.ImportPackage('Models').DateFormat
+local Replication = AddOn.RequireOnUse('Models.Replication.Engine')
 --- @type LibDialog
 local Dialog = AddOn:GetLibrary("Dialog")
 --- @type Models.Player
@@ -168,6 +169,34 @@ local ConfigTabs = {
 
 local ConfigActionsMenu
 
+local FullDf = DateFormat:new("mm/dd/yyyy HH:MM:SS")
+
+local function ConfigurationReplicationStatus(lists, configId)
+	if not AddOn:ReplicationModeEnabled() then return L["replication_off"] end
+	if IsInRaid() or lists:HasActiveConfiguration() then return L["replication_paused_in_raid"] end
+
+	local status = Replication():GetStatus(configId)
+	if not status then return L["replication_unavailable"] end
+	return status.guildPull and L["replication_checking"] or L["replication_idle"]
+end
+
+local function ConfigurationReplicationDetails(lists, configId)
+	local service = lists:GetService()
+	local checkpoints = service:GetCheckpoints(configId)
+	local rows = {
+		{L["configuration_id"], configId},
+		{L["replication_status"], ConfigurationReplicationStatus(lists, configId)},
+		{L["local_checkpoints"], tostring(#checkpoints)},
+	}
+	if service:GetAutomaticPullPause(configId) then
+		table.insert(rows, 3, {L["automatic_guild_pulls"], L["replication_paused_after_recovery"]})
+	end
+	if checkpoints[1] then
+		rows[#rows + 1] = {L["latest_checkpoint"], FullDf:format(checkpoints[1].timestamp)}
+	end
+	return rows
+end
+
 function Lists:LayoutConfigurationTab(tab)
 	local module = self
 
@@ -227,6 +256,17 @@ function Lists:LayoutConfigurationTab(tab)
 		self:UpdateMoreInfo(frame, config or SelectedConfiguration())
 	end)
 	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab, "TOPRIGHT", -15, -30)
+
+	local detailsElapsed = 0
+	tab.moreInfo:HookScript("OnUpdate", function(tip, elapsed)
+		detailsElapsed = detailsElapsed + elapsed
+		if detailsElapsed < 1 then return end
+		detailsElapsed = 0
+		local config = SelectedConfiguration()
+		if config and not Util.Tables.Equals(tip.replicationDetails, ConfigurationReplicationDetails(module, config.id), true) then
+			MI.Update(tab, config)
+		end
+	end)
 
 	-- delete configuration
 	tab.delete =
@@ -2120,18 +2160,25 @@ function Lists:LayoutListPriorityRaidTab(tab, configSupplier, listSupplier)
 	self.listPriorityRaidTab = tab
 end
 
-local FullDf = DateFormat:new("mm/dd/yyyy HH:MM:SS")
-
 function Lists:UpdateMoreInfo(tab, entity)
 	Logging:Debug("UpdateMoreInfo(%s)", tab:GetName())
 	local tip = tab.moreInfo
 	if entity then
 		tip:SetOwner(tab.moreInfoBtn, "ANCHOR_RIGHT")
+		tip:ClearLines()
 		tip:AddLine(entity.name)
 		tip:AddLine(" ")
-		tip:AddDoubleLine(L["hash"], entity:hash(), 0.90, 0.80, 0.50, 1,1,1)
-		tip:AddDoubleLine(L["revision"], entity.revision, 0.90, 0.80, 0.50, 1,1,1)
-		tip:AddDoubleLine(L["modified"], FullDf:format(entity:GetModifiedAt()), 0.90, 0.80, 0.50, 1,1,1)
+		MI.AddDetailsRow(tip, L["hash"], entity:hash())
+		MI.AddDetailsRow(tip, L["revision"], entity.revision)
+		MI.AddDetailsRow(tip, L["modified"], FullDf:format(entity:GetModifiedAt()))
+
+		if Util.Objects.IsInstanceOf(entity, Configuration) then
+			tip:AddLine(" ")
+			tip.replicationDetails = ConfigurationReplicationDetails(self, entity.id)
+			for _, row in ipairs(tip.replicationDetails) do
+				MI.AddDetailsRow(tip, row[1], row[2])
+			end
+		end
 
 		tip:Show()
 		tip:SetAnchorType("ANCHOR_RIGHT", 0, -tip:GetHeight())
