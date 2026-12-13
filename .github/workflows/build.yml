@@ -75,6 +75,8 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           busted -c -o gtest .
+      - name: Mixed-version raid compatibility
+        run: bash Test/Compatibility/run.sh
       - name: Code Coverage (Coveralls)
         if: success()
         continue-on-error: true

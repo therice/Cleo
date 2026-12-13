@@ -1,0 +1,209 @@
+-- Both the current addon and the baseline release run this scenario in their own Lua processes.
+local phase = assert(os.getenv('CLEO_COMPAT_PHASE'))
+local transcriptPath = assert(os.getenv('CLEO_COMPAT_TRANSCRIPT'))
+local isMaster = phase == 'announce' or phase == 'award'
+local firstItem, addedItem = 18832, 12952
+local configId, listId = 'compat-raid', 'compat-weapons'
+local masterName, raiderName = 'Mira Ash', 'Mira Birch'
+local masterGuid, raiderGuid = 'Player-12345-00000001', 'Player-12345-00000002'
+
+local AddOn, C, comm, service, dataPlane, master, sent
+
+local function ReadTranscript()
+    local file = assert(io.open(transcriptPath, 'rb'))
+    local ok, transcript = AddOn:Deserialize(file:read('*a'))
+    file:close()
+    assert.is_true(ok)
+    return transcript
+end
+
+local function WriteTranscript(transcript)
+    local file = assert(io.open(transcriptPath, 'wb'))
+    file:write(AddOn:Serialize(transcript))
+    file:close()
+end
+
+local function Deliver(packet)
+    assert.is_table(packet)
+    if packet.channel == C.Channels.Whisper then
+        assert.is_true(AddOn.UnitIsUnit(packet.target, AddOn.player))
+    else
+        assert.equals(C.Channels.Raid, packet.channel)
+    end
+    comm:ReceiveComm(packet.prefix, packet.message, packet.channel, packet.sender)
+end
+
+local function OpenSession()
+    local models = AddOn.Package('Models.List')
+    local players = AddOn.Package('Models').Player
+    local config = models.Configuration(configId, 'Compatibility raid')
+    config.status = models.Configuration.Status.Active
+    config:GrantPermissions(AddOn.player, models.Configuration.Permissions.Owner)
+    local list = models.List(configId, listId, 'Weapons')
+    list:AddEquipment('INVTYPE_WEAPON')
+    list:SetPlayers(players:Get(raiderGuid), AddOn.player)
+    -- Save two edits at the same server time to exercise logical revisions and optional timestamps.
+    local now = GetServerTime()
+    list:NewRevision(now)
+    list:NewRevision(now)
+    service.Configuration:Add(config, false)
+    service.List:Add(list, false)
+
+    AddOn:CallModule('MasterLooter')
+    master:UpdateDb()
+    dataPlane:Broadcast(configId, C.group)
+    master:ActivateConfiguration(config)
+    assert.is_true(AddOn:ListsModule():HasActiveConfiguration())
+
+    master:AddLootTableItem(firstItem, AddOn.Testing.LootSource)
+    master:StartSession()
+    Deliver(sent[C.Commands.LootTable])
+    master:AddLootTableItem(addedItem, AddOn.Testing.LootSource)
+    master:StartSession()
+    Deliver(sent[C.Commands.LootTableAdd])
+    assert.equals(2, #AddOn:LootAllocateModule().lootTable)
+end
+
+local function EnterSession(transcript)
+    local commands = C.Commands
+    Deliver(transcript.config)
+    Deliver(transcript.activation)
+    local active = AddOn:ListsModule():GetActiveConfiguration()
+    assert.is_table(active)
+    assert.equals(configId, active.config.id)
+    assert.equals(raiderName, active:GetOriginalList(listId):GetPlayer(1):GetName())
+
+    local ok, _, args = comm:ProcessReceived(transcript.activation.message)
+    assert.is_true(ok)
+    local preferred = args[1]
+    local verification = active:Verify(preferred.config, preferred.lists)
+    assert.is_true(verification[1].verified)
+    assert.is_true(verification[2][1][listId].verified)
+
+    Deliver(transcript.settings)
+    assert.is_true(AddOn:HaveMasterLooterDb())
+    Deliver(transcript.loot)
+    assert.equals(firstItem, AddOn.lootTable[1]:GetItem().id)
+    transcript.ack = sent[commands.LootAck]
+    Deliver(transcript.addition)
+    assert.equals(addedItem, AddOn.lootTable[2]:GetItem().id)
+    assert.is_true(AddOn:LootModule():IsEnabled())
+end
+
+describe('Mixed-version raid protocol', function()
+    setup(function()
+        local name
+        name, AddOn = loadfile('Test/TestSetup.lua')(true, 'RaidProtocolCompatibility')
+        WoWAPI_SetUnitName('player', 'Mira', isMaster and 'Ash' or 'Birch', isMaster and masterGuid or raiderGuid)
+        WoWAPI_SetUnitName('raid1', 'Mira', 'Ash', masterGuid)
+        WoWAPI_SetUnitName('raid2', 'Mira', 'Birch', raiderGuid)
+        _G.IsInGroupVal = true
+        _G.IsInRaidVal = true
+        _G.GetNumGroupMembers = function() return 2 end
+        _G.GetRaidRosterInfo = function(index)
+            return index == 1 and masterName or raiderName, nil, nil, nil, nil, 'WARRIOR', 'ZONE', true
+        end
+        AddOnLoaded(name, true)
+
+        C = AddOn.Constants
+        local players = AddOn.Package('Models').Player
+        AddOn.masterLooter = players:Get(masterGuid)
+        AddOn.handleLoot = true
+        AddOn:UpdateGroupMembers()
+        assert.equals(isMaster and masterName or raiderName, AddOn.player:GetName())
+        assert.equals(masterName, AddOn.masterLooter:GetName())
+        assert.equals(isMaster, AddOn:IsMasterLooter())
+        comm = AddOn.Require('Core.Comm').private
+        service = AddOn:ListsModule():GetService()
+        dataPlane = AddOn:ListsDataPlaneModule()
+        master = AddOn:MasterLooterModule()
+        sent = {}
+    end)
+
+    teardown(function() After() end)
+
+    it(phase, function()
+        -- Intercept after serialization so the other build consumes the actual addon-message bytes.
+        local send = stub(comm.AceComm, 'SendCommMessage', function(_, prefix, message, channel, target, _, callback, arg)
+            local ok, command = comm:ProcessReceived(message)
+            assert.is_true(ok)
+            sent[command] = {
+                prefix = prefix, message = message, channel = channel,
+                target = target, sender = AddOn.player:GetName(),
+            }
+            if callback then callback(arg, #message, #message, true) end
+        end)
+        finally(function() send:revert() end)
+
+        local commands = C.Commands
+        if phase == 'announce' then
+            OpenSession()
+            WriteTranscript({
+                config = assert(sent[commands.ConfigBroadcast]),
+                activation = assert(sent[commands.ActivateConfig]),
+                settings = assert(sent[commands.MasterLooterDb]),
+                loot = assert(sent[commands.LootTable]),
+                addition = assert(sent[commands.LootTableAdd]),
+            })
+        elseif phase == 'respond' then
+            local transcript = ReadTranscript()
+            EnterSession(transcript)
+            local loot = AddOn:LootModule()
+            local item = loot.items[1]
+            loot:SendItemResponse(assert(loot.EntryManager.entries[item]), 1)
+            assert.is_true(item.rolled)
+            transcript.response = assert(sent[commands.Response])
+            dataPlane:SendRequest(AddOn.masterLooter, nil, dataPlane:CreateRequest('List', listId))
+            transcript.request = assert(sent[commands.ConfigResourceRequest])
+            WriteTranscript(transcript)
+        elseif phase == 'award' then
+            local transcript = ReadTranscript()
+            OpenSession()
+            Deliver(transcript.ack)
+            local allocation = AddOn:LootAllocateModule()
+            assert.equals(C.Responses.Wait, allocation:GetCandidateResponse(1, raiderName).response)
+            Deliver(transcript.response)
+            assert.equals(1, allocation:GetCandidateResponse(1, raiderName).response)
+            Deliver(transcript.request)
+            transcript.reply = assert(sent[commands.ConfigResourceResponse])
+
+            -- Model a successful game award at the point where Cleo publishes it.
+            master:RegisterAndAnnounceAward(allocation:GetItemAward(1, raiderName))
+            transcript.award = assert(sent[commands.Awarded])
+            Deliver(transcript.award)
+            assert.equals(raiderName, allocation:GetEntry(1).awarded)
+            assert.equals(raiderName, master:GetLootTableEntry(1).awarded)
+            assert.equals(raiderName, service.List:Get(listId):GetPlayer(2):GetName())
+            master:EndSession(true)
+            transcript.close = assert(sent[commands.LootSessionEnd])
+            WriteTranscript(transcript)
+        elseif phase == 'close' then
+            local transcript = ReadTranscript()
+            EnterSession(transcript)
+            -- Reopen the same pending request when replaying this client's session in a new process.
+            local requestOk, _, requestArgs = comm:ProcessReceived(transcript.request.message)
+            assert.is_true(requestOk)
+            service.List:Remove(service.List:Get(listId), false)
+            local request = dataPlane:CreateRequest('List', listId)
+            request.cid = requestArgs[1].cid
+            local receivedList
+            dataPlane:SendRequest(AddOn.masterLooter, function(list) receivedList = list end, request)
+            Deliver(transcript.reply)
+            assert.is_table(receivedList)
+            assert.equals(listId, receivedList.id)
+            assert.equals(receivedList:hash(), service.List:Get(listId):hash())
+
+            local ok, command, args = comm:ProcessReceived(transcript.award.message)
+            assert.is_true(ok)
+            assert.equals(commands.Awarded, command)
+            assert.equals(1, args[1])
+            assert.equals(raiderName, args[2])
+            Deliver(transcript.award)
+            Deliver(transcript.close)
+            assert.same({}, AddOn.lootTable)
+            assert.is_false(AddOn:LootModule():IsEnabled())
+        else
+            error('Unknown raid compatibility phase ' .. phase)
+        end
+    end)
+end)
