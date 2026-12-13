@@ -249,7 +249,7 @@ function Replication:RequestSnapshot(configId, replaceLocal, onResult)
     local cid = Util.UUID.UUID()
     self.pending[configId] = {
         cid = cid, service = service, publisher = publisher, base = base, expires = GetTime() + RequestLifetime,
-        onResult = onResult,
+        requireNewer = replaceLocal ~= true, onResult = onResult,
     }
     self:Send(member.name, RequestCommand, {
         version = ProtocolVersion, configId = configId, generation = publisher.generation, cid = cid,
@@ -306,7 +306,7 @@ function Replication:OnSnapshot(sender, reply)
     if not member or member.guid ~= publisher.guid then return end
 
     self.pending[configId] = nil
-    local applied, result = service:ApplyConfigurationSnapshot(configId, reply.snapshot, pending.base)
+    local applied, result, actualSnapshot = service:ApplyConfigurationSnapshot(configId, reply.snapshot, pending.base, pending.requireNewer)
     if not applied then
         Logging:Warn('Guild replication snapshot for %s was rejected (%s)', configId, result)
         if pending.onResult then pending.onResult(nil, result) end
@@ -314,7 +314,7 @@ function Replication:OnSnapshot(sender, reply)
     end
 
     publisher.sequence = reply.sequence
-    publisher.lastSnapshot = {data = reply.snapshot.data, hash = reply.snapshot.hash}
+    publisher.lastSnapshot = actualSnapshot or {data = reply.snapshot.data, hash = reply.snapshot.hash}
     AddOn:ListsModule():Refresh()
     if pending.onResult then pending.onResult(true, result) end
 end

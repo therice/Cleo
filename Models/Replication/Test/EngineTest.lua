@@ -288,11 +288,13 @@ describe('Guild replication publisher protocol', function()
         UseClient(publisher)
         assert(replication:SetPublisher(configId, publisherName, generation))
         publisher.listRows.armor.equipment = {'INVTYPE_HEAD'}
-        publisher.listRows.tier = {configId = configId, name = 'Tier', players = {}, equipment = {}}
+        publisher.listRows.armor.modifiedAt = 1
+        publisher.listRows.tier = {configId = configId, name = 'Tier', players = {}, equipment = {}, modifiedAt = 1}
         assert(replication:PublishSnapshot(configId))
 
         -- Removing the old assignment is just the first step in moving it.
         publisher.listRows.armor.equipment = {}
+        publisher.listRows.armor.modifiedAt = 2
         replication:Stop()
         publisher.service = Service({lists, publisher.configs}, {lists, publisher.listRows}, publisher.localDb)
         replication:Start()
@@ -307,6 +309,7 @@ describe('Guild replication publisher protocol', function()
 
         UseClient(publisher)
         publisher.listRows.tier.equipment = {'INVTYPE_HEAD'}
+        publisher.listRows.tier.modifiedAt = 3
         assert(replication:PublishSnapshot(configId))
         UseClient(follower)
         request = StartRequest()
@@ -339,11 +342,13 @@ describe('Guild replication publisher protocol', function()
     end)
 
     it('retains the accepted sequence after disabling and reenabling the module', function()
+        publisher.configs.raid.modifiedAt = 2
         Deliver(snapshotCommand, Reply(3, true), publisherName)
         replication:Stop()
         follower.service = Service({lists, follower.configs}, {lists, follower.listRows}, follower.localDb)
         replication:Start()
         publisher.configs.raid.name = 'Stale publisher configuration'
+        publisher.configs.raid.modifiedAt = 1
         local reply = Reply(2)
         Deliver(snapshotCommand, reply, publisherName)
         reply.sequence = 3
@@ -352,10 +357,47 @@ describe('Guild replication publisher protocol', function()
         assert.equals(1, #follower.service:GetCheckpoints(configId))
 
         reply.sequence = 4
-        publisher.configs.raid.name = 'Latest publisher configuration'
-        reply.snapshot = assert(publisher.service:CaptureConfigurationSnapshot(configId))
         Deliver(snapshotCommand, reply, publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+
+        publisher.configs.raid.name = 'Latest publisher configuration'
+        publisher.configs.raid.modifiedAt = 3
+        Deliver(snapshotCommand, Reply(4), publisherName)
         assert.equals('Latest publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('keeps newer dates for unchanged data and can pull again from the saved baseline', function()
+        publisher.configs.raid.modifiedAt = 2
+        publisher.configs.raid.listSetModifiedAt = 2
+        publisher.listRows.armor.modifiedAt = 2
+        publisher.listRows.armor.revision = 5
+        Deliver(snapshotCommand, Reply(1, true), publisherName)
+
+        publisher.configs.raid.modifiedAt = 1
+        publisher.configs.raid.listSetModifiedAt = 1
+        publisher.listRows.armor.modifiedAt = 1
+        publisher.listRows.armor.revision = 1
+        Deliver(snapshotCommand, Reply(2), publisherName)
+        assert.equals(2, follower.configs.raid.modifiedAt)
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+
+        publisher.configs.raid.name = 'Newer configuration'
+        publisher.configs.raid.modifiedAt = 3
+        Deliver(snapshotCommand, Reply(3), publisherName)
+        assert.equals('Newer configuration', follower.configs.raid.name)
+        assert.equals(2, follower.configs.raid.listSetModifiedAt)
+        assert.equals(2, follower.listRows.armor.modifiedAt)
+        assert.equals(5, follower.listRows.armor.revision)
+
+        publisher.listRows.armor.players[1] = '7-00000002'
+        Deliver(snapshotCommand, Reply(4), publisherName)
+        assert.equals('7-00000003', follower.listRows.armor.players[1])
+
+        publisher.listRows.armor.modifiedAt = 4
+        publisher.listRows.armor.revision = 6
+        Deliver(snapshotCommand, Reply(4), publisherName)
+        assert.equals('7-00000002', follower.listRows.armor.players[1])
     end)
 
     it('changes the publisher only through a local newer generation and invalidates its pending reply', function()

@@ -141,6 +141,85 @@ describe("Configuration snapshots", function()
         assert.equals(1, #service:GetCheckpoints('raid'))
     end)
 
+    it('compares a changed list by its modification date', function()
+        lists.armor.revision, lists.armor.modifiedAt = 28, 20
+        local current = assert(service:CaptureConfigurationSnapshot('raid'))
+
+        for _, date in ipairs({19, 20, false}) do
+            local received = ChangeSnapshot(current, function(content)
+                content.lists.armor.players[6] = '7-00000009'
+                content.lists.armor.revision, content.lists.armor.modifiedAt = 29, date or nil
+            end)
+            local applied, message = service:ApplyConfigurationSnapshot('raid', received, current, true)
+            assert.is_nil(applied)
+            assert.matches(date == 19 and 'older than the local copy' or 'newer list', message)
+        end
+        assert.same({[6] = '7-00000008'}, lists.armor.players)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+
+        local received = ChangeSnapshot(current, function(content)
+            content.lists.armor.players[6] = '7-00000009'
+            content.lists.armor.revision, content.lists.armor.modifiedAt = 21, 21
+        end)
+        assert(service:ApplyConfigurationSnapshot('raid', received, current, true))
+        assert.same({[6] = '7-00000009'}, lists.armor.players)
+        assert.equals(1, #service:GetCheckpoints('raid'))
+    end)
+
+    it('keeps a local copy when each side has a newer change', function()
+        configs.raid.modifiedAt, lists.armor.modifiedAt = 10, 20
+        local current = assert(service:CaptureConfigurationSnapshot('raid'))
+        local received = ChangeSnapshot(current, function(content)
+            content.configuration.name, content.configuration.modifiedAt = 'Renamed raid', 11
+            content.lists.armor.players[6], content.lists.armor.modifiedAt = '7-00000009', 19
+        end)
+        local applied, message = service:ApplyConfigurationSnapshot('raid', received, current, true)
+        assert.is_nil(applied)
+        assert.matches('Both copies have newer changes', message)
+        assert.equals('Original raid', configs.raid.name)
+        assert.same({[6] = '7-00000008'}, lists.armor.players)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+
+    it('uses the date the set of lists changed to order additions and deletions', function()
+        for _, date in ipairs({8, 9, false, 10}) do
+            local received = ChangeSnapshot(base, function(content)
+                content.configuration.modifiedAt = 50
+                content.configuration.listSetModifiedAt = date or nil
+                content.lists.retired = nil
+                content.lists.weapons = {name = 'Weapons', configId = 'raid'}
+                content.listIds = {'armor', 'weapons'}
+            end)
+            local applied, message = service:ApplyConfigurationSnapshot('raid', received, base, true)
+            if date == 10 then
+                assert.is_true(applied)
+                assert.is_nil(lists.retired)
+                assert.equals('Weapons', lists.weapons.name)
+            else
+                assert.is_nil(applied)
+                assert.matches(date == 8 and 'older than the local copy' or 'newer set of lists', message)
+                assert.is_not_nil(lists.retired)
+                assert.is_nil(lists.weapons)
+            end
+        end
+        assert.equals(1, #service:GetCheckpoints('raid'))
+    end)
+
+    it('keeps a list whose last edit is as recent as a competing deletion', function()
+        lists.retired.modifiedAt = 20
+        local current = assert(service:CaptureConfigurationSnapshot('raid'))
+        local received = ChangeSnapshot(current, function(content)
+            content.configuration.listSetModifiedAt = 20
+            content.lists.retired = nil
+            content.listIds = {'armor'}
+        end)
+        local applied, message = service:ApplyConfigurationSnapshot('raid', received, current, true)
+        assert.is_nil(applied)
+        assert.matches('was edited at or after', message)
+        assert.is_not_nil(lists.retired)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+
     it("keeps recovery and publisher state local when capturing and applying snapshots", function()
         assert(service:CreateCheckpoint('raid'))
         local configurationState = service:GetConfigurationState('raid')
