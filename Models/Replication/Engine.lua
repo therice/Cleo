@@ -59,7 +59,20 @@ local function CompleteGuildPull(self, pull, applied, result, current)
         self.discovery = nil
         AddOn:CancelTimer(pull.discovery.timer)
     end
+    if applied and not pull.automatic then
+        pull.service:SetAutomaticPullPaused(pull.configId, pull.replacementGuid ~= nil)
+    end
+    if applied and not current then AddOn:ListsModule():Refresh() end
     pull.onResult(applied, result, current)
+end
+
+local function IsGuildPullCurrent(self, pull)
+    if self.guildPull ~= pull then return false end
+    if pull.pause ~= pull.service:GetAutomaticPullPause(pull.configId) then
+        CompleteGuildPull(self, pull, nil, 'The configuration was restored while the guild pull was pending')
+        return false
+    end
+    return true
 end
 
 local function CancelAutomaticPull(self)
@@ -120,7 +133,8 @@ function Replication:GetStatus(configId)
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
     local pull = self.guildPull
-    return {guildPull = pull and pull.configId == configId and pull.guild == guild and pull.service == service}
+    return {guildPull = pull and pull.configId == configId and pull.guild == guild and pull.service == service
+        and pull.pause == service:GetAutomaticPullPause(configId)}
 end
 
 local function ValidEnvelope(payload)
@@ -199,7 +213,7 @@ local function StartSnapshotRequests(self, pull)
 end
 
 local function RequestGuildCopies(self, pull, peers, reason)
-    if self.guildPull ~= pull then return end
+    if not IsGuildPullCurrent(self, pull) then return end
     if not peers then return CompleteGuildPull(self, pull, nil, reason) end
     local sources = {}
     for guid, peer in pairs(peers) do
@@ -229,14 +243,16 @@ local function StartGuildPull(self, configId, onResult, automatic, guildmate)
         if not member or member.guid == AddOn.player.guid then return nil, 'Choose another player on the guild roster' end
     end
     if not automatic then CancelAutomaticPull(self) end
-    if self.guildPull then return nil, 'A guild pull is already in progress' end
+    if self.guildPull and IsGuildPullCurrent(self, self.guildPull) then return nil, 'A guild pull is already in progress' end
+    local pause = service:GetAutomaticPullPause(configId)
+    if automatic and pause then return nil, 'Automatic guild pulls are paused for this configuration' end
     if AddOn:ListsModule():HasUnsavedEdits() then return nil, UnsavedEdits end
     local base, message = service:CaptureConfigurationSnapshot(configId)
     if not base then return nil, message end
 
     local pull = {
         guild = guild, service = service, configId = configId, base = base, cid = Util.UUID.UUID(),
-        onResult = onResult, automatic = automatic,
+        onResult = onResult, automatic = automatic, pause = pause,
     }
     self.guildPull = pull
     if member then
@@ -270,10 +286,11 @@ end
 function Replication:CheckNextGuildConfiguration()
     if not AddOn:ReplicationModeEnabled() then return end
     local guild, service = ExchangeContext(self)
-    if not guild or self.discovery or self.guildPull then return end
+    if not guild or (self.guildPull and IsGuildPullCurrent(self, self.guildPull)) or self.discovery then return end
     local first, nextId, previous = nil, nil, self.lastAutomaticConfigId
     for id, config in pairs(service.Configuration.db) do
-        if ValidConfigId(id) and type(config) == 'table' and Util.Strings.IsSet(config.name) then
+        if ValidConfigId(id) and type(config) == 'table' and Util.Strings.IsSet(config.name)
+            and not service:GetAutomaticPullPause(id) then
             if not first or id < first then first = id end
             if (not previous or id > previous) and (not nextId or id < nextId) then nextId = id end
         end
@@ -313,7 +330,6 @@ end
 local function ApplyGuildCopy(self, pull, snapshot, requireNewer)
     if AddOn:ListsModule():HasUnsavedEdits() then return CompleteGuildPull(self, pull, nil, UnsavedEdits) end
     local applied, result = pull.service:ApplyConfigurationSnapshot(pull.configId, snapshot, pull.base, requireNewer)
-    if applied then AddOn:ListsModule():Refresh() end
     CompleteGuildPull(self, pull, applied, result)
 end
 
@@ -324,6 +340,7 @@ function Replication:OnSnapshot(sender, reply)
     local pull = self.guildPull
     if not pull or not pull.expires or guild ~= pull.guild or service ~= pull.service or reply.cid ~= pull.cid
         or reply.configId ~= pull.configId or GetTime() >= pull.expires then return end
+    if not IsGuildPullCurrent(self, pull) then return end
     local member = GuildMember(sender)
     if not member then return end
     if pull.replacementGuid then

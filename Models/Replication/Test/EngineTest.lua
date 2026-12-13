@@ -542,11 +542,88 @@ describe('Guild replication protocol', function()
         assert.equals(1, #history)
         assert.matches('Undo checkpoint ' .. history[1].id, messages(), 1, true)
         assert.is_nil(follower.service:GetConfigurationState(configId).publishers)
+        local replacementPause = assert(follower.service:GetAutomaticPullPause(configId))
 
         __WOW_Input('/cleo replication restore raid ' .. history[1].id)
         assert.equals('Local configuration', follower.configs.raid.name)
         assert.equals(20, follower.configs.raid.modifiedAt)
         assert.matches('Restored a checkpoint', messages(), 1, true)
+        assert.matches('Automatic guild pulls are paused', messages(), 1, true)
+        assert.is_not_equal(replacementPause, follower.service:GetAutomaticPullPause(configId))
+    end)
+
+    it('keeps a restored copy when a background reply arrives and resumes after a successful manual pull', function()
+        local messages = CaptureMessages()
+        local automatic = CaptureAutomaticTimer()
+        local timer = CaptureDiscoveryTimer()
+        follower.configs.raid.modifiedAt, remote.configs.raid.modifiedAt = 10, 20
+        local checkpoint = assert(follower.service:CreateCheckpoint(configId))
+
+        automatic()()
+        local requests = OfferCopies(timer, remote)
+        local oldReply = ServeCopy(remote, requests[1])
+        __WOW_Input('/cleo replication restore raid ' .. checkpoint)
+        local pause = assert(follower.service:GetAutomaticPullPause(configId))
+        Deliver(snapshotCommand, oldReply.payload, remoteName)
+        assert.equals('Local configuration', follower.configs.raid.name)
+        assert.equals(pause, follower.service:GetAutomaticPullPause(configId))
+        assert.equals(2, #follower.service:GetCheckpoints(configId))
+
+        automatic()()
+        assert.equals(1, #transmissions[discoveryRequest])
+        __WOW_Input('/cleo replication status raid')
+        assert.matches('Automatic guild pulls are paused', messages(), 1, true)
+
+        __WOW_Input('/cleo replication pull raid')
+        timer()()
+        assert.equals(pause, follower.service:GetAutomaticPullPause(configId))
+
+        __WOW_Input('/cleo replication pull raid')
+        OfferCopies(timer, remote)
+        Deliver(snapshotCommand, ServeCopy(remote, sent[requestCommand]).payload, remoteName)
+        assert.equals('Remote configuration', follower.configs.raid.name)
+        assert.is_nil(follower.service:GetAutomaticPullPause(configId))
+        assert.matches('Automatic guild pulls resumed', messages(), 1, true)
+    end)
+
+    it('skips a paused configuration after restart and resumes on a manual pull of an identical copy', function()
+        local automatic = CaptureAutomaticTimer()
+        local timer = CaptureDiscoveryTimer()
+        follower.configs['second-raid'] = {name = 'Second raid'}
+        remote.configs.raid.name = follower.configs.raid.name
+        local checkpoint = assert(follower.service:CreateCheckpoint(configId))
+        assert(follower.service:RestoreCheckpoint(configId, checkpoint))
+
+        replication:Stop()
+        follower.service = Service({lists, follower.configs}, {lists, follower.listRows}, follower.localDb)
+        replication:Start()
+        automatic()()
+        assert.equals('second-raid', sent[discoveryRequest].payload.configId)
+        timer()()
+
+        local current
+        assert(replication:PullFromGuild(configId, function(_, _, same) current = same end))
+        local requests = OfferCopies(timer, remote)
+        Deliver(snapshotCommand, ServeCopy(remote, requests[1]).payload, remoteName)
+        assert.is_true(current)
+        assert.is_nil(follower.service:GetAutomaticPullPause(configId))
+        assert.equals(2, #follower.service:GetCheckpoints(configId))
+    end)
+
+    it('cancels an earlier manual pull when the same checkpoint is restored again', function()
+        local timer = CaptureDiscoveryTimer()
+        local checkpoint = assert(follower.service:CreateCheckpoint(configId))
+        assert(follower.service:RestoreCheckpoint(configId, checkpoint))
+        local previousPause = follower.service:GetAutomaticPullPause(configId)
+        local message
+        assert(replication:PullFromGuild(configId, function(_, reason) message = reason end))
+        assert(follower.service:RestoreCheckpoint(configId, checkpoint))
+
+        OfferCopies(timer, remote)
+        assert.is_nil(sent[requestCommand])
+        assert.matches('restored while the guild pull was pending', message)
+        assert.is_not_equal(previousPause, follower.service:GetAutomaticPullPause(configId))
+        assert.equals('Local configuration', follower.configs.raid.name)
     end)
 
     it('requires a valid guildmate, exact protocol, original guild, and matching response', function()

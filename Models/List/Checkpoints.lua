@@ -161,7 +161,9 @@ function Service:RestoreCheckpoint(configId, checkpointId)
     local configuration, lists = LoadCheckpoint(self, configId, checkpointId)
     if not configuration then return nil, lists end
 
-    return ReplaceSavedConfiguration(self, configId, configuration, lists)
+    local restored, result = ReplaceSavedConfiguration(self, configId, configuration, lists)
+    if restored then self:SetAutomaticPullPaused(configId, true) end
+    return restored, result
 end
 
 local ConfigurationFields = {

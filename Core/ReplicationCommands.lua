@@ -34,8 +34,13 @@ local function ShowUsage(self)
     self:Print('Replace uses the saved copy from the named guildmate and checkpoints any existing data.')
 end
 
-local function ShowStatus(self, configId, name)
+local function ShowPause(self, configId)
+    self:Print(format('Automatic guild pulls are paused. Run /cleo replication pull %s to resume.', configId))
+end
+
+local function ShowStatus(self, service, configId, name)
     self:Print(format('Configuration %s (%s)', name, configId))
+    if service:GetAutomaticPullPause(configId) then ShowPause(self, configId) end
     if not self:ReplicationModeEnabled() then
         self:Print('Replication is off. Use /cleo rm to enable it.')
         return
@@ -46,15 +51,18 @@ local function ShowStatus(self, configId, name)
 end
 
 local function RequestSnapshot(self, configId, name, guildmate)
+    local wasPaused = not guildmate and self:ListsModule():GetService():GetAutomaticPullPause(configId)
     local function OnResult(applied, result, current)
         if current then
             self:Print(format('The saved copy of %s is current among guild replies.', name))
         elseif applied then
             self:Print(format('Snapshot received for %s.', name))
             if result then self:Print(format('Undo checkpoint %s', result)) end
+            if guildmate then ShowPause(self, configId) end
         else
             self:PrintWarning(result)
         end
+        if applied and wasPaused then self:Print('Automatic guild pulls resumed for this configuration.') end
     end
     local requested, message
     if guildmate then
@@ -99,7 +107,7 @@ function AddOn:HandleReplicationCommand(action, reference, ...)
     if not configId then return self:PrintWarning(name) end
 
     if action == 'status' then
-        ShowStatus(self, configId, name)
+        ShowStatus(self, service, configId, name)
     elseif action == 'checkpoints' then
         local checkpoints = service:GetCheckpoints(configId)
         if #checkpoints == 0 then return self:Print('No checkpoints for this configuration.') end
@@ -118,6 +126,7 @@ function AddOn:HandleReplicationCommand(action, reference, ...)
         lists:Refresh()
         self:Print(format('Restored a checkpoint for %s.', name))
         if result then self:Print(format('Undo checkpoint %s', result)) end
+        ShowPause(self, configId)
     elseif not self:ReplicationModeEnabled() then
         self:PrintWarning('Replication is off. Use /cleo rm to enable it.')
     elseif action == 'discover' then

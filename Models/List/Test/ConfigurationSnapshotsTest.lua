@@ -254,16 +254,20 @@ describe("Configuration snapshots", function()
     it("keeps checkpoints local when capturing and applying snapshots", function()
         assert(service:CreateCheckpoint('raid'))
         local checkpoint = service:GetCheckpoints('raid')[1].id
+        service:SetAutomaticPullPaused('raid', true)
+        local pause = assert(service:GetAutomaticPullPause('raid'))
 
         local snapshot = assert(service:CaptureConfigurationSnapshot('raid'))
         local ok, payload = AddOn:Deserialize(snapshot.data)
         assert.is_true(ok)
         assert.is_nil(payload.configurationState)
         assert.is_nil(payload.configuration.checkpoints)
+        assert.is_nil(payload.configuration.automaticPullPause)
 
         assert(service:ApplyConfigurationSnapshot('raid', incoming, snapshot))
         assert.equals(2, #service:GetCheckpoints('raid'))
         assert.equals(checkpoint, service:GetCheckpoints('raid')[2].id)
+        assert.equals(pause, service:GetAutomaticPullPause('raid'))
     end)
 
     it("preserves local priority and membership edits made after the base was captured", function()

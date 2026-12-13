@@ -48,6 +48,20 @@ function Service:GetConfigurationState(configId, create)
 	return state
 end
 
+function Service:GetAutomaticPullPause(configId)
+	local state = self:GetConfigurationState(configId)
+	return state and state.automaticPullPause
+end
+
+function Service:SetAutomaticPullPaused(configId, paused)
+	if not self.Configuration.ShouldPersist() then return end
+	local state = self:GetConfigurationState(configId, paused)
+	if state then
+		-- The token changes even if the same checkpoint is restored twice.
+		state.automaticPullPause = paused and Util.UUID.UUID() or nil
+	end
+end
+
 local function ValidListSetTime(value)
 	return type(value) == 'number' and value >= 0 and value < 2^53 and value % 1 == 0
 end
