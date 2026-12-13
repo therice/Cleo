@@ -77,13 +77,15 @@ describe("List checkpoints", function()
         assert.equals('raid', lists.weapons.configId)
     end)
 
-    it("loads legacy checkpoint and publisher state into the owning configuration", function()
+    it("loads legacy checkpoints and preserves stored copies from the publisher prototype", function()
         local checkpoint = assert(service:CreateCheckpoint('raid'))
         local history = localDb.configurationState.raid.checkpoints
-        local publisher = {guid = 'Player-7-00000001', name = 'Mira Birch', generation = 2, sequence = 3}
+        local snapshot = assert(service:CapturePublishableConfigurationSnapshot('raid'))
+        local publisher = {guid = 'Player-7-00000001', publishedSnapshot = snapshot, lastSnapshot = snapshot}
         local saved = {
             checkpoints = {raid = history},
             replication = {Guild = {raid = publisher}},
+            configurationState = {raid = {publishers = {Guild = publisher}}},
         }
         configs.raid, lists.armor, lists.weapons = nil, nil, nil
 
@@ -91,9 +93,8 @@ describe("List checkpoints", function()
         assert.equals(checkpoint, service:GetCheckpoints('raid')[1].id)
         assert.equals(publisher, saved.configurationState.raid.publishers.Guild)
         assert.is_nil(saved.checkpoints)
-        assert.is_nil(saved.replication)
+        assert.equals(publisher, saved.replication.Guild.raid)
         assert(service:RestoreCheckpoint('raid', checkpoint))
-        -- Restoring shared configuration data must preserve the local publisher binding.
         assert.equals(publisher, service:GetConfigurationState('raid').publishers.Guild)
     end)
 

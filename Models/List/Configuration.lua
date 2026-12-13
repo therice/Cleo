@@ -275,18 +275,6 @@ function Configuration:IsAdminOrOwner(p)
 	return self:IsOwner(p) or self:IsAdmin(p)
 end
 
---- Resolve the unique owner from saved permissions without requiring a resolved Player.
-function Configuration:GetOwnerGuid()
-	local owner
-	for guid, permission in pairs(self.permissions) do
-		if permission:Enabled(Configuration.Permissions.Owner) then
-			if owner then return nil end
-			owner = guid
-		end
-	end
-	return owner
-end
-
 function Configuration:GetOwner()
 	local players = self:PlayersWithPermission(Configuration.Permissions.Owner)
 	return #players == 1 and players[1] or nil

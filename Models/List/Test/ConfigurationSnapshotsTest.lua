@@ -26,7 +26,7 @@ describe("Configuration snapshots", function()
         service = Service({listsModule, configs}, {listsModule, lists})
         base = assert(service:CaptureConfigurationSnapshot('raid'))
 
-        local publisher = Service(
+        local remote = Service(
             {listsModule, {raid = {
                 name = 'Updated raid', default = true, revision = 12, modifiedAt = 11, listSetModifiedAt = 13,
                 version = {major = 1, minor = 0, patch = 0},
@@ -41,7 +41,7 @@ describe("Configuration snapshots", function()
                 weapons = {name = 'Weapons', configId = 'raid', equipment = {18832}, players = {}},
             }}
         )
-        incoming = assert(publisher:CaptureConfigurationSnapshot('raid'))
+        incoming = assert(remote:CaptureConfigurationSnapshot('raid'))
     end)
 
     local function ChangeSnapshot(snapshot, change)
@@ -181,6 +181,22 @@ describe("Configuration snapshots", function()
         assert.equals(1, #service:GetCheckpoints('raid'))
     end)
 
+    it('keeps newer local dates for unchanged lists and list membership on an accepted pull', function()
+        configs.raid.modifiedAt = 10
+        lists.armor.modifiedAt, lists.armor.revision = 20, 25
+        local current = assert(service:CaptureConfigurationSnapshot('raid'))
+        local received = ChangeSnapshot(current, function(content)
+            content.configuration.name, content.configuration.modifiedAt = 'Renamed raid', 11
+            content.configuration.listSetModifiedAt = 8
+            content.lists.armor.modifiedAt, content.lists.armor.revision = 5, 5
+        end)
+        assert(service:ApplyConfigurationSnapshot('raid', received, current, true))
+        assert.equals('Renamed raid', configs.raid.name)
+        assert.equals(9, configs.raid.listSetModifiedAt)
+        assert.equals(20, lists.armor.modifiedAt)
+        assert.equals(25, lists.armor.revision)
+    end)
+
     it('keeps a local copy when each side has a newer change', function()
         configs.raid.modifiedAt, lists.armor.modifiedAt = 10, 20
         local current = assert(service:CaptureConfigurationSnapshot('raid'))
@@ -235,22 +251,19 @@ describe("Configuration snapshots", function()
         assert.equals(0, #service:GetCheckpoints('raid'))
     end)
 
-    it("keeps recovery and publisher state local when capturing and applying snapshots", function()
+    it("keeps checkpoints local when capturing and applying snapshots", function()
         assert(service:CreateCheckpoint('raid'))
-        local configurationState = service:GetConfigurationState('raid')
-        local publishers = {Guild = {guid = 'Player-7-00000001', generation = 2, sequence = 3}}
-        configurationState.publishers = publishers
+        local checkpoint = service:GetCheckpoints('raid')[1].id
 
         local snapshot = assert(service:CaptureConfigurationSnapshot('raid'))
         local ok, payload = AddOn:Deserialize(snapshot.data)
         assert.is_true(ok)
         assert.is_nil(payload.configurationState)
-        assert.is_nil(payload.configuration.publishers)
         assert.is_nil(payload.configuration.checkpoints)
 
         assert(service:ApplyConfigurationSnapshot('raid', incoming, snapshot))
-        assert.equals(publishers, service:GetConfigurationState('raid').publishers)
         assert.equals(2, #service:GetCheckpoints('raid'))
+        assert.equals(checkpoint, service:GetCheckpoints('raid')[2].id)
     end)
 
     it("preserves local priority and membership edits made after the base was captured", function()

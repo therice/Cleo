@@ -407,10 +407,6 @@ function ListsDP:OnBroadcastRemoveReceived(payload)
 	end
 end
 
-function ListsDP:GetReplicationPublisher(entity)
-	return Replication():GetPublisher(entity.configId or entity.id)
-end
-
 function ListsDP:OnModeChange(_, _, flag)
 	if flag == C.Modes.Replication then
 		self:OnGroupEvent()

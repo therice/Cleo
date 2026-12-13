@@ -377,7 +377,7 @@ local function CompareCopies(configuration, lists, incoming, keepDates)
     if not configuration then return incoming.configuration and 1 or 0 end
     if not incoming.configuration then return -1 end
 
-    local order, retainedDates = 0, false
+    local order = 0
     local function CompareChange(localTime, incomingTime, description)
         if not NonnegativeInteger(localTime) or not NonnegativeInteger(incomingTime) or localTime == incomingTime then
             return nil, format('Cannot determine which copy has the newer %s', description)
@@ -398,7 +398,6 @@ local function CompareCopies(configuration, lists, incoming, keepDates)
         if keepDates and NonnegativeInteger(localRow.modifiedAt) and localRow.modifiedAt > (incomingRow.modifiedAt or -1) then
             incomingRow.modifiedAt = localRow.modifiedAt
             incomingRow.revision = math.max(incomingRow.revision or 0, localRow.revision or 0, localRow.modifiedAt)
-            retainedDates = true
         end
         return true
     end
@@ -434,10 +433,9 @@ local function CompareCopies(configuration, lists, incoming, keepDates)
         end
     elseif keepDates and NonnegativeInteger(localTime) and localTime > (incomingTime or -1) then
         remote.listSetModifiedAt = localTime
-        retainedDates = true
     end
 
-    return order, nil, retainedDates
+    return order
 end
 
 --- Select a copy only when its contents are equivalent to or newer than every other copy.
@@ -479,7 +477,7 @@ function Service:MatchesConfigurationSnapshot(configId, snapshot)
 end
 
 --- Apply a complete snapshot if local data still matches the state captured before the request.
---- @return boolean? applied, string? undoCheckpointIdOrError, table? actualSnapshot
+--- @return boolean? applied, string? undoCheckpointIdOrError
 function Service:ApplyConfigurationSnapshot(configId, snapshot, base, requireNewer)
     if not self.Configuration.ShouldPersist() then return nil, 'List persistence is disabled' end
     if not ValidId(configId) then return nil, 'Invalid configuration ID' end
@@ -496,18 +494,12 @@ function Service:ApplyConfigurationSnapshot(configId, snapshot, base, requireNew
         return nil, 'Local configuration or lists changed after the snapshot request'
     end
 
-    local actualSnapshot
     if requireNewer then
-        local order, comparisonError, retainedDates = CompareCopies(configuration, lists, incoming, true)
+        local order, comparisonError = CompareCopies(configuration, lists, incoming, true)
         if not order then return nil, comparisonError end
         if order < 0 then return nil, 'The received copy is older than the local copy' end
-        if order == 0 then return true, nil, base end
-        if retainedDates then
-            actualSnapshot = Encode(incoming)
-            if not actualSnapshot then return nil, 'Could not serialize the updated configuration snapshot' end
-        end
+        if order == 0 then return true end
     end
 
-    local applied, result = ReplaceSavedConfiguration(self, configId, incoming.configuration, incoming.lists)
-    return applied, result, actualSnapshot
+    return ReplaceSavedConfiguration(self, configId, incoming.configuration, incoming.lists)
 end

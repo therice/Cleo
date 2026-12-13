@@ -37,17 +37,6 @@ function Service:initialize(configDb, listDb, localDb)
 		self:ImportCheckpointHistory(localDb.checkpoints)
 		localDb.checkpoints = nil
 	end
-	-- Fold publisher bindings saved by the snapshot prototype into their configuration state.
-	if localDb.replication then
-		for guild, configurations in pairs(localDb.replication) do
-			for configId, publisher in pairs(configurations) do
-				local state = self:GetConfigurationState(configId, true)
-				state.publishers = state.publishers or {}
-				state.publishers[guild] = state.publishers[guild] or publisher
-			end
-		end
-		localDb.replication = nil
-	end
 end
 
 function Service:GetConfigurationState(configId, create)

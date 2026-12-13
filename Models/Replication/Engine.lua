@@ -9,20 +9,18 @@ local Comm = AddOn.RequireOnUse('Core.Comm')
 local Replication = AddOn.Instance('Models.Replication.Engine', function() return {} end)
 
 local Prefix = C.CommPrefixes.Replication
-local ProtocolVersion, RequestLifetime, DiscoveryLifetime = 6, 120, 10
+local ProtocolVersion, RequestLifetime, DiscoveryLifetime = 7, 120, 10
 local AutomaticPullInterval, AutomaticPullJitter = 90, 30
 local UnsavedEdits = 'Save or revert pending edits in Lists before pulling a guild copy'
-local InitialGeneration = 1
 local RequestCommand, SnapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
 local DiscoveryRequest, DiscoveryOffer = C.Commands.ReplicationDiscoveryRequest, C.Commands.ReplicationDiscoveryOffer
 
 function Replication:IsRunning()
-    return self.pending ~= nil
+    return self.subscriptions ~= nil
 end
 
 function Replication:Start()
     if self:IsRunning() then return end
-    self.pending = {}
     self.Send = Comm():GetSender(Prefix)
     self.subscriptions = Comm():BulkSubscribe(Prefix, {
         [DiscoveryRequest] = function(data, sender, _, channel)
@@ -74,7 +72,7 @@ end
 function Replication:Stop()
     if not self:IsRunning() then return end
     AddOn.Unsubscribe(self.subscriptions)
-    self.pending, self.subscriptions = nil, nil
+    self.subscriptions = nil
     if self.automaticTimer then AddOn:CancelTimer(self.automaticTimer) end
     self.automaticTimer, self.lastAutomaticConfigId = nil, nil
     if self.guildPull then CompleteGuildPull(self, self.guildPull, nil, 'Guild pull stopped') end
@@ -92,10 +90,6 @@ end
 
 local function ValidFingerprint(value)
     return type(value) == 'string' and #value == 64 and value:match('^[0-9a-f]+$') ~= nil
-end
-
-local function PositiveInteger(value)
-    return type(value) == 'number' and value > 0 and value < 2^53 and value % 1 == 0
 end
 
 local function GuildMember(name)
@@ -122,190 +116,11 @@ local function ExchangeContext(self)
     end
 end
 
-local function FindPublisher(service, guild, configId)
-    local state = service:GetConfigurationState(configId)
-    return state and state.publishers and state.publishers[guild]
-end
-
-local function BindPublisher(self, service, guild, configId, member, generation)
-    local state = service:GetConfigurationState(configId, true)
-    local publishers = state.publishers or {}
-    local current = publishers[guild]
-    local publisher = {
-        guid = member.guid, name = member.name, generation = generation, sequence = 0,
-        lastSnapshot = current and current.lastSnapshot,
-    }
-    publishers[guild] = publisher
-    state.publishers = publishers
-    self.pending[configId] = nil
-    return publisher
-end
-
-local function FindConfigurationOwner(service, configId)
-    if not service.Configuration.db[configId] then
-        return nil, 'Load a trusted copy or select a publisher by configuration ID'
-    end
-    local config = service.Configuration:Get(configId)
-    local guid = config:GetOwnerGuid()
-    guid = guid and Player.ParseGUID(guid)
-    if not guid or Player.IsPlayerGUID(guid) ~= guid then
-        return nil, 'The configuration lacks a unique owner'
-    end
-
-    local _, member = Util.Tables.FindFn(GuildStorage:GetMembers(), function(entry)
-        return AddOn.CanRead(entry.guid) and entry.guid == guid
-    end)
-    if not member or not AddOn.CanRead(member.name) or not Util.Strings.IsSet(member.name) then
-        return nil, 'The configuration owner is missing from the guild roster'
-    end
-    return member
-end
-
-local function OwnerCandidate(service, guild, configId)
-    if FindPublisher(service, guild, configId) then return nil, 'A publisher is already configured' end
-    local owner, message = FindConfigurationOwner(service, configId)
-    if not owner then return nil, message end
-    return {guild = guild, guid = owner.guid, name = owner.name, configId = configId}
-end
-
---- Propose the local configuration owner for initial approval. Incoming messages never call this path.
-function Replication:GetOwnerCandidate(configId)
-    if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
-    local guild, service = ExchangeContext(self)
-    if not guild then return nil, 'Replication is unavailable' end
-    return OwnerCandidate(service, guild, configId)
-end
-
-function Replication:ApproveOwner(candidate)
-    if type(candidate) ~= 'table' or not ValidConfigId(candidate.configId) then
-        return nil, 'Invalid configuration ID'
-    end
-    local guild, service = ExchangeContext(self)
-    if not guild then return nil, 'Replication is unavailable' end
-    if guild ~= candidate.guild then return nil, 'Your guild changed during publisher approval' end
-
-    local current, message = OwnerCandidate(service, guild, candidate.configId)
-    if not current then return nil, message end
-    if current.guid ~= candidate.guid then
-        return nil, 'The configuration owner changed during publisher approval'
-    end
-
-    BindPublisher(self, service, guild, current.configId, current, InitialGeneration)
-    return true, current.name
-end
-
---- Bind a locally selected publisher. A new generation explicitly supersedes the previous binding.
-function Replication:SetPublisher(configId, name, generation)
-    if not ValidConfigId(configId) or not PositiveInteger(generation) then
-        return nil, 'Invalid configuration ID or publisher generation'
-    end
-
-    local guild, service = ExchangeContext(self)
-    if not guild then return nil, 'Replication is unavailable' end
-    local member = GuildMember(name)
-    if not member then return nil, 'Publisher is missing from the guild roster' end
-
-    local current = FindPublisher(service, guild, configId)
-    if current then
-        if generation == current.generation and current.guid == member.guid then
-            current.name = member.name
-            return true
-        end
-        if generation <= current.generation then
-            return nil, 'A publisher change requires a newer generation'
-        end
-    end
-
-    BindPublisher(self, service, guild, configId, member, generation)
-    return true
-end
-
-function Replication:GetPublisher(configId)
-    local guild, service = ExchangeContext(self)
-    local publisher = guild and FindPublisher(service, guild, configId)
-    return publisher and publisher.name
-end
-
 function Replication:GetStatus(configId)
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
-    local publisher = FindPublisher(service, guild, configId)
-    local pending, pull = self.pending[configId], self.guildPull
-    return {
-        publisher = publisher and publisher.name,
-        generation = publisher and publisher.generation,
-        published = publisher and publisher.guid == AddOn.player.guid and publisher.publishedSnapshot ~= nil,
-        received = publisher and publisher.lastSnapshot ~= nil,
-        pending = pending and pending.publisher == publisher and pending.service == service and pending.expires > GetTime(),
-        guildPull = pull and pull.configId == configId and pull.guild == guild and pull.service == service,
-    }
-end
-
---- Make the current saved copy available to followers until the next successful publication.
-function Replication:PublishSnapshot(configId)
-    if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
-    local guild, service = ExchangeContext(self)
-    if not guild then return nil, 'Replication is unavailable' end
-    local publisher = FindPublisher(service, guild, configId)
-    local owner, reason
-    if not publisher then
-        owner, reason = FindConfigurationOwner(service, configId)
-        if not owner then return nil, reason end
-    end
-    local authority = publisher or owner
-    if authority.guid ~= AddOn.player.guid then
-        return nil, 'Only the configured publisher can publish this configuration'
-    end
-
-    local snapshot, message = service:CapturePublishableConfigurationSnapshot(configId)
-    if not snapshot then return nil, message end
-    publisher = publisher or BindPublisher(self, service, guild, configId, owner, InitialGeneration)
-    publisher.publishedSnapshot = snapshot
-    return true
-end
-
-local function RequestBase(service, configId, publisher, replaceLocal)
-    if replaceLocal == true then return service:CaptureConfigurationSnapshot(configId) end
-
-    local lastSnapshot = publisher.lastSnapshot
-    if lastSnapshot then
-        local matches, message = service:MatchesConfigurationSnapshot(configId, lastSnapshot)
-        if matches then return lastSnapshot end
-        return nil, message or 'Local configuration or lists changed since the last successful pull'
-    end
-
-    if service.Configuration.db[configId] or publisher.sequence > 0 then
-        return nil, 'Local configuration has no replication baseline. Confirm replacement to start syncing.'
-    end
-    return service:CaptureConfigurationSnapshot(configId)
-end
-
---- Fetch a snapshot while preserving local edits. Pass true to replace the current local copy once.
---- The requested replacement still checks for edits made before the reply arrives.
-function Replication:RequestSnapshot(configId, replaceLocal, onResult)
-    if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
-    local guild, service = ExchangeContext(self)
-    if not guild then return nil, 'Replication is unavailable' end
-    local publisher = FindPublisher(service, guild, configId)
-    if not publisher then return nil, 'Approve the configuration owner or select a publisher before pulling' end
-    local member = GuildMember(publisher.name)
-    if not member or member.guid ~= publisher.guid or publisher.guid == AddOn.player.guid then
-        return nil, 'No remote publisher is available for this configuration'
-    end
-
-    local base, message = RequestBase(service, configId, publisher, replaceLocal)
-    if not base then return nil, message end
-    CancelAutomaticPull(self)
-
-    local cid = Util.UUID.UUID()
-    self.pending[configId] = {
-        cid = cid, service = service, publisher = publisher, base = base, expires = GetTime() + RequestLifetime,
-        requireNewer = replaceLocal ~= true, onResult = onResult,
-    }
-    self:Send(member.name, RequestCommand, {
-        version = ProtocolVersion, configId = configId, generation = publisher.generation, cid = cid,
-    })
-    return true
+    local pull = self.guildPull
+    return {guildPull = pull and pull.configId == configId and pull.guild == guild and pull.service == service}
 end
 
 local function ValidEnvelope(payload)
@@ -376,6 +191,13 @@ function Replication:OnDiscoveryOffer(sender, offer)
     end
 end
 
+local function StartSnapshotRequests(self, pull)
+    pull.expires = GetTime() + RequestLifetime
+    pull.timer = AddOn:ScheduleTimer(function()
+        CompleteGuildPull(self, pull, nil, 'Timed out while waiting for guild copies')
+    end, RequestLifetime)
+end
+
 local function RequestGuildCopies(self, pull, peers, reason)
     if self.guildPull ~= pull then return end
     if not peers then return CompleteGuildPull(self, pull, nil, reason) end
@@ -389,10 +211,7 @@ local function RequestGuildCopies(self, pull, peers, reason)
     if not next(sources) then return CompleteGuildPull(self, pull, nil, 'No guildmate offered a saved copy') end
 
     pull.sources, pull.snapshots = sources, {}
-    pull.expires = GetTime() + RequestLifetime
-    pull.timer = AddOn:ScheduleTimer(function()
-        CompleteGuildPull(self, pull, nil, 'Timed out while waiting for guild copies')
-    end, RequestLifetime)
+    StartSnapshotRequests(self, pull)
     for fingerprint, source in pairs(sources) do
         self:Send(source.name, RequestCommand, {
             version = ProtocolVersion, configId = pull.configId, cid = pull.cid, fingerprint = fingerprint,
@@ -400,10 +219,15 @@ local function RequestGuildCopies(self, pull, peers, reason)
     end
 end
 
-function Replication:PullFromGuild(configId, onResult, automatic)
+local function StartGuildPull(self, configId, onResult, automatic, guildmate)
     if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
+    local member
+    if guildmate then
+        member = GuildMember(guildmate)
+        if not member or member.guid == AddOn.player.guid then return nil, 'Choose another player on the guild roster' end
+    end
     if not automatic then CancelAutomaticPull(self) end
     if self.guildPull then return nil, 'A guild pull is already in progress' end
     if AddOn:ListsModule():HasUnsavedEdits() then return nil, UnsavedEdits end
@@ -415,6 +239,13 @@ function Replication:PullFromGuild(configId, onResult, automatic)
         onResult = onResult, automatic = automatic,
     }
     self.guildPull = pull
+    if member then
+        pull.replacementGuid = member.guid
+        StartSnapshotRequests(self, pull)
+        self:Send(member.name, RequestCommand, {version = ProtocolVersion, configId = configId, cid = pull.cid})
+        return true
+    end
+
     local fingerprint = automatic and service:ConfigurationSnapshotFingerprint(configId, base) or nil
     local requested, reason = Discover(self, configId, function(peers, discoveryError)
         RequestGuildCopies(self, pull, peers, discoveryError)
@@ -427,15 +258,19 @@ function Replication:PullFromGuild(configId, onResult, automatic)
     return requested, reason
 end
 
+function Replication:PullFromGuild(configId, onResult, automatic)
+    return StartGuildPull(self, configId, onResult, automatic)
+end
+
+function Replication:ReplaceFromGuildmate(configId, guildmate, onResult)
+    if not Util.Strings.IsSet(guildmate) then return nil, 'Specify the guildmate whose copy you want to use' end
+    return StartGuildPull(self, configId, onResult, false, guildmate)
+end
+
 function Replication:CheckNextGuildConfiguration()
     if not AddOn:ReplicationModeEnabled() then return end
     local guild, service = ExchangeContext(self)
     if not guild or self.discovery or self.guildPull then return end
-    local now = GetTime()
-    for _, pending in pairs(self.pending) do
-        if pending.service == service and pending.expires > now then return end
-    end
-
     local first, nextId, previous = nil, nil, self.lastAutomaticConfigId
     for id, config in pairs(service.Configuration.db) do
         if ValidConfigId(id) and type(config) == 'table' and Util.Strings.IsSet(config.name) then
@@ -457,26 +292,49 @@ function Replication:CheckNextGuildConfiguration()
     if requested then self.lastAutomaticConfigId = configId end
 end
 
-local function ServeGuildCopy(self, service, sender, request)
-    if request.generation ~= nil or not ValidFingerprint(request.fingerprint) then return end
+function Replication:OnSnapshotRequest(sender, request)
+    if not ValidEnvelope(request) then return end
+    local expected = request.fingerprint
+    if expected ~= nil and not ValidFingerprint(expected) then return end
+    local guild, service = ExchangeContext(self)
+    if not guild then return end
+
     local member = GuildMember(sender)
     if not member or member.guid == AddOn.player.guid then return end
-    local snapshot, _, fingerprint = service:CapturePublishableConfigurationSnapshot(request.configId, true)
+    local snapshot, _, fingerprint = service:CapturePublishableConfigurationSnapshot(request.configId, expected ~= nil)
     self:Send({
         target = member.name, command = SnapshotCommand, prio = 'BULK', data = {{
             version = ProtocolVersion, configId = request.configId, cid = request.cid,
-            fingerprint = request.fingerprint, snapshot = request.fingerprint == fingerprint and snapshot or nil,
+            fingerprint = expected, snapshot = expected == fingerprint and snapshot or nil,
         }},
     })
 end
 
-local function ReceiveGuildCopy(self, guild, service, sender, reply)
+local function ApplyGuildCopy(self, pull, snapshot, requireNewer)
+    if AddOn:ListsModule():HasUnsavedEdits() then return CompleteGuildPull(self, pull, nil, UnsavedEdits) end
+    local applied, result = pull.service:ApplyConfigurationSnapshot(pull.configId, snapshot, pull.base, requireNewer)
+    if applied then AddOn:ListsModule():Refresh() end
+    CompleteGuildPull(self, pull, applied, result)
+end
+
+function Replication:OnSnapshot(sender, reply)
+    if not ValidEnvelope(reply) then return end
+    local guild, service = ExchangeContext(self)
+    if not guild then return end
     local pull = self.guildPull
-    if not pull or not pull.sources or guild ~= pull.guild or service ~= pull.service or reply.cid ~= pull.cid
-        or reply.configId ~= pull.configId or GetTime() >= pull.expires or not ValidFingerprint(reply.fingerprint) then return end
+    if not pull or not pull.expires or guild ~= pull.guild or service ~= pull.service or reply.cid ~= pull.cid
+        or reply.configId ~= pull.configId or GetTime() >= pull.expires then return end
+    local member = GuildMember(sender)
+    if not member then return end
+    if pull.replacementGuid then
+        if member.guid ~= pull.replacementGuid or reply.fingerprint ~= nil then return end
+        if reply.snapshot == nil then return CompleteGuildPull(self, pull, nil, 'That guildmate has no valid saved copy') end
+        return ApplyGuildCopy(self, pull, reply.snapshot, false)
+    end
+
+    if not ValidFingerprint(reply.fingerprint) then return end
     local source = pull.sources[reply.fingerprint]
-    local member = source and GuildMember(sender)
-    if not member or member.guid ~= source.guid then return end
+    if not source or member.guid ~= source.guid then return end
     if reply.snapshot == nil then return CompleteGuildPull(self, pull, nil, "A guildmate's offered copy is no longer available") end
     if service:ConfigurationSnapshotFingerprint(pull.configId, reply.snapshot) ~= reply.fingerprint then
         return CompleteGuildPull(self, pull, nil, 'A guildmate returned a copy that did not match their offer')
@@ -496,68 +354,5 @@ local function ReceiveGuildCopy(self, guild, service, sender, reply)
         end
         return CompleteGuildPull(self, pull, true, nil, true)
     end
-    if AddOn:ListsModule():HasUnsavedEdits() then return CompleteGuildPull(self, pull, nil, UnsavedEdits) end
-    local applied, result = service:ApplyConfigurationSnapshot(pull.configId, chosen, pull.base, true)
-    if applied then AddOn:ListsModule():Refresh() end
-    CompleteGuildPull(self, pull, applied, result)
-end
-
-function Replication:OnSnapshotRequest(sender, request)
-    if not ValidEnvelope(request) then return end
-    local guild, service = ExchangeContext(self)
-    if not guild then return end
-    if request.fingerprint ~= nil then return ServeGuildCopy(self, service, sender, request) end
-
-    local configId = request.configId
-    local publisher = FindPublisher(service, guild, configId)
-    if not publisher or publisher.guid ~= AddOn.player.guid or publisher.generation ~= request.generation
-        or not publisher.publishedSnapshot or not service.Configuration.db[configId] then return end
-    local requester = GuildMember(sender)
-    if not requester or requester.guid == publisher.guid then return end
-
-    local sequence = publisher.sequence + 1
-    if not PositiveInteger(sequence) then return end
-    publisher.sequence = sequence
-    self:Send({
-        target = requester.name, command = SnapshotCommand, prio = 'BULK',
-        data = {{
-            version = ProtocolVersion, configId = configId, generation = publisher.generation, cid = request.cid,
-            sequence = sequence, snapshot = publisher.publishedSnapshot,
-        }},
-    })
-end
-
-function Replication:OnSnapshot(sender, reply)
-    if not ValidEnvelope(reply) then return end
-    local guild, service = ExchangeContext(self)
-    if not guild then return end
-    if reply.fingerprint ~= nil then return ReceiveGuildCopy(self, guild, service, sender, reply) end
-    if not PositiveInteger(reply.sequence) then return end
-
-    local configId = reply.configId
-    local pending = self.pending[configId]
-    if not pending or pending.cid ~= reply.cid or pending.service ~= service then return end
-    if GetTime() >= pending.expires then
-        self.pending[configId] = nil
-        return
-    end
-
-    local publisher = FindPublisher(service, guild, configId)
-    if publisher ~= pending.publisher or reply.generation ~= publisher.generation
-        or reply.sequence <= publisher.sequence then return end
-    local member = GuildMember(sender)
-    if not member or member.guid ~= publisher.guid then return end
-
-    self.pending[configId] = nil
-    local applied, result, actualSnapshot = service:ApplyConfigurationSnapshot(configId, reply.snapshot, pending.base, pending.requireNewer)
-    if not applied then
-        Logging:Warn('Guild replication snapshot for %s was rejected (%s)', configId, result)
-        if pending.onResult then pending.onResult(nil, result) end
-        return
-    end
-
-    publisher.sequence = reply.sequence
-    publisher.lastSnapshot = actualSnapshot or {data = reply.snapshot.data, hash = reply.snapshot.hash}
-    AddOn:ListsModule():Refresh()
-    if pending.onResult then pending.onResult(true, result) end
+    ApplyGuildCopy(self, pull, chosen, true)
 end

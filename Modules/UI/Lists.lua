@@ -2106,10 +2106,6 @@ function Lists:UpdateMoreInfo(tab, entity)
 		tip:AddDoubleLine(L["revision"], entity.revision, 0.90, 0.80, 0.50, 1,1,1)
 		tip:AddDoubleLine(L["modified"], FullDf:format(entity:GetModifiedAt()), 0.90, 0.80, 0.50, 1,1,1)
 
-		local publisher = ListsDp:GetReplicationPublisher(entity)
-		local c = publisher and UIUtil.GetPlayerClassColor(publisher) or C.Colors.Aluminum
-		tip:AddDoubleLine(L["authority"], publisher and AddOn.Ambiguate(publisher) or "N/A", 0.90, 0.80, 0.50, c.r, c.g, c.b)
-
 		tip:Show()
 		tip:SetAnchorType("ANCHOR_RIGHT", 0, -tip:GetHeight())
 	else
