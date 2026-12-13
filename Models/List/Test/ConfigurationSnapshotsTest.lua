@@ -1,0 +1,158 @@
+local AddOn, Service, listsModule, sha256
+
+describe("Configuration snapshots", function()
+    setup(function()
+        local name
+        name, AddOn = loadfile("Test/TestSetup.lua")(true, "Models_List_Snapshots")
+        AddOnLoaded(name, true)
+        Service = AddOn.Package('Models.List').Service
+        listsModule = AddOn:ListsModule()
+        sha256 = AddOn:GetLibrary('SHA').sha256
+    end)
+
+    teardown(function() After() end)
+
+    local service, configs, lists, base, incoming
+    before_each(function()
+        configs = {
+            raid = {name = 'Original raid', default = true, revision = 10},
+            other = {name = 'Unrelated configuration'},
+        }
+        lists = {
+            armor = {name = 'Armor', configId = 'raid', players = {[6] = '7-00000008'}, revision = 10},
+            retired = {name = 'Retired', configId = 'raid', players = {}},
+            unrelated = {name = 'Unrelated list', configId = 'other', players = {}},
+        }
+        service = Service({listsModule, configs}, {listsModule, lists})
+        base = assert(service:CaptureConfigurationSnapshot('raid'))
+
+        local publisher = Service(
+            {listsModule, {raid = {
+                name = 'Updated raid', default = true, revision = 12, modifiedAt = 11,
+                version = {major = 1, minor = 0, patch = 0},
+                permissions = {['Player-7-00000001'] = {bitfield = 3}},
+                alts = {['7-00000001'] = {'7-00000002'}},
+            }}},
+            {listsModule, {
+                armor = {
+                    name = 'Armor', configId = 'raid', equipment = {'INVTYPE_HEAD'},
+                    players = {[1] = '7-00000001', [4] = '7-00000008'},
+                },
+                weapons = {name = 'Weapons', configId = 'raid', equipment = {18832}, players = {}},
+            }}
+        )
+        incoming = assert(publisher:CaptureConfigurationSnapshot('raid'))
+    end)
+
+    local function ChangeSnapshot(snapshot, change)
+        local ok, content = AddOn:Deserialize(snapshot.data)
+        assert.is_true(ok)
+        change(content)
+        local data = AddOn:Serialize(content)
+        return {data = data, hash = sha256(data)}
+    end
+
+    it("replaces the complete configuration and restores the exact pre-apply rows", function()
+        -- Lookups before the reply arrives should leave the captured base equivalent.
+        assert(service.Configuration:Get('raid'))
+        assert(service.List:Get('armor'))
+        local previousConfiguration, previousArmor, previousOther = configs.raid, lists.armor, lists.unrelated
+
+        local applied, undo = service:ApplyConfigurationSnapshot('raid', incoming, base)
+        assert.is_true(applied)
+        assert.is_string(undo)
+        assert.equals('Updated raid', configs.raid.name)
+        assert.equals(11, configs.raid.modifiedAt)
+        assert.equals(3, configs.raid.permissions['Player-7-00000001'].bitfield)
+        assert.same({'7-00000002'}, configs.raid.alts['7-00000001'])
+        assert.same({[1] = '7-00000001', [4] = '7-00000008'}, lists.armor.players)
+        assert.same({18832}, lists.weapons.equipment)
+        assert.is_nil(lists.retired)
+        assert.equals(previousOther, lists.unrelated)
+
+        assert(service:RestoreCheckpoint('raid', undo))
+        assert.same(previousConfiguration, configs.raid)
+        assert.same(previousArmor, lists.armor)
+        assert.equals('Retired', lists.retired.name)
+        assert.is_nil(lists.weapons)
+    end)
+
+    it("initializes a missing configuration from a complete snapshot", function()
+        configs.raid, lists.armor, lists.retired = nil, nil, nil
+        local emptyBase = assert(service:CaptureConfigurationSnapshot('raid'))
+        local applied, undo = service:ApplyConfigurationSnapshot('raid', incoming, emptyBase)
+        assert.is_true(applied)
+        assert.is_nil(undo)
+        assert.equals('Updated raid', configs.raid.name)
+        assert.equals('Weapons', lists.weapons.name)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+
+    it("treats duplicate delivery as a successful no-op", function()
+        assert(service:ApplyConfigurationSnapshot('raid', incoming, base))
+        local savedArmor = lists.armor
+        local applied, undo = service:ApplyConfigurationSnapshot('raid', incoming, base)
+        assert.is_true(applied)
+        assert.is_nil(undo)
+        assert.equals(savedArmor, lists.armor)
+        assert.equals(1, #service:GetCheckpoints('raid'))
+    end)
+
+    it("preserves local priority and membership edits made after the base was captured", function()
+        lists.armor.players[6] = '7-00000009'
+        lists.new = {name = 'New local list', configId = 'raid', players = {}}
+        local applied, message = service:ApplyConfigurationSnapshot('raid', incoming, base)
+        assert.is_nil(applied)
+        assert.matches('changed after', message)
+        assert.equals('Original raid', configs.raid.name)
+        assert.equals('7-00000009', lists.armor.players[6])
+        assert.equals('New local list', lists.new.name)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+
+    it("rejects a missing list even if the damaged snapshot has a valid checksum", function()
+        local incomplete = ChangeSnapshot(incoming, function(content) content.lists.weapons = nil end)
+        local applied, message = service:ApplyConfigurationSnapshot('raid', incomplete, base)
+        assert.is_nil(applied)
+        assert.matches('manifest', message)
+        assert.equals('Original raid', configs.raid.name)
+        assert.equals('Retired', lists.retired.name)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+
+    it("rejects malformed priority data before saving anything", function()
+        local invalid = ChangeSnapshot(incoming, function(content)
+            content.lists.armor.players[0] = '7-00000001'
+        end)
+        local applied, message = service:ApplyConfigurationSnapshot('raid', invalid, base)
+        assert.is_nil(applied)
+        assert.matches('Invalid list', message)
+        assert.same({[6] = '7-00000008'}, lists.armor.players)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+
+    it("rejects a snapshot that would replace another configuration's list ID", function()
+        local collision = ChangeSnapshot(incoming, function(content)
+            content.lists.unrelated = {configId = 'raid', name = 'Collision'}
+            table.insert(content.listIds, 'unrelated')
+        end)
+        local applied, message = service:ApplyConfigurationSnapshot('raid', collision, base)
+        assert.is_nil(applied)
+        assert.matches('already in use', message)
+        assert.equals('other', lists.unrelated.configId)
+        assert.equals('Original raid', configs.raid.name)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+
+    it("keeps the current rows if creating the recovery checkpoint fails", function()
+        local serialize = stub(AddOn, 'Serialize', function() error('checkpoint write failure') end)
+        finally(function() serialize:revert() end)
+        local applied, message = service:ApplyConfigurationSnapshot('raid', incoming, base)
+        assert.is_nil(applied)
+        assert.matches('serialize configuration checkpoint', message)
+        assert.equals('Original raid', configs.raid.name)
+        assert.equals('Retired', lists.retired.name)
+        assert.is_nil(lists.weapons)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+end)
