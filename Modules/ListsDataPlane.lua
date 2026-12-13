@@ -45,6 +45,7 @@ function ListsDP:OnDisable()
 	self:UnsubscribeFromComms()
 	self:UnregisterMessage(C.Messages.ModeChanged)
 	self:UnregisterEvent("GROUP_ROSTER_UPDATE")
+	self:CancelBroadcastRequest()
 	Replication():Stop()
 end
 
@@ -63,11 +64,11 @@ function ListsDP:SubscribeToComms()
 			Logging:Debug("ConfigResourceResponse from %s", tostring(sender))
 			self:OnResourceResponse(sender, unpack(data))
 		end,
-		[C.Commands.ConfigBroadcast] = function(data, sender)
+		[C.Commands.ConfigBroadcast] = function(data, sender, _, channel)
 			Logging:Debug("ConfigBroadcast from %s", tostring(sender))
 			--don't consume our own broadcast (unless we're in dev mode)
 			if not AddOn.UnitIsUnit(sender, AddOn.player) or AddOn:DevModeEnabled() then
-				self:OnBroadcastReceived(unpack(data))
+				self:OnBroadcastReceived(data[1], sender, channel)
 			end
 		end,
 		[C.Commands.ConfigBroadcastRequest] = function(data, sender)
@@ -212,11 +213,22 @@ function ListsDP:SendResponse(to, ...)
 	end
 end
 
-local function ApplyModifiedAt(resource, modifiedAt)
+local function IsModificationTime(value)
+	return type(value) == 'number' and value >= 0 and value < 2^53 and value % 1 == 0
+end
+
+local function ApplyModifiedAt(resource, modifiedAt, dao)
 	resource.modifiedAt = nil
-	if type(modifiedAt) == 'number' and modifiedAt >= 0 and modifiedAt % 1 == 0
-		and type(resource.revision) == 'number' and modifiedAt <= resource.revision then
+	if IsModificationTime(modifiedAt) and type(resource.revision) == 'number' and modifiedAt <= resource.revision then
 		resource.modifiedAt = modifiedAt
+		return
+	end
+
+	-- Older clients omit the date. Keep ours only if the saved content is identical.
+	local current = dao.db[resource.id]
+	if current and IsModificationTime(current.modifiedAt) and resource:Verify(dao:Get(resource.id)) then
+		resource.modifiedAt = current.modifiedAt
+		resource.revision = math.max(resource.revision or 0, current.modifiedAt)
 	end
 end
 
@@ -257,7 +269,7 @@ function ListsDP:OnResourceResponse(sender, payload)
 
 	self.requestsTemp[payload.cid] = nil
 	if not dao.ShouldPersist() then return end
-	ApplyModifiedAt(resource, response.modifiedAt)
+	ApplyModifiedAt(resource, response.modifiedAt, dao)
 	local service = Lists:GetService()
 	local listSetModifiedAt
 	if pending.type == Configuration.name then
@@ -283,7 +295,8 @@ end
 ---
 --- @param configId string the configuration identifier
 --- @param target string the target channel to which to broadcast
-function ListsDP:Broadcast(configId, target)
+--- @param cid string? the request ID for a directed reply
+function ListsDP:Broadcast(configId, target, cid)
 	Logging:Debug("Broadcast(%s, %s)", tostring(configId), tostring(target))
 
 	if Util.Strings.IsSet(configId) and Util.Strings.IsSet(target) then
@@ -294,6 +307,7 @@ function ListsDP:Broadcast(configId, target)
 			self:Send(target, C.Commands.ConfigBroadcast, {
 				config = config,
 				lists = lists,
+				cid = cid,
 				modifiedAt = {
 					config = config.modifiedAt,
 					lists = Util.Tables.Copy(lists, function(list) return list.modifiedAt end),
@@ -318,74 +332,123 @@ function ListsDP:BroadcastRemove(configId, target)
 	end
 end
 
---- sends a request for a broadcast to the ML (or specified player)
----
---- @param sender string player requesting the broadcast
---- @param configId string the configuration identifier
-function ListsDP:SendBroadcastRequest(to, configId)
+-- Older builds read only the configuration ID and omit the request ID from their reply.
+function ListsDP:SendBroadcastRequest(to, configId, activation)
 	to = to or AddOn.masterLooter
-	Logging:Trace("SendBroadcastRequest(%s, %s)", tostring(to), tostring(configId))
-	if Util.Strings.IsSet(configId) then
-		self:Send(to, C.Commands.ConfigBroadcastRequest, configId)
+	local sender, service = RequestSender(to), Lists:GetService()
+	if not sender or not Util.Strings.IsSet(configId) then return false end
+
+	local pending = self.broadcastRequest
+	if not pending or pending.sender ~= sender or pending.configId ~= configId
+		or pending.service ~= service or pending.activation ~= activation then
+		local base = service:CaptureConfigurationSnapshot(configId)
+		if not base then return false end
+		pending = {
+			sender = sender, configId = configId, activation = activation,
+			service = service, base = base, cid = Util.UUID.UUID(), inRaid = IsInRaid(),
+		}
+		self.broadcastRequest = pending
 	end
+	self:Send(to, C.Commands.ConfigBroadcastRequest, configId, pending.cid)
+	return true
 end
 
---- handles a request for a broadcast to a single player
----
---- @param sender string player requesting the broadcast
---- @param configId string the configuration identifier
-function ListsDP:OnBroadcastRequest(sender, configId)
+function ListsDP:CancelBroadcastRequest()
+	self.broadcastRequest = nil
+end
+
+function ListsDP:OnBroadcastRequest(sender, configId, cid)
 	Logging:Trace("OnBroadcastRequest(%s, %s)", tostring(sender), tostring(configId))
-	self:Broadcast(configId, sender)
+	self:Broadcast(configId, sender, cid)
 end
 
--- todo : if admin or owner make sure we don't overwrite local changes
-function ListsDP:OnBroadcastReceived(payload)
-	Logging:Debug("OnBroadcastReceived()")
-
-	--- @type Models.List.Configuration
-	local config = Configuration:reconstitute(payload.config)
-	if config then
-		local lists = Util.Tables.Map(payload.lists, function(v) return List:reconstitute(v) end)
-		Logging:Debug("OnBroadcastReceived() : config id = %s, list count = %d", tostring(config.id), Util.Tables.Count(lists))
-		local service = Lists:GetService()
-		local modifiedAt = type(payload.modifiedAt) == 'table' and payload.modifiedAt or {}
-		local listModifiedAt = type(modifiedAt.lists) == 'table' and modifiedAt.lists or {}
-		ApplyModifiedAt(config, modifiedAt.config)
-
-		-- add will overwrite any current data (no need to delete in advance)
-		service.Configuration:Add(config, false)
-		Logging:Debug("OnBroadcastReceived() : updated/added config id = %s", tostring(config.id))
-
-		for _, list in pairs(lists) do
-			ApplyModifiedAt(list, listModifiedAt[list.id])
-			service.List:Add(list, false)
-			Logging:Debug("OnBroadcastReceived() : updated/added config id = %s, list id = %s", tostring(config.id), tostring(list.id))
-		end
-
-		-- if the current received config is default, make certain others are toggled to off
-		if config.default then
-			service:EnsureSingleDefaultConfiguration(config)
-		end
-
-		-- check if there were any lists that are no longer present
-		-- could happen if config was originally received with a list that was deleted after
-		local current = service:Lists(config.id)
-		if current then
-			Logging:Debug("OnBroadcastReceived() : current list count (%d)", Util.Tables.Count(current))
-			for _, list in pairs(current) do
-				Logging:Debug("OnBroadcastReceived() : verifying presence of list %s", list.id)
-				if not lists[list.id] then
-					Logging:Debug("OnBroadcastReceived() : removing list %s (absent)", list.id)
-					service.List:Remove(list, false)
-				end
-			end
-		end
-
-		service:SetListSetModifiedAt(config.id, modifiedAt.listSet)
-		Lists:Refresh()
-
+local function MatchesActivation(activation, config, lists)
+	if not activation then return true end
+	if not config:Verify(activation.config) or Util.Tables.Count(lists) ~= Util.Tables.Count(activation.lists) then
+		return false
 	end
+	for _, ref in pairs(activation.lists) do
+		local list = lists[ref.id]
+		if not list or not list:Verify(ref) then return false end
+	end
+	return true
+end
+
+local function ReconstituteBroadcast(payload)
+	local config = Configuration:reconstitute(payload.config)
+	local lists = {}
+	for _, row in pairs(payload.lists) do
+		local list = List:reconstitute(row)
+		if not Util.Strings.IsSet(list.id) or list.configId ~= config.id or lists[list.id] then return end
+		lists[list.id] = list
+	end
+	return config, lists
+end
+
+function ListsDP:OnBroadcastReceived(payload, sender, channel)
+	if type(payload) ~= 'table' or type(payload.config) ~= 'table' or type(payload.lists) ~= 'table' then return end
+	local service, pending = Lists:GetService()
+	if not service.Configuration.ShouldPersist() then return end
+
+	if channel == C.Channels.Whisper then
+		pending = self.broadcastRequest
+		if not pending or pending.sender ~= RequestSender(sender) or pending.configId ~= payload.config.id
+			or pending.service ~= service or (payload.cid ~= nil and payload.cid ~= pending.cid)
+			or (pending.activation and (pending.inRaid ~= IsInRaid() or not AddOn:IsMasterLooter(sender))) then return end
+		if not service:MatchesConfigurationSnapshot(pending.configId, pending.base) or Lists:HasUnsavedEdits() then
+			Logging:Warn("OnBroadcastReceived() : local data changed after requesting %s", pending.configId)
+			return
+		end
+	elseif payload.cid ~= nil then
+		return
+	end
+
+	local ok, config, lists = pcall(ReconstituteBroadcast, payload)
+	if not ok or not config or not Util.Strings.IsSet(config.id) then return end
+	if pending and not MatchesActivation(pending.activation, config, lists) then return end
+
+	local current = service:Lists(config.id) or {}
+	local sameListSet = Util.Tables.Count(current) == Util.Tables.Count(lists)
+	local contentsChanged = pending and not config:Verify(service.Configuration:Get(config.id))
+	for id, list in pairs(lists) do
+		if service.List.db[id] and not current[id] then
+			Logging:Warn("OnBroadcastReceived() : list %s belongs to another configuration", id)
+			return
+		end
+		sameListSet = sameListSet and current[id] ~= nil
+		if pending and not contentsChanged then contentsChanged = not list:Verify(current[id]) end
+	end
+
+	local modifiedAt = type(payload.modifiedAt) == 'table' and payload.modifiedAt or {}
+	local listModifiedAt = type(modifiedAt.lists) == 'table' and modifiedAt.lists or {}
+	local listSetModifiedAt = modifiedAt.listSet
+	if not IsModificationTime(listSetModifiedAt) then
+		listSetModifiedAt = sameListSet and service:GetListSetModifiedAt(config.id) or nil
+	end
+	ApplyModifiedAt(config, modifiedAt.config, service.Configuration)
+	for id, list in pairs(lists) do
+		ApplyModifiedAt(list, listModifiedAt[id], service.List)
+	end
+
+	if pending and service.Configuration.db[config.id] and (contentsChanged or not sameListSet) then
+		local checkpoint, reason = service:CreateCheckpoint(config.id)
+		if not checkpoint then
+			Logging:Warn("OnBroadcastReceived() : %s", tostring(reason))
+			return
+		end
+	end
+
+	if pending then self:CancelBroadcastRequest() end
+	service.Configuration:Add(config, false)
+	for _, list in pairs(lists) do
+		service.List:Add(list, false)
+	end
+	if config.default then service:EnsureSingleDefaultConfiguration(config) end
+	for id, list in pairs(current) do
+		if not lists[id] then service.List:Remove(list, false) end
+	end
+	service:SetListSetModifiedAt(config.id, listSetModifiedAt)
+	Lists:Refresh()
 end
 
 function ListsDP:OnBroadcastRemoveReceived(payload)

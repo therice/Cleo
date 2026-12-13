@@ -81,6 +81,42 @@ describe("Configuration snapshots", function()
         assert.equals(22, service:GetListSetModifiedAt('raid'))
     end)
 
+    it('accepts the first settings, list addition, and equipment edits after sharing a new configuration', function()
+        local now = 100
+        local clock = stub(_G, 'GetServerTime', function() return now end)
+        finally(function() clock:revert() end)
+        local source = Service({listsModule, {}}, {listsModule, {}})
+        local receiver = Service({listsModule, {}}, {listsModule, {}})
+        local config = source.Configuration:Create()
+        source:AddConfiguration(config)
+
+        local function Pull()
+            local baseCopy = assert(receiver:CaptureConfigurationSnapshot(config.id))
+            local sourceCopy = assert(source:CapturePublishableConfigurationSnapshot(config.id))
+            assert(receiver:ApplyConfigurationSnapshot(config.id, sourceCopy, baseCopy, true))
+        end
+
+        Pull()
+        assert.equals(100, receiver.Configuration:Get(config.id).modifiedAt)
+        assert.equals(100, receiver:GetListSetModifiedAt(config.id))
+
+        now = 101
+        config.name = 'Renamed configuration'
+        source.Configuration:Update(config, 'name', false)
+        local list = source.List:Create(config.id)
+        source:AddList(list)
+        Pull()
+        assert.equals(config.name, receiver.Configuration:Get(config.id).name)
+        assert.equals(101, receiver:GetListSetModifiedAt(config.id))
+        assert.equals(101, receiver.List:Get(list.id).modifiedAt)
+
+        now = 102
+        list:AddEquipment('INVTYPE_HEAD')
+        source.List:Update(list, 'equipment', false)
+        Pull()
+        assert.same({'INVTYPE_HEAD'}, receiver.List:Get(list.id).equipment)
+    end)
+
     it("compares snapshot rows independently of manifest order and DAO lookups", function()
         local reordered = ChangeSnapshot(base, function(content)
             content.listIds[1], content.listIds[2] = content.listIds[2], content.listIds[1]

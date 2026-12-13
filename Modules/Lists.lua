@@ -496,6 +496,7 @@ local ActivationState = {
 			self.timer = nil
 		end
 
+		ListsDp:CancelBroadcastRequest()
 		Util.Tables.Wipe(self.requests)
 		self.attempt = 0
 	end,
@@ -570,8 +571,7 @@ local ActivationState = {
 					local requested
 					if needsFullConfiguration and strategy ~= ActivationResourceRequestStrategy.None then
 						Util.Tables.Wipe(self.requests)
-						ListsDp:SendBroadcastRequest(originator, configForActivation.id)
-						requested = true
+						requested = ListsDp:SendBroadcastRequest(originator, configForActivation.id, activation)
 					else
 						requested = submit()
 					end
@@ -595,8 +595,7 @@ local ActivationState = {
 					enqueue = function(...) enqueued = true end
 					submit = function(...)
 						if enqueued then
-							ListsDp:SendBroadcastRequest(originator, configForActivation.id)
-							return true
+							return ListsDp:SendBroadcastRequest(originator, configForActivation.id, activation)
 						end
 
 						return false
@@ -682,6 +681,7 @@ local ActivationState = {
 			end
 		end
 
+		ListsDp:CancelBroadcastRequest()
 		if lists.activeConfig then
 			Logging:Debug("AttemptActivation() : Completed activation of configuration '%s'", tostring(lists.activeConfig.config.name))
 			AddOn:Print(format(L["activated_configuration"], tostring(lists.activeConfig.config.name)))

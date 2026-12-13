@@ -288,7 +288,7 @@ function Lists:LayoutConfigurationTab(tab)
 					-- create and persist new configuration
 					local config = module:GetService().Configuration:Create()
 					tab.configList:Add(config)
-					module:GetService().Configuration:Add(config)
+					module:GetService():AddConfiguration(config)
 					-- select it in the list
 					tab.configList:SetToLast()
 					-- update fields to reflect the selected configuration

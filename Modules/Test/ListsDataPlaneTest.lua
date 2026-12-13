@@ -107,6 +107,49 @@ describe("List resource replies", function()
         assert.equals('Master looter copy', service.List:Get(list.id).name)
     end)
 
+    it('keeps known dates on unchanged legacy updates and clears dates on changed records', function()
+        local config = Configuration('legacy-dates', 'Raid')
+        local list = List(config.id, 'legacy-dates-list', 'Original')
+        config:NewRevision(40)
+        list:NewRevision(50)
+        service:AddConfiguration(config)
+        service.List:Add(list, false)
+        service:SetListSetModifiedAt(config.id, 25)
+
+        local request = RequestResource(List.name, list.id)
+        listsDp:OnResourceResponse(peer, Reply(request, list:toTable()))
+        assert.equals(50, service.List:Get(list.id).modifiedAt)
+
+        listsDp:OnBroadcastReceived({config = config:toTable(), lists = {[list.id] = list:toTable()}})
+        assert.equals(40, service.Configuration:Get(config.id).modifiedAt)
+        assert.equals(50, service.List:Get(list.id).modifiedAt)
+        assert.equals(25, service:GetListSetModifiedAt(config.id))
+
+        local unchanged = assert(service:CaptureConfigurationSnapshot(config.id))
+        local newer = AddOn.Package('Models.List').Service(
+            {AddOn:ListsModule(), {}}, {AddOn:ListsModule(), {}})
+        newer.Configuration:Add(config, false)
+        newer.List:Add(list, false)
+        newer:SetListSetModifiedAt(config.id, 25)
+        list.name = 'Newer authoritative list'
+        local clock = stub(_G, 'GetServerTime', function() return 60 end)
+        finally(function() clock:revert() end)
+        newer.List:Update(list, 'name', false)
+        local snapshot = assert(newer:CapturePublishableConfigurationSnapshot(config.id))
+        assert(service:ApplyConfigurationSnapshot(config.id, snapshot, unchanged, true))
+        assert.equals(list.name, service.List:Get(list.id).name)
+
+        config.name = 'Changed in older client'
+        list.name = 'Changed list in older client'
+        listsDp:OnBroadcastReceived({config = config:toTable(), lists = {[list.id] = list:toTable()}})
+        assert.is_nil(service.Configuration:Get(config.id).modifiedAt)
+        assert.is_nil(service.List:Get(list.id).modifiedAt)
+        assert.equals(25, service:GetListSetModifiedAt(config.id))
+
+        listsDp:OnBroadcastReceived({config = config:toTable(), lists = {}})
+        assert.is_nil(service:GetListSetModifiedAt(config.id))
+    end)
+
     it('preserves the date for the same set of lists and clears it after a partial change to the list set', function()
         local config = Configuration('list-set-config', 'Raid')
         local list = List(config.id, 'list-set-existing', 'Existing list')

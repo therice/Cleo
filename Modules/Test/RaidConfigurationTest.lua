@@ -36,7 +36,9 @@ describe('Raid configuration activation', function()
                 assert.equals(AddOn.masterLooter:GetName(), to)
                 requests = {...}
             end),
-            stub(dataPlane, 'SendBroadcastRequest', function(_, to, id) broadcast = {to, id} end),
+            stub(dataPlane, 'Send', function(_, to, command, id, cid)
+                if command == C.Commands.ConfigBroadcastRequest then broadcast = {to = to, id = id, cid = cid} end
+            end),
         }
         requests, retry, broadcast = {}, nil, nil
         config = Config(configId, 'Friday Raid')
@@ -48,6 +50,7 @@ describe('Raid configuration activation', function()
     end)
 
     after_each(function()
+        dataPlane:CancelBroadcastRequest()
         lists.listsService, lists.activeConfig, AddOn.masterLooter = originalService, originalActive, originalMaster
         for _, mock in ipairs(stubs) do mock:revert() end
     end)
@@ -55,6 +58,26 @@ describe('Raid configuration activation', function()
     local function Deliver(sender)
         local message = comm:PrepareForSend(C.Commands.ActivateConfig, activation)
         comm:ReceiveComm(C.CommPrefixes.Main, message, C.Channels.Raid, sender)
+    end
+
+    local function DeliverFullCopy(cid, sender)
+        local message = comm:PrepareForSend(C.Commands.ConfigBroadcast, {
+            config = config:toTable(),
+            lists = {[weaponsId] = weapons:toTable(), [armorId] = armor:toTable()},
+            cid = cid,
+            modifiedAt = activation.listSetModifiedAt and {listSet = activation.listSetModifiedAt},
+        })
+        comm:ReceiveComm(C.CommPrefixes.Lists, message, C.Channels.Whisper, sender or masterName)
+    end
+
+    local function PrepareExtraList()
+        service.Configuration:Add(config, false)
+        service.List:Add(weapons, false)
+        service.List:Add(armor, false)
+        local extra = List(configId, 'extra', 'Extra list')
+        service.List:Add(extra, false)
+        service:SetListSetModifiedAt(configId, 5)
+        return extra
     end
 
     local function AssertMatchesAnnouncement()
@@ -94,27 +117,98 @@ describe('Raid configuration activation', function()
         assert.equals(11, service:GetListSetModifiedAt(configId))
     end)
 
-    it('asks for the full configuration when the local list set has an extra list', function()
-        service.Configuration:Add(config, false)
-        service.List:Add(weapons, false)
-        service.List:Add(armor, false)
-        local extra = List(configId, 'extra', 'Extra list')
-        service.List:Add(extra, false)
-        service:SetListSetModifiedAt(configId, 5)
+    it('checkpoints an extra local list before applying a matching full raid reply', function()
+        local extra = PrepareExtraList()
         activation.listSetModifiedAt = 12
 
         Deliver(masterName)
-        assert.same({masterName, configId}, broadcast)
+        assert.equals(masterName, broadcast.to)
+        assert.equals(configId, broadcast.id)
+        assert.is_string(broadcast.cid)
         assert.equals(5, service:GetListSetModifiedAt(configId))
-        dataPlane:OnBroadcastReceived({
-            config = config:toTable(),
-            lists = {[weaponsId] = weapons:toTable(), [armorId] = armor:toTable()},
-            modifiedAt = {listSet = 12},
-        })
+
+        DeliverFullCopy('old-request')
+        DeliverFullCopy(broadcast.cid, 'Another Master')
+        assert.is_not_nil(service.List:Get(extra.id))
+        assert.equals(0, #service:GetCheckpoints(configId))
+
+        local checkpoint = stub(service, 'CreateCheckpoint', function() return nil, 'Checkpoint failed' end)
+        finally(function() checkpoint:revert() end)
+        DeliverFullCopy(broadcast.cid)
+        assert.is_not_nil(service.List:Get(extra.id))
+        checkpoint:revert()
+
+        DeliverFullCopy(broadcast.cid)
         assert.is_nil(service.List:Get(extra.id))
         assert.equals(12, service:GetListSetModifiedAt(configId))
         retry()
         AssertMatchesAnnouncement()
+
+        local checkpoints = service:GetCheckpoints(configId)
+        assert.equals(1, #checkpoints)
+        assert(service:RestoreCheckpoint(configId, checkpoints[1].id))
+        assert.equals(extra.name, service.List:Get(extra.id).name)
+        assert.equals(5, service:GetListSetModifiedAt(configId))
+    end)
+
+    it('checks a legacy full reply against the advertised configuration and list hashes', function()
+        local extra = PrepareExtraList()
+        Deliver(masterName)
+        assert.is_not_nil(broadcast)
+
+        armor.name = 'Earlier raid copy'
+        DeliverFullCopy()
+        assert.is_not_nil(service.List:Get(extra.id))
+        assert.equals(0, #service:GetCheckpoints(configId))
+
+        armor.name = 'Armor'
+        DeliverFullCopy()
+        assert.is_nil(service.List:Get(extra.id))
+        assert.equals(1, #service:GetCheckpoints(configId))
+    end)
+
+    it('preserves edits made while waiting for a full raid reply across retries', function()
+        local extra = PrepareExtraList()
+        Deliver(masterName)
+        local requestId = broadcast.cid
+        local list = service.List:Get(weaponsId)
+        list.name = 'Local edit'
+        service.List:Update(list, 'name', false)
+
+        DeliverFullCopy(requestId)
+        retry()
+        assert.equals(requestId, broadcast.cid)
+        DeliverFullCopy(requestId)
+        assert.equals('Local edit', service.List:Get(weaponsId).name)
+        assert.is_not_nil(service.List:Get(extra.id))
+        assert.equals(0, #service:GetCheckpoints(configId))
+    end)
+
+    it('ignores current and legacy full raid replies after leaving the group', function()
+        local extra = PrepareExtraList()
+        local inRaid = true
+        local raid = stub(_G, 'IsInRaid', function() return inRaid end)
+        local group = stub(_G, 'IsInGroup', function() return inRaid end)
+        finally(function()
+            raid:revert()
+            group:revert()
+        end)
+
+        assert.is_false(AddOn:ReplicationModeEnabled())
+        Deliver(masterName)
+        local requestId = broadcast.cid
+        inRaid = false
+        WoWAPI_FireEvent('GROUP_LEFT')
+        assert.is_false(lists:HasActiveConfiguration())
+
+        local list = service.List:Get(weaponsId)
+        list.name = 'Edited after leaving'
+        service.List:Update(list, 'name', false)
+        DeliverFullCopy(requestId)
+        DeliverFullCopy()
+        assert.equals('Edited after leaving', service.List:Get(weaponsId).name)
+        assert.is_not_nil(service.List:Get(extra.id))
+        assert.equals(0, #service:GetCheckpoints(configId))
     end)
 
     it('keeps a known date when an older master looter advertises matching lists', function()

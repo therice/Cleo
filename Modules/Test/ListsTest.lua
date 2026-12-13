@@ -479,18 +479,18 @@ describe("Lists", function()
 			local _OnBroadcastRequest, _OnBroadcastReceived = listsDp.OnBroadcastRequest, listsDp.OnBroadcastReceived
 			local requestCount, receivedCount = 0, 0
 
-			listsDp.OnBroadcastReceived =  function(self, payload)
+			listsDp.OnBroadcastReceived =  function(self, payload, ...)
 				receivedCount = receivedCount + 1
 				assert.is_nil(payload.config.modifiedAt)
 				assert.is_nil(payload.lists[list.id].modifiedAt)
 				assert.equals(now - 1, payload.modifiedAt.config)
 				assert.equals(now, payload.modifiedAt.lists[list.id])
-				_OnBroadcastReceived(self, payload)
+				_OnBroadcastReceived(self, payload, ...)
 			end
 
-			listsDp.OnBroadcastRequest = function(self, sender, configId)
+			listsDp.OnBroadcastRequest = function(self, sender, configId, cid)
 				requestCount = requestCount + 1
-				_OnBroadcastRequest(self, sender, configId)
+				_OnBroadcastRequest(self, sender, configId, cid)
 			end
 
 			listsDp:SendBroadcastRequest(AddOn.player, config.id)

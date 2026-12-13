@@ -79,8 +79,16 @@ function Service:SetListSetModifiedAt(configId, modifiedAt)
 	end
 end
 
+function Service:AddConfiguration(config)
+	local isNew = self.Configuration.db[config.id] == nil
+	if isNew then config.modifiedAt = config.modifiedAt or config.revision end
+	self.Configuration:Add(config)
+	if isNew then self:SetListSetModifiedAt(config.id, config.modifiedAt) end
+end
+
 function Service:AddList(list)
 	local isNew = self.List.db[list.id] == nil
+	if isNew then list.modifiedAt = list.modifiedAt or list.revision end
 	self.List:Add(list)
 	if isNew then self:SetListSetModifiedAt(list.configId, GetServerTime()) end
 end

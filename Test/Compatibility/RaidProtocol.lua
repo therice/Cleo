@@ -102,6 +102,27 @@ local function EnterSession(transcript)
     assert.is_true(AddOn:LootModule():IsEnabled())
 end
 
+local function RequestFullConfiguration(transcript)
+    local extraId = 'compat-extra'
+    local extra = AddOn.Package('Models.List').List(configId, extraId, 'Extra local list')
+    service.List:Add(extra, false)
+    local retry
+    if dataPlane.CancelBroadcastRequest then
+        -- Keep the request pending between phases instead of running the retry timer synchronously.
+        local timer = stub(AddOn:ListsModule(), 'ScheduleTimer', function(_, callback)
+            retry = callback
+            return callback
+        end)
+        finally(function() timer:revert() end)
+        Deliver(transcript.activation)
+        timer:revert()
+    else
+        -- This is the fallback used once the old activation retries have run.
+        dataPlane:SendBroadcastRequest(AddOn.masterLooter, configId)
+    end
+    return extraId, assert(sent[C.Commands.ConfigBroadcastRequest]), retry
+end
+
 describe('Mixed-version raid protocol', function()
     setup(function()
         local name
@@ -167,6 +188,8 @@ describe('Mixed-version raid protocol', function()
             transcript.response = assert(sent[commands.Response])
             dataPlane:SendRequest(AddOn.masterLooter, nil, dataPlane:CreateRequest('List', listId))
             transcript.request = assert(sent[commands.ConfigResourceRequest])
+            local _, fullRequest = RequestFullConfiguration(transcript)
+            transcript.fullRequest = fullRequest
             WriteTranscript(transcript)
         elseif phase == 'award' then
             local transcript = ReadTranscript()
@@ -178,6 +201,8 @@ describe('Mixed-version raid protocol', function()
             assert.equals(1, allocation:GetCandidateResponse(1, raiderName).response)
             Deliver(transcript.request)
             transcript.reply = assert(sent[commands.ConfigResourceResponse])
+            Deliver(transcript.fullRequest)
+            transcript.fullReply = assert(sent[commands.ConfigBroadcast])
 
             -- Model a successful game award at the point where Cleo publishes it.
             master:RegisterAndAnnounceAward(allocation:GetItemAward(1, raiderName))
@@ -204,6 +229,15 @@ describe('Mixed-version raid protocol', function()
             assert.is_table(receivedList)
             assert.equals(listId, receivedList.id)
             assert.equals(receivedList:hash(), service.List:Get(listId):hash())
+
+            local extraId, _, retry = RequestFullConfiguration(transcript)
+            Deliver(transcript.fullReply)
+            assert.is_nil(service.List:Get(extraId))
+            if retry then
+                retry()
+                assert.equals(1, #service:GetCheckpoints(configId))
+                assert.is_nil(AddOn:ListsModule():GetActiveConfiguration():GetOriginalList(extraId))
+            end
 
             local ok, command, args = comm:ProcessReceived(transcript.award.message)
             assert.is_true(ok)
