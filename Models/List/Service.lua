@@ -72,6 +72,13 @@ function Service:GetListSetModifiedAt(configId)
 	return ValidListSetTime(modifiedAt) and modifiedAt or nil
 end
 
+-- For an unchanged set of IDs, either copy may have the most recent known date.
+function Service:GetNewestListSetModifiedAt(configId, modifiedAt)
+	local current = self:GetListSetModifiedAt(configId)
+	if ValidListSetTime(modifiedAt) and (not current or modifiedAt > current) then return modifiedAt end
+	return current
+end
+
 function Service:SetListSetModifiedAt(configId, modifiedAt)
 	local config = self.Configuration.db[configId]
 	if config and self.Configuration.ShouldPersist() and (modifiedAt == nil or ValidListSetTime(modifiedAt)) then

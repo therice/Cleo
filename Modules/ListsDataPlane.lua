@@ -45,6 +45,7 @@ function ListsDP:OnDisable()
 	self:UnsubscribeFromComms()
 	self:UnregisterMessage(C.Messages.ModeChanged)
 	self:UnregisterEvent("GROUP_ROSTER_UPDATE")
+	Util.Tables.Wipe(self.requestsTemp)
 	self:CancelBroadcastRequest()
 	Replication():Stop()
 end
@@ -146,7 +147,7 @@ local function RequestSender(target)
 	return name and Util.Utf8.Utf8Lower(name)
 end
 
-local function SendResourceRequest(self, to, callback, request)
+local function SendResourceRequest(self, to, callback, isCurrent, request)
 	local dao = request:IsValid() and ResourceDao(request.type)
 	local sender = RequestSender(to)
 	if not dao or not sender then return end
@@ -159,11 +160,12 @@ local function SendResourceRequest(self, to, callback, request)
 		current = current,
 		revision = current and current.revision,
 		callback = callback,
+		isCurrent = isCurrent,
 	}
 	self:Send(to, C.Commands.ConfigResourceRequest, request)
 end
 
-function ListsDP:SendRequest(to, callback, ...)
+local function SendRequests(self, to, callback, isCurrent, ...)
 	to = to or AddOn.masterLooter
 	callback = callback or Util.Functions.Noop
 
@@ -175,7 +177,24 @@ function ListsDP:SendRequest(to, callback, ...)
 	end
 
 	for _, r in Util.Objects.Each(Util.Tables.Temp(...)) do
-		SendResourceRequest(self, to, callback, r)
+		SendResourceRequest(self, to, callback, isCurrent, r)
+	end
+end
+
+function ListsDP:SendRequest(to, callback, ...)
+	SendRequests(self, to, callback, nil, ...)
+end
+
+function ListsDP:SendActivationRequests(to, isCurrent, ...)
+	SendRequests(self, to, nil, isCurrent, ...)
+end
+
+function ListsDP:CancelActivationRequests()
+	for cid, request in pairs(self.requestsTemp) do
+		if request.isCurrent then self.requestsTemp[cid] = nil end
+	end
+	if self.broadcastRequest and self.broadcastRequest.isCurrent then
+		self:CancelBroadcastRequest()
 	end
 end
 
@@ -221,12 +240,12 @@ local function ApplyModifiedAt(resource, modifiedAt, dao)
 	resource.modifiedAt = nil
 	if IsModificationTime(modifiedAt) and type(resource.revision) == 'number' and modifiedAt <= resource.revision then
 		resource.modifiedAt = modifiedAt
-		return
 	end
 
-	-- Older clients omit the date. Keep ours only if the saved content is identical.
+	-- A matching record can arrive with an older date or with no date from a legacy client.
 	local current = dao.db[resource.id]
-	if current and IsModificationTime(current.modifiedAt) and resource:Verify(dao:Get(resource.id)) then
+	if current and IsModificationTime(current.modifiedAt) and current.modifiedAt > (resource.modifiedAt or -1)
+		and resource:Verify(dao:Get(resource.id)) then
 		resource.modifiedAt = current.modifiedAt
 		resource.revision = math.max(resource.revision or 0, current.modifiedAt)
 	end
@@ -238,6 +257,11 @@ function ListsDP:OnResourceResponse(sender, payload)
 	if not pending or RequestSender(sender) ~= pending.sender
 		or pending.type ~= payload.type or pending.id ~= payload.id then
 		Logging:Warn("OnResourceResponse() : response does not match a request from %s", tostring(sender))
+		return
+	end
+
+	if pending.isCurrent and not pending.isCurrent() then
+		self.requestsTemp[payload.cid] = nil
 		return
 	end
 
@@ -333,19 +357,19 @@ function ListsDP:BroadcastRemove(configId, target)
 end
 
 -- Older builds read only the configuration ID and omit the request ID from their reply.
-function ListsDP:SendBroadcastRequest(to, configId, activation)
+function ListsDP:SendBroadcastRequest(to, configId, activation, isCurrent)
 	to = to or AddOn.masterLooter
 	local sender, service = RequestSender(to), Lists:GetService()
 	if not sender or not Util.Strings.IsSet(configId) then return false end
 
 	local pending = self.broadcastRequest
 	if not pending or pending.sender ~= sender or pending.configId ~= configId
-		or pending.service ~= service or pending.activation ~= activation then
+		or pending.service ~= service or pending.isCurrent ~= isCurrent then
 		local base = service:CaptureConfigurationSnapshot(configId)
 		if not base then return false end
 		pending = {
 			sender = sender, configId = configId, activation = activation,
-			service = service, base = base, cid = Util.UUID.UUID(), inRaid = IsInRaid(),
+			service = service, base = base, cid = Util.UUID.UUID(), isCurrent = isCurrent,
 		}
 		self.broadcastRequest = pending
 	end
@@ -394,7 +418,7 @@ function ListsDP:OnBroadcastReceived(payload, sender, channel)
 		pending = self.broadcastRequest
 		if not pending or pending.sender ~= RequestSender(sender) or pending.configId ~= payload.config.id
 			or pending.service ~= service or (payload.cid ~= nil and payload.cid ~= pending.cid)
-			or (pending.activation and (pending.inRaid ~= IsInRaid() or not AddOn:IsMasterLooter(sender))) then return end
+			or (pending.isCurrent and not pending.isCurrent()) then return end
 		if not service:MatchesConfigurationSnapshot(pending.configId, pending.base) or Lists:HasUnsavedEdits() then
 			Logging:Warn("OnBroadcastReceived() : local data changed after requesting %s", pending.configId)
 			return
@@ -422,8 +446,10 @@ function ListsDP:OnBroadcastReceived(payload, sender, channel)
 	local modifiedAt = type(payload.modifiedAt) == 'table' and payload.modifiedAt or {}
 	local listModifiedAt = type(modifiedAt.lists) == 'table' and modifiedAt.lists or {}
 	local listSetModifiedAt = modifiedAt.listSet
-	if not IsModificationTime(listSetModifiedAt) then
-		listSetModifiedAt = sameListSet and service:GetListSetModifiedAt(config.id) or nil
+	if sameListSet then
+		listSetModifiedAt = service:GetNewestListSetModifiedAt(config.id, listSetModifiedAt)
+	elseif not IsModificationTime(listSetModifiedAt) then
+		listSetModifiedAt = nil
 	end
 	ApplyModifiedAt(config, modifiedAt.config, service.Configuration)
 	for id, list in pairs(lists) do

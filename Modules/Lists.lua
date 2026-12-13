@@ -25,6 +25,7 @@ local LootRecord = AddOn.Package('Models.Audit').LootRecord
 local TrafficRecord = AddOn.Package('Models.Audit').TrafficRecord
 --- @type ListsDataPlane
 local ListsDp
+local ActivationState
 
 --- @class Lists
 local Lists = AddOn:NewModule('Lists', "AceEvent-3.0", "AceBucket-3.0", "AceTimer-3.0", "AceHook-3.0")
@@ -88,6 +89,7 @@ end
 
 function Lists:OnDisable()
 	Logging:Debug("OnDisable(%s)", self:GetName())
+	ActivationState:Reset()
 	self:UnregisterCallbacks()
 	self:UnsubscribeFromComms()
 	self:UnregisterMessage(C.Messages.ModeChanged)
@@ -113,7 +115,7 @@ function Lists:SubscribeToComms()
 		[C.Commands.DeactivateConfig] = function(data, sender)
 			Logging:Debug("DeactivateConfig from %s", tostring(sender))
 			-- path for the ML deactivating configuration doesn't flow through communications (messaging)
-			if not AddOn:IsMasterLooter() then
+			if not AddOn:IsMasterLooter() and AddOn:IsMasterLooter(sender) then
 				self:DeactivateConfiguration(unpack(data))
 			end
 		end
@@ -431,6 +433,8 @@ end
 function Lists:DeactivateConfiguration(idOrConfig)
 	local id = Util.Objects.IsInstanceOf(idOrConfig, Configuration) and idOrConfig.id or idOrConfig
 	Logging:Debug("DeactivateConfiguration(%s)", tostring(idOrConfig))
+	local pending = ActivationState.pending
+	if pending and pending.announcement.config.id == id then ActivationState:Reset() end
 	if self:HasActiveConfiguration() then
 		local currentActive = self.activeConfig
 		if Util.Strings.Equal(id, currentActive.config.id) then
@@ -479,7 +483,7 @@ local MaxActivationAttempts, ActivationResourceRequestStrategy = 4, {
 }
 
 --- @class Lists.ActivationState
-local ActivationState = {
+ActivationState = {
 	timer    = nil,
 	attempt  = 0,
 	requests = {},
@@ -496,7 +500,8 @@ local ActivationState = {
 			self.timer = nil
 		end
 
-		ListsDp:CancelBroadcastRequest()
+		self.pending = nil
+		ListsDp:CancelActivationRequests()
 		Util.Tables.Wipe(self.requests)
 		self.attempt = 0
 	end,
@@ -536,7 +541,7 @@ local ActivationState = {
 	DispatchRequests = function(self, to)
 		-- we have missing data, request it and reschedule activation
 		if Util.Tables.Count(self.requests) > 0 then
-			ListsDp:SendRequest(to, nil, unpack(self.requests))
+			ListsDp:SendActivationRequests(to, self.pending.isCurrent, unpack(self.requests))
 			Util.Tables.Wipe(self.requests)
 			return true
 		end
@@ -546,9 +551,14 @@ local ActivationState = {
 
 	--- @param self Lists.ActivationState
 	--- @param lists Lists
-	--- @param originator string
-	--- @param activation table
-	AttemptActivation = function(self, lists, originator, activation)
+	--- @param pending table
+	AttemptActivation = function(self, lists, pending)
+		if self.pending ~= pending then return end
+		if not pending.isCurrent() then
+			self:Reset()
+			return
+		end
+		local originator, activation = pending.sender, pending.announcement
 		Logging:Trace("AttemptActivation() : %s originating from %s", function() return Util.Objects.ToString(activation) end, tostring(originator))
 
 		if activation and Util.Tables.Count(activation) >= 1 then
@@ -571,14 +581,14 @@ local ActivationState = {
 					local requested
 					if needsFullConfiguration and strategy ~= ActivationResourceRequestStrategy.None then
 						Util.Tables.Wipe(self.requests)
-						requested = ListsDp:SendBroadcastRequest(originator, configForActivation.id, activation)
+						requested = ListsDp:SendBroadcastRequest(originator, configForActivation.id, activation, pending.isCurrent)
 					else
 						requested = submit()
 					end
 
 					if requested then
 						Logging:Trace("AttemptActivation() : scheduling another activation attempt in %d seconds", delay)
-						self.timer = lists:ScheduleTimer(function()  self:AttemptActivation(lists, originator, activation) end, delay)
+						self.timer = lists:ScheduleTimer(function()  self:AttemptActivation(lists, pending) end, delay)
 						return true
 					end
 
@@ -595,7 +605,7 @@ local ActivationState = {
 					enqueue = function(...) enqueued = true end
 					submit = function(...)
 						if enqueued then
-							return ListsDp:SendBroadcastRequest(originator, configForActivation.id, activation)
+							return ListsDp:SendBroadcastRequest(originator, configForActivation.id, activation, pending.isCurrent)
 						end
 
 						return false
@@ -666,7 +676,9 @@ local ActivationState = {
 									end
 
 									if listsMatch and activation.listSetModifiedAt ~= nil then
-										lists.listsService:SetListSetModifiedAt(activate.id, activation.listSetModifiedAt)
+										local service = lists.listsService
+										local modifiedAt = service:GetNewestListSetModifiedAt(activate.id, activation.listSetModifiedAt)
+										service:SetListSetModifiedAt(activate.id, modifiedAt)
 									end
 								end
 							end
@@ -681,7 +693,7 @@ local ActivationState = {
 			end
 		end
 
-		ListsDp:CancelBroadcastRequest()
+		self:Reset()
 		if lists.activeConfig then
 			Logging:Debug("AttemptActivation() : Completed activation of configuration '%s'", tostring(lists.activeConfig.config.name))
 			AddOn:Print(format(L["activated_configuration"], tostring(lists.activeConfig.config.name)))
@@ -711,15 +723,23 @@ function Lists:OnActivateConfigReceived(sender, activation)
 		return
 	end
 
-	-- reset the state of activation, as this workflow indicates a new/fresh activation operation
+	if type(activation) ~= 'table' or type(activation.config) ~= 'table'
+		or not Util.Strings.IsSet(activation.config.id) or type(activation.lists) ~= 'table' then return end
+
 	ActivationState:Reset()
-	-- attempt to activate the configuration, it manages case where local config/lists are out of sync
-	ActivationState:AttemptActivation(self, sender, activation)
+	local pending = {sender = sender, announcement = activation}
+	local inRaid, inGroup = IsInRaid(), IsInGroup()
+	pending.isCurrent = function()
+		return ActivationState.pending == pending and inRaid == IsInRaid() and inGroup == IsInGroup()
+			and AddOn:IsMasterLooter(sender)
+	end
+	ActivationState.pending = pending
+	ActivationState:AttemptActivation(self, pending)
 end
 
 function Lists:OnGroupLeft()
 	local active = self:GetActiveConfiguration()
-	if (not active and not ActivationState.timer) or IsInGroup() or IsInRaid() or AddOn:TestModeEnabled() then return end
+	if (not active and not ActivationState.pending) or IsInGroup() or IsInRaid() or AddOn:TestModeEnabled() then return end
 
 	ActivationState:Reset()
 	if active then self:DeactivateConfiguration(active.config) end

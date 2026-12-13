@@ -32,12 +32,13 @@ describe('Raid configuration activation', function()
                 retry = callback
                 return callback
             end),
-            stub(dataPlane, 'SendRequest', function(_, to, _, ...)
-                assert.equals(AddOn.masterLooter:GetName(), to)
-                requests = {...}
-            end),
-            stub(dataPlane, 'Send', function(_, to, command, id, cid)
-                if command == C.Commands.ConfigBroadcastRequest then broadcast = {to = to, id = id, cid = cid} end
+            stub(dataPlane, 'Send', function(_, to, command, payload, cid)
+                if command == C.Commands.ConfigResourceRequest then
+                    assert.equals(AddOn.masterLooter:GetName(), to)
+                    requests[#requests + 1] = payload
+                elseif command == C.Commands.ConfigBroadcastRequest then
+                    broadcast = {to = to, id = payload, cid = cid}
+                end
             end),
         }
         requests, retry, broadcast = {}, nil, nil
@@ -50,7 +51,7 @@ describe('Raid configuration activation', function()
     end)
 
     after_each(function()
-        dataPlane:CancelBroadcastRequest()
+        lists:DeactivateConfiguration(config)
         lists.listsService, lists.activeConfig, AddOn.masterLooter = originalService, originalActive, originalMaster
         for _, mock in ipairs(stubs) do mock:revert() end
     end)
@@ -58,6 +59,13 @@ describe('Raid configuration activation', function()
     local function Deliver(sender)
         local message = comm:PrepareForSend(C.Commands.ActivateConfig, activation)
         comm:ReceiveComm(C.CommPrefixes.Main, message, C.Channels.Raid, sender)
+    end
+
+    local function DeliverResourceReply(request, resource)
+        local message = comm:PrepareForSend(C.Commands.ConfigResourceResponse, {
+            cid = request.cid, type = request.type, id = request.id, payload = resource:toTable(),
+        })
+        comm:ReceiveComm(C.CommPrefixes.Lists, message, C.Channels.Whisper, masterName)
     end
 
     local function DeliverFullCopy(cid, sender)
@@ -104,14 +112,15 @@ describe('Raid configuration activation', function()
         assert.equals('Configuration', requests[1].type)
         assert.equals(configId, requests[1].id)
 
-        service.Configuration:Add(config, false)
+        DeliverResourceReply(requests[1], config)
+        requests = {}
         retry()
         assert.equals(1, #requests)
         assert.equals('List', requests[1].type)
         assert.equals(armorId, requests[1].id)
         assert.is_nil(service:GetListSetModifiedAt(configId))
 
-        service.List:Add(armor, false)
+        DeliverResourceReply(requests[1], armor)
         retry()
         AssertMatchesAnnouncement()
         assert.equals(11, service:GetListSetModifiedAt(configId))
@@ -211,6 +220,38 @@ describe('Raid configuration activation', function()
         assert.equals(0, #service:GetCheckpoints(configId))
     end)
 
+    it('ignores a pending full reply and queued retry when the master looter deactivates the configuration', function()
+        local extra = PrepareExtraList()
+        Deliver(masterName)
+        local requestId, queuedRetry = broadcast.cid, assert(retry)
+
+        local deactivate = comm:PrepareForSend(C.Commands.DeactivateConfig, configId)
+        comm:ReceiveComm(C.CommPrefixes.Main, deactivate, C.Channels.Raid, 'Another Master')
+        assert.is_true(lists:HasActiveConfiguration())
+        comm:ReceiveComm(C.CommPrefixes.Main, deactivate, C.Channels.Raid, masterName)
+        assert.is_false(lists:HasActiveConfiguration())
+
+        DeliverFullCopy(requestId)
+        DeliverFullCopy()
+        queuedRetry()
+        assert.is_false(lists:HasActiveConfiguration())
+        assert.is_not_nil(service.List:Get(extra.id))
+        assert.equals(0, #service:GetCheckpoints(configId))
+    end)
+
+    it('ignores a pending individual reply from a former master looter', function()
+        service.Configuration:Add(config, false)
+        service.List:Add(weapons, false)
+        Deliver(masterName)
+        local request, queuedRetry = assert(requests[1]), assert(retry)
+        AddOn.masterLooter = Player('Player-7-00000003', 'New Master', 'WARRIOR')
+
+        DeliverResourceReply(request, armor)
+        queuedRetry()
+        assert.is_nil(service.List:Get(armorId))
+        assert.equals(1, #requests)
+    end)
+
     it('keeps a known date when an older master looter advertises matching lists', function()
         service.Configuration:Add(config, false)
         service.List:Add(weapons, false)
@@ -222,11 +263,40 @@ describe('Raid configuration activation', function()
         assert.equals(5, service:GetListSetModifiedAt(configId))
     end)
 
-    it('clears the local activation and cancels retrying it when the group is left', function()
+    it('keeps a removed list out when a matching raid announcement has an older date', function()
+        service.Configuration:Add(config, false)
+        service.List:Add(armor, false)
+        service:SetListSetModifiedAt(configId, 30)
+        activation.lists = {armor:ToRef()}
+        activation.listSetModifiedAt = 10
+
+        local peer = Service({lists, {}}, {lists, {}})
+        peer.Configuration:Add(config, false)
+        peer.List:Add(armor, false)
+        weapons:NewRevision(20)
+        peer.List:Add(weapons, false)
+        peer:SetListSetModifiedAt(configId, 20)
+        local older = assert(peer:CapturePublishableConfigurationSnapshot(configId))
+
+        Deliver(masterName)
+        assert.equals(30, service:GetListSetModifiedAt(configId))
+        local saved = assert(service:CaptureConfigurationSnapshot(configId))
+        local applied, reason = service:ApplyConfigurationSnapshot(configId, older, saved, true)
+        assert.is_nil(applied)
+        assert.matches('older than the local copy', reason)
+        assert.is_nil(service.List:Get(weaponsId))
+
+        activation.listSetModifiedAt = 40
+        Deliver(masterName)
+        assert.equals(40, service:GetListSetModifiedAt(configId))
+    end)
+
+    it('cancels activation, retries, and individual replies when the group is left', function()
         service.Configuration:Add(config, false)
         service.List:Add(weapons, false)
         Deliver(masterName)
         assert(lists:GetActiveConfiguration())
+        local request = assert(requests[1])
         local timer, cancelled = assert(retry), false
         local cancel = stub(AddOn, 'CancelTimer', function(_, handle)
             if handle == timer then cancelled = true end
@@ -242,6 +312,12 @@ describe('Raid configuration activation', function()
         WoWAPI_FireEvent('GROUP_LEFT')
         assert.is_nil(lists:GetActiveConfiguration())
         assert.is_true(cancelled)
+
+        DeliverResourceReply(request, armor)
+        timer()
+        assert.is_nil(lists:GetActiveConfiguration())
+        assert.is_nil(service.List:Get(armorId))
+        assert.equals(1, #requests)
         assert.equals(config.name, service.Configuration:Get(configId).name)
         assert.equals(weapons.name, service.List:Get(weaponsId).name)
     end)
