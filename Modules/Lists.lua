@@ -717,6 +717,14 @@ function Lists:OnActivateConfigReceived(sender, activation)
 	ActivationState:AttemptActivation(self, sender, activation)
 end
 
+function Lists:OnGroupLeft()
+	local active = self:GetActiveConfiguration()
+	if (not active and not ActivationState.timer) or IsInGroup() or IsInRaid() or AddOn:TestModeEnabled() then return end
+
+	ActivationState:Reset()
+	if active then self:DeactivateConfiguration(active.config) end
+end
+
 --- @param itemAward Models.Item.ItemAward
 function Lists:OnAwardItem(itemAward)
 	Logging:Trace("OnAwardItem() : %s", Util.Objects.ToString(itemAward and itemAward:toTable() or {}))

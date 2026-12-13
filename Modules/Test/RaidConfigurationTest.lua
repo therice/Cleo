@@ -28,7 +28,10 @@ describe('Raid configuration activation', function()
         lists.listsService, lists.activeConfig = service, nil
         AddOn.masterLooter = Player(masterGuid, masterName, 'WARRIOR')
         stubs = {
-            stub(lists, 'ScheduleTimer', function(_, callback) retry = callback end),
+            stub(lists, 'ScheduleTimer', function(_, callback)
+                retry = callback
+                return callback
+            end),
             stub(dataPlane, 'SendRequest', function(_, to, _, ...)
                 assert.equals(AddOn.masterLooter:GetName(), to)
                 requests = {...}
@@ -123,6 +126,30 @@ describe('Raid configuration activation', function()
         Deliver(masterName)
         AssertMatchesAnnouncement()
         assert.equals(5, service:GetListSetModifiedAt(configId))
+    end)
+
+    it('clears the local activation and cancels retrying it when the group is left', function()
+        service.Configuration:Add(config, false)
+        service.List:Add(weapons, false)
+        Deliver(masterName)
+        assert(lists:GetActiveConfiguration())
+        local timer, cancelled = assert(retry), false
+        local cancel = stub(AddOn, 'CancelTimer', function(_, handle)
+            if handle == timer then cancelled = true end
+        end)
+        local group = stub(_G, 'IsInGroup', function() return false end)
+        local raid = stub(_G, 'IsInRaid', function() return false end)
+        finally(function()
+            cancel:revert()
+            group:revert()
+            raid:revert()
+        end)
+
+        WoWAPI_FireEvent('GROUP_LEFT')
+        assert.is_nil(lists:GetActiveConfiguration())
+        assert.is_true(cancelled)
+        assert.equals(config.name, service.Configuration:Get(configId).name)
+        assert.equals(weapons.name, service.List:Get(weaponsId).name)
     end)
 
 end)

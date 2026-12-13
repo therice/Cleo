@@ -1,6 +1,6 @@
 local AddOn, C, guildStorage, replication, lists, listsDp, comm, Service, Player
 local requestCommand, snapshotCommand, discoveryRequest, discoveryOffer
-local protocolVersion = 5
+local protocolVersion = 6
 local guildName, configId, generation = 'Snapshot Guild', 'raid', 7
 local publisherName, followerName, otherName = 'Mira Birch', 'Nell Ward', 'Mira Ash'
 local publisherGuid, followerGuid, otherGuid = 'Player-7-00000001', 'Player-7-00000002', 'Player-7-00000003'
@@ -28,6 +28,7 @@ describe('Guild replication publisher protocol', function()
 
     local active, guild, now, sent, transmissions, publisher, follower, members
     local inParty, inRaid
+    local automaticTimer, automaticDelay
     local oldPlayer, oldGroup, roster, oldMembers, stubs
 
     local function Client(guid, name, configurationName)
@@ -63,6 +64,7 @@ describe('Guild replication publisher protocol', function()
         end
         guild, now, sent, transmissions = guildName, 1, {}, {}
         inParty, inRaid = false, false
+        automaticTimer, automaticDelay = nil, nil
         WoWAPI_SetUnitName('raid1', 'Nell', 'Ward', followerGuid)
         WoWAPI_SetUnitName('raid2', 'Mira', 'Birch', publisherGuid)
         WoWAPI_SetUnitName('party1', 'Mira', 'Birch', publisherGuid)
@@ -76,6 +78,10 @@ describe('Guild replication publisher protocol', function()
             stub(guildStorage, 'GetGuildName', function() return guild end),
             stub(guildStorage, 'IsStateCurrent', function() return true end),
             stub(lists, 'GetService', function() return active.service end),
+            stub(AddOn, 'ScheduleRepeatingTimer', function(_, callback, delay)
+                automaticTimer, automaticDelay = callback, delay
+                return callback
+            end),
             stub(comm.AceComm, 'SendCommMessage', function(_, prefix, message, channel, target, priority)
                 local ok, command, args = comm:ProcessReceived(message)
                 assert.is_true(ok)
@@ -174,6 +180,12 @@ describe('Guild replication publisher protocol', function()
             cancel:revert()
         end)
         return function() return timer end, cancelled
+    end
+
+    local function CaptureAutomaticTimer()
+        assert.is_function(automaticTimer)
+        assert.is_true(automaticDelay >= 90 and automaticDelay <= 120)
+        return function() return automaticTimer end
     end
 
     local function OfferCopies(timer, ...)
@@ -461,6 +473,82 @@ describe('Guild replication publisher protocol', function()
         AssertUnchanged()
     end)
 
+    it('checks a known configuration automatically and suppresses replies for identical copies', function()
+        local messages = CaptureMessages()
+        local automatic = CaptureAutomaticTimer()
+        local timer = CaptureDiscoveryTimer()
+        local matching = Client(otherGuid, otherName, 'Local configuration')
+        follower.configs.raid.modifiedAt, matching.configs.raid.modifiedAt, publisher.configs.raid.modifiedAt = 10, 10, 20
+        assert.is_nil(sent[discoveryRequest])
+
+        automatic()()
+        automatic()()
+        assert.equals(1, #transmissions[discoveryRequest])
+        local request = sent[discoveryRequest].payload
+        assert.equals(configId, request.configId)
+        assert.equals(64, #request.knownFingerprint)
+        UseClient(matching)
+        Deliver(discoveryRequest, request, followerName, nil, C.Channels.Guild)
+        assert.is_nil(sent[discoveryOffer])
+        UseClient(follower)
+
+        local copies = OfferCopies(timer, publisher)
+        assert.equals(1, #copies)
+        Deliver(snapshotCommand, ServeCopy(publisher, copies[1]).payload, publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+        assert.matches('Updated Local configuration from guild replication.', messages(), 1, true)
+    end)
+
+    it('rotates through saved configurations and gives manual pulls priority', function()
+        local automatic = CaptureAutomaticTimer()
+        local timer, cancelled = CaptureDiscoveryTimer()
+        follower.configs['second-raid'] = {name = 'Second raid'}
+
+        automatic()()
+        assert.equals(configId, sent[discoveryRequest].payload.configId)
+        timer()()
+        automatic()()
+        assert.equals('second-raid', sent[discoveryRequest].payload.configId)
+        local background, timeout = sent[discoveryRequest].payload, timer()
+
+        __WOW_Input('/cleo replication pull "Local configuration"')
+        assert.is_true(cancelled[timeout])
+        local manual = sent[discoveryRequest].payload
+        assert.equals(configId, manual.configId)
+        assert.is_not_equal(background.cid, manual.cid)
+        assert.is_nil(manual.knownFingerprint)
+        timeout()
+        automatic()()
+        assert.equals(3, #transmissions[discoveryRequest])
+        AssertUnchanged()
+    end)
+
+    it('pauses background checks in a raid and restarts them after leaving an active configuration', function()
+        local automatic = CaptureAutomaticTimer()
+        local _, cancelled = CaptureDiscoveryTimer()
+        local original = lists.activeConfig
+        finally(function() lists.activeConfig = original end)
+        local oldTimer = automatic()
+
+        inRaid = true
+        WoWAPI_FireEvent('GROUP_ROSTER_UPDATE')
+        assert.is_true(cancelled[oldTimer])
+        oldTimer()
+        assert.is_nil(sent[discoveryRequest])
+        lists.activeConfig = {config = follower.service.Configuration:Get(configId)}
+
+        inRaid = false
+        WoWAPI_FireEvent('GROUP_LEFT')
+        assert.is_nil(lists.activeConfig)
+        assert.is_not_equal(oldTimer, automatic())
+        oldTimer()
+        assert.is_nil(sent[discoveryRequest])
+        automatic()()
+        assert.equals(configId, sent[discoveryRequest].payload.configId)
+        AssertUnchanged()
+    end)
+
     it('pulls a full snapshot through the replication prefix and saves an undo checkpoint', function()
         UseClient(publisher)
         assert(replication:SetPublisher(configId, publisherName, generation))
@@ -494,7 +582,7 @@ describe('Guild replication publisher protocol', function()
         local reply = Reply(1, true)
         Deliver(snapshotCommand, reply, publisherName, C.CommPrefixes.Lists)
         Deliver(snapshotCommand, reply, publisherName, nil, C.Channels.Guild)
-        for _, version in ipairs({false, 1, 2, 3, 4, 6, '5'}) do
+        for _, version in ipairs({false, 1, 2, 3, 4, 5, 7, '6'}) do
             reply.version = version or nil
             Deliver(snapshotCommand, reply, publisherName)
         end

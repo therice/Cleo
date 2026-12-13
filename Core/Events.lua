@@ -81,6 +81,9 @@ end
 -- GroupFormed, GroupJoined, GroupLeft
 function AddOn:GroupEvent(event, ...)
     Logging:Debug("GroupEvent(%s)", event)
+    if event == C.Events.GroupLeft then
+        self:ListsModule():OnGroupLeft()
+    end
     AddOn:ListsDataPlaneModule():OnGroupEvent(...)
 end
 

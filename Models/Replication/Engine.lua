@@ -9,7 +9,8 @@ local Comm = AddOn.RequireOnUse('Core.Comm')
 local Replication = AddOn.Instance('Models.Replication.Engine', function() return {} end)
 
 local Prefix = C.CommPrefixes.Replication
-local ProtocolVersion, RequestLifetime, DiscoveryLifetime = 5, 120, 10
+local ProtocolVersion, RequestLifetime, DiscoveryLifetime = 6, 120, 10
+local AutomaticPullInterval, AutomaticPullJitter = 90, 30
 local UnsavedEdits = 'Save or revert pending edits in Lists before pulling a guild copy'
 local InitialGeneration = 1
 local RequestCommand, SnapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
@@ -45,19 +46,37 @@ function Replication:Start()
             end
         end,
     })
+    local timer
+    timer = AddOn:ScheduleRepeatingTimer(function()
+        if self.automaticTimer == timer then self:CheckNextGuildConfiguration() end
+    end, AutomaticPullInterval + math.random(0, AutomaticPullJitter))
+    self.automaticTimer = timer
 end
 
 local function CompleteGuildPull(self, pull, applied, result, current)
     if self.guildPull ~= pull then return end
     self.guildPull = nil
     if pull.timer then AddOn:CancelTimer(pull.timer) end
+    if pull.discovery and self.discovery == pull.discovery then
+        self.discovery = nil
+        AddOn:CancelTimer(pull.discovery.timer)
+    end
     pull.onResult(applied, result, current)
+end
+
+local function CancelAutomaticPull(self)
+    local pull = self.guildPull
+    if pull and pull.automatic then
+        CompleteGuildPull(self, pull, nil, 'Background guild pull stopped')
+    end
 end
 
 function Replication:Stop()
     if not self:IsRunning() then return end
     AddOn.Unsubscribe(self.subscriptions)
     self.pending, self.subscriptions = nil, nil
+    if self.automaticTimer then AddOn:CancelTimer(self.automaticTimer) end
+    self.automaticTimer, self.lastAutomaticConfigId = nil, nil
     if self.guildPull then CompleteGuildPull(self, self.guildPull, nil, 'Guild pull stopped') end
     local discovery = self.discovery
     if discovery then
@@ -276,6 +295,7 @@ function Replication:RequestSnapshot(configId, replaceLocal, onResult)
 
     local base, message = RequestBase(service, configId, publisher, replaceLocal)
     if not base then return nil, message end
+    CancelAutomaticPull(self)
 
     local cid = Util.UUID.UUID()
     self.pending[configId] = {
@@ -293,8 +313,7 @@ local function ValidEnvelope(payload)
         and type(payload.cid) == 'string' and #payload.cid == 36
 end
 
---- Report responding guildmates and the fingerprints of their copies by player GUID.
-function Replication:Discover(configId, onComplete)
+local function Discover(self, configId, onComplete, knownFingerprint)
     if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
@@ -315,12 +334,21 @@ function Replication:Discover(configId, onComplete)
             discovery.onComplete(nil, 'Guild discovery stopped')
         end
     end, DiscoveryLifetime)
-    self:Send(C.guild, DiscoveryRequest, {version = ProtocolVersion, configId = configId, cid = discovery.cid})
+    self:Send(C.guild, DiscoveryRequest, {
+        version = ProtocolVersion, configId = configId, cid = discovery.cid, knownFingerprint = knownFingerprint,
+    })
     return true
+end
+
+--- Report responding guildmates and the fingerprints of their copies by player GUID.
+function Replication:Discover(configId, onComplete)
+    if ValidConfigId(configId) then CancelAutomaticPull(self) end
+    return Discover(self, configId, onComplete)
 end
 
 function Replication:OnDiscoveryRequest(sender, request)
     if not ValidEnvelope(request) then return end
+    if request.knownFingerprint ~= nil and not ValidFingerprint(request.knownFingerprint) then return end
     local guild, service = ExchangeContext(self)
     if not guild then return end
 
@@ -329,7 +357,7 @@ function Replication:OnDiscoveryRequest(sender, request)
     local configId = request.configId
     if not service.Configuration.db[configId] then return end
     local _, _, fingerprint = service:CapturePublishableConfigurationSnapshot(configId, true)
-    if not fingerprint then return end
+    if not fingerprint or fingerprint == request.knownFingerprint then return end
     self:Send(member.name, DiscoveryOffer, {
         version = ProtocolVersion, configId = configId, cid = request.cid, fingerprint = fingerprint,
     })
@@ -372,22 +400,61 @@ local function RequestGuildCopies(self, pull, peers, reason)
     end
 end
 
-function Replication:PullFromGuild(configId, onResult)
+function Replication:PullFromGuild(configId, onResult, automatic)
     if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
+    if not automatic then CancelAutomaticPull(self) end
     if self.guildPull then return nil, 'A guild pull is already in progress' end
     if AddOn:ListsModule():HasUnsavedEdits() then return nil, UnsavedEdits end
     local base, message = service:CaptureConfigurationSnapshot(configId)
     if not base then return nil, message end
 
-    local pull = {guild = guild, service = service, configId = configId, base = base, cid = Util.UUID.UUID(), onResult = onResult}
+    local pull = {
+        guild = guild, service = service, configId = configId, base = base, cid = Util.UUID.UUID(),
+        onResult = onResult, automatic = automatic,
+    }
     self.guildPull = pull
-    local requested, reason = self:Discover(configId, function(peers, discoveryError)
+    local fingerprint = automatic and service:ConfigurationSnapshotFingerprint(configId, base) or nil
+    local requested, reason = Discover(self, configId, function(peers, discoveryError)
         RequestGuildCopies(self, pull, peers, discoveryError)
-    end)
-    if not requested then self.guildPull = nil end
+    end, fingerprint)
+    if requested then
+        pull.discovery = self.discovery
+    else
+        self.guildPull = nil
+    end
     return requested, reason
+end
+
+function Replication:CheckNextGuildConfiguration()
+    if not AddOn:ReplicationModeEnabled() then return end
+    local guild, service = ExchangeContext(self)
+    if not guild or self.discovery or self.guildPull then return end
+    local now = GetTime()
+    for _, pending in pairs(self.pending) do
+        if pending.service == service and pending.expires > now then return end
+    end
+
+    local first, nextId, previous = nil, nil, self.lastAutomaticConfigId
+    for id, config in pairs(service.Configuration.db) do
+        if ValidConfigId(id) and type(config) == 'table' and Util.Strings.IsSet(config.name) then
+            if not first or id < first then first = id end
+            if (not previous or id > previous) and (not nextId or id < nextId) then nextId = id end
+        end
+    end
+    local configId = nextId or first
+    if not configId then return end
+
+    local configName = service.Configuration.db[configId].name
+    local requested = self:PullFromGuild(configId, function(applied, result)
+        if applied and result then
+            AddOn:Print(format('Updated %s from guild replication. Undo checkpoint %s.', configName, result))
+        elseif result then
+            Logging:Debug('Background guild pull for %s ended (%s)', configId, result)
+        end
+    end, true)
+    if requested then self.lastAutomaticConfigId = configId end
 end
 
 local function ServeGuildCopy(self, service, sender, request)
@@ -418,7 +485,10 @@ local function ReceiveGuildCopy(self, guild, service, sender, reply)
     if next(pull.sources) then return end
 
     local chosen, reason = service:SelectConfigurationSnapshot(pull.configId, pull.base, pull.snapshots)
-    if reason then return CompleteGuildPull(self, pull, nil, reason) end
+    if reason then
+        if pull.automatic then Logging:Warn('Keeping the local configuration %s (%s)', pull.configId, reason) end
+        return CompleteGuildPull(self, pull, nil, reason)
+    end
     if not chosen then
         local matches, message = service:MatchesConfigurationSnapshot(pull.configId, pull.base)
         if not matches then
