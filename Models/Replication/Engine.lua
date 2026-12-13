@@ -116,6 +116,20 @@ function Replication:GetPublisher(configId)
     return publisher and publisher.name
 end
 
+function Replication:GetStatus(configId)
+    local guild, service = ExchangeContext(self)
+    if not guild then return nil, 'Replication is unavailable' end
+    local publisher = FindPublisher(service, guild, configId)
+    local pending = self.pending[configId]
+    return {
+        publisher = publisher and publisher.name,
+        generation = publisher and publisher.generation,
+        published = publisher and publisher.guid == AddOn.player.guid and publisher.publishedSnapshot ~= nil,
+        received = publisher and publisher.lastSnapshot ~= nil,
+        pending = pending and pending.publisher == publisher and pending.service == service and pending.expires > GetTime(),
+    }
+end
+
 --- Make the current saved copy available to followers until the next successful publication.
 function Replication:PublishSnapshot(configId)
     if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
@@ -150,7 +164,7 @@ end
 
 --- Fetch a snapshot while preserving local edits. Pass true to replace the current local copy once.
 --- The requested replacement still checks for edits made before the reply arrives.
-function Replication:RequestSnapshot(configId, replaceLocal)
+function Replication:RequestSnapshot(configId, replaceLocal, onResult)
     if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
@@ -166,6 +180,7 @@ function Replication:RequestSnapshot(configId, replaceLocal)
     local cid = Util.UUID.UUID()
     self.pending[configId] = {
         cid = cid, service = service, publisher = publisher, base = base, expires = GetTime() + RequestLifetime,
+        onResult = onResult,
     }
     self:Send(member.name, RequestCommand, {
         version = ProtocolVersion, configId = configId, generation = publisher.generation, cid = cid,
@@ -225,10 +240,12 @@ function Replication:OnSnapshot(sender, reply)
     local applied, result = service:ApplyConfigurationSnapshot(configId, reply.snapshot, pending.base)
     if not applied then
         Logging:Warn('Guild replication snapshot for %s was rejected (%s)', configId, result)
+        if pending.onResult then pending.onResult(nil, result) end
         return
     end
 
     publisher.sequence = reply.sequence
     publisher.lastSnapshot = {data = reply.snapshot.data, hash = reply.snapshot.hash}
     AddOn:ListsModule():Refresh()
+    if pending.onResult then pending.onResult(true, result) end
 end

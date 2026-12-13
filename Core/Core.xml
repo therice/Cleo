@@ -8,6 +8,7 @@
     <Script file="Comm.lua"/>
     <Script file="Comms.lua"/>
     <Script file="Core.lua"/>
+    <Script file="ReplicationCommands.lua"/>
     <Script file="UI.lua"/>
     <Script file="Testing.lua"/>
     <Script file="AddOn.lua"/>

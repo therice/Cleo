@@ -125,6 +125,7 @@ L["chat_commands_add"] = "Add epic or legendary bag items with trade time remain
 L["chat_commands_config"] = "Open the configuration interface"
 L["chat_commands_dev"] = "Toggle development mode"
 L["chat_commands_pm"] = "Toggle persistence mode"
+L["chat_commands_replication"] = "Manage guild replication and recovery checkpoints"
 L["chat_commands_rm"] = "Toggle replication mode"
 L["chat_commands_sync"] = "Opens the Synchronization interface"
 L["chat_commands_test"] = "Emulate a loot session with a number of items (default: 2) and optional number of players (default: yourself and group members)"

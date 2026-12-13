@@ -221,6 +221,11 @@ function AddOn:RegisterChatCommands()
                 true
             },
             {
+                {'replication'},
+                L['chat_commands_replication'],
+                function(...) self:HandleReplicationCommand(...) end,
+            },
+            {
                 {'rm'},
                 L['chat_commands_rm'],
                 function()

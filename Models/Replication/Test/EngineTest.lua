@@ -126,6 +126,13 @@ describe('Guild replication publisher protocol', function()
         assert.equals(0, #follower.service:GetCheckpoints(configId))
     end
 
+    local function CaptureMessages()
+        local messages = {}
+        local capture = stub(AddOn, 'Print', function(_, message) messages[#messages + 1] = message end)
+        finally(function() capture:revert() end)
+        return function() return table.concat(messages, '\n') end
+    end
+
     it('pulls a full snapshot through the replication prefix and saves an undo checkpoint', function()
         UseClient(publisher)
         assert(replication:SetPublisher(configId, publisherName, generation))
@@ -476,5 +483,86 @@ describe('Guild replication publisher protocol', function()
         reply.sequence, reply.snapshot = 1, first.snapshot
         Deliver(snapshotCommand, reply, otherName)
         assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('publishes and pulls from chat, reports conflicts, and restores the local checkpoint', function()
+        local messages = CaptureMessages()
+        UseClient(publisher)
+        publisher.configs.raid.name = 'Friday Raid'
+        __WOW_Input('/cleo replication publisher "Friday Raid" 7 "Mira Birch"')
+        __WOW_Input('/cleo replication publish "Friday Raid"')
+        assert.matches('Published the saved snapshot for Friday Raid.', messages(), 1, true)
+
+        UseClient(follower)
+        follower.configs.raid.name = 'My Local Raid'
+        __WOW_Input('/cleo replication publisher "My Local Raid" 7 "Mira Birch"')
+        __WOW_Input('/cleo replication pull "My Local Raid"')
+        assert.matches('Local configuration has no replication baseline', messages(), 1, true)
+        assert.is_nil(sent[requestCommand])
+        __WOW_Input('/cleo replication replace "My Local Raid"')
+        __WOW_Input('/cleo replication status raid')
+        assert.matches('Publisher Mira Birch (generation 7)', messages(), 1, true)
+        assert.matches('Waiting for a snapshot reply.', messages(), 1, true)
+        assert.equals(publisherName, sent[requestCommand].target)
+        local request = sent[requestCommand].payload
+
+        UseClient(publisher)
+        Deliver(requestCommand, request, followerName)
+        UseClient(follower)
+        Deliver(snapshotCommand, sent[snapshotCommand].payload, publisherName)
+        assert.matches('Snapshot received for My Local Raid.', messages(), 1, true)
+        assert.equals('Friday Raid', follower.configs.raid.name)
+        local checkpoint = follower.service:GetCheckpoints(configId)[1].id
+        assert.matches('Undo checkpoint ' .. checkpoint, messages(), 1, true)
+
+        __WOW_Input('/cleo rm')
+        __WOW_Input('/cleo replication checkpoints raid')
+        inRaid = true
+        __WOW_Input('/cleo replication restore raid ' .. checkpoint)
+        assert.equals('Friday Raid', follower.configs.raid.name)
+        assert.matches('Finish the active raid or loot session', messages(), 1, true)
+        inRaid = false
+        __WOW_Input('/cleo replication restore raid ' .. checkpoint)
+        assert.equals('My Local Raid', follower.configs.raid.name)
+        assert.matches('Restored a checkpoint for Friday Raid.', messages(), 1, true)
+    end)
+
+    it('rejects ambiguous configuration names and supports enrolling a missing configuration by ID', function()
+        local messages = CaptureMessages()
+        follower.configs.other = {name = 'local configuration'}
+        __WOW_Input('/cleo replication publisher "Local Configuration" 7 "Mira Birch"')
+        assert.matches('More than one configuration has that name', messages(), 1, true)
+        assert.is_nil(replication:GetPublisher(configId))
+
+        local id = '12345678-1234-1234-1234-123456789ABC'
+        UseClient(publisher)
+        publisher.configs[id] = {name = 'Imported Raid'}
+        __WOW_Input('/cleo replication publisher ' .. id .. ' 1 "Mira Birch"')
+        __WOW_Input('/cleo replication publish ' .. id)
+
+        UseClient(follower)
+        __WOW_Input('/cleo replication publisher ' .. id:lower() .. ' 1 "Mira Birch"')
+        __WOW_Input('/cleo replication pull ' .. id)
+        local request = sent[requestCommand].payload
+        assert.equals(id, request.configId)
+        UseClient(publisher)
+        Deliver(requestCommand, request, followerName)
+        UseClient(follower)
+        Deliver(snapshotCommand, sent[snapshotCommand].payload, publisherName)
+        assert.equals('Imported Raid', follower.configs[id].name)
+    end)
+
+    it('reports that a requested replacement was rejected after a local edit', function()
+        local messages = CaptureMessages()
+        __WOW_Input('/cleo replication publisher raid 7 "Mira Birch"')
+        __WOW_Input('/cleo replication replace raid')
+        local reply = sent[requestCommand].payload
+        reply.sequence = 1
+        reply.snapshot = assert(publisher.service:CaptureConfigurationSnapshot(configId))
+        follower.configs.raid.name = 'A newer local edit'
+        Deliver(snapshotCommand, reply, publisherName)
+        assert.matches('changed after the snapshot request', messages(), 1, true)
+        assert.equals('A newer local edit', follower.configs.raid.name)
+        assert.equals(0, #follower.service:GetCheckpoints(configId))
     end)
 end)
