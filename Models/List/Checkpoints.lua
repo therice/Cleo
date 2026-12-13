@@ -453,9 +453,12 @@ local function SelectNewestCopy(current, snapshots)
         local content, reason = LoadPublishedSnapshot(current.configId, snapshot)
         if not content then return nil, reason end
 
-        -- Fold equivalent copies into the local comparison base before ranking changes.
-        if CompareCopies(content.configuration, content.lists, current) == 0 then
-            CompareCopies(content.configuration, content.lists, current, true)
+        -- Compare each distinct copy using the latest dates backed by its exact contents.
+        local _, matching = Util.Tables.FindFn(copies, function(copy)
+            return CompareCopies(content.configuration, content.lists, copy) == 0
+        end)
+        if matching then
+            CompareCopies(content.configuration, content.lists, matching, true)
         else
             copies[#copies + 1] = content
         end
@@ -472,7 +475,13 @@ local function SelectNewestCopy(current, snapshots)
                 end
             end
         end
-        if newest then return candidate end
+        if newest then
+            -- Keep later dates for unchanged records even when another copy differs elsewhere.
+            for _, other in ipairs(copies) do
+                if other ~= candidate then CompareCopies(other.configuration, other.lists, candidate, true) end
+            end
+            return candidate
+        end
     end
     return nil, 'Guild copies disagree. Could not identify a newer complete copy.'
 end

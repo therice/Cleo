@@ -180,6 +180,22 @@ describe('Guild replication protocol', function()
         return assert(sent[snapshotCommand])
     end
 
+    local function PullOfferedCopies(timer, ...)
+        local clients = {}
+        for _, client in ipairs({...}) do clients[client.player.name] = client end
+        local applied, result, current
+        assert(replication:PullFromGuild(configId, function(ok, message, same)
+            applied, result, current = ok, message, same
+        end))
+        local first = #(transmissions[requestCommand] or {}) + 1
+        local requests = OfferCopies(timer, ...)
+        for index = first, #requests do
+            local request = requests[index]
+            Deliver(snapshotCommand, ServeCopy(clients[request.target], request).payload, request.target)
+        end
+        return applied, result, current
+    end
+
     it('discovers a saved copy held by a read-only guildmate', function()
         local messages = CaptureMessages()
         local timer = CaptureDiscoveryTimer()
@@ -394,6 +410,71 @@ describe('Guild replication protocol', function()
         assert.is_nil(Pull(remote))
         assert.equals('7-00000001', follower.listRows.armor.players[1])
         assert.equals(1, #follower.service:GetCheckpoints(configId))
+    end)
+
+    it('does not let an intermediate edit overwrite a previously accepted copy', function()
+        local timer = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, remote.configs.raid.name)
+        follower.configs.raid.modifiedAt = 3
+        follower.listRows.armor.modifiedAt = 3
+        remote.configs.raid.revision, remote.configs.raid.modifiedAt = 10, 10
+        remote.listRows.armor.revision, remote.listRows.armor.modifiedAt = 20, 20
+        remote.listRows.armor.players[1] = '7-00000001'
+        relay.configs.raid.revision, relay.configs.raid.modifiedAt = 20, 20
+        relay.listRows.armor.revision, relay.listRows.armor.modifiedAt = 10, 10
+        relay.listRows.armor.players[1] = '7-00000001'
+
+        local applied, result = PullOfferedCopies(timer, remote, relay)
+        assert.is_true(applied, result)
+        local configDate = follower.configs.raid.modifiedAt
+        local listDate = follower.listRows.armor.modifiedAt
+        if configDate <= listDate then
+            remote.configs.raid.name = 'Intermediate configuration'
+            remote.configs.raid.revision, remote.configs.raid.modifiedAt = 15, 15
+        else
+            remote.listRows.armor.players[1] = '7-00000002'
+            remote.listRows.armor.revision, remote.listRows.armor.modifiedAt = 15, 15
+        end
+
+        local _, _, current = PullOfferedCopies(timer, remote)
+        assert.equals('Remote configuration', follower.configs.raid.name)
+        assert.equals('7-00000001', follower.listRows.armor.players[1])
+        assert.is_true(current)
+        assert.equals(20, follower.configs.raid.modifiedAt)
+        assert.equals(20, follower.listRows.armor.modifiedAt)
+    end)
+
+    it('uses complementary dates from two identical newer guild copies', function()
+        local timer = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, remote.configs.raid.name)
+        follower.configs.raid.modifiedAt = 3
+        follower.listRows.armor.modifiedAt = 3
+        remote.configs.raid.revision, remote.configs.raid.modifiedAt = 4, 4
+        remote.listRows.armor.players[1] = '7-00000001'
+        relay.listRows.armor.revision, relay.listRows.armor.modifiedAt = 4, 4
+        relay.listRows.armor.players[1] = '7-00000001'
+
+        local applied, result = PullOfferedCopies(timer, remote, relay)
+        assert.is_true(applied, result)
+        assert.equals('Remote configuration', follower.configs.raid.name)
+        assert.equals('7-00000001', follower.listRows.armor.players[1])
+    end)
+
+    it('keeps newer dates for unchanged records from an older complete copy', function()
+        local timer = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, follower.configs.raid.name)
+        follower.configs.raid.modifiedAt, relay.configs.raid.modifiedAt = 3, 3
+        follower.listRows.armor.modifiedAt = 3
+        remote.configs.raid.revision, remote.configs.raid.modifiedAt = 20, 20
+        remote.listRows.armor.revision, remote.listRows.armor.modifiedAt = 10, 10
+        relay.listRows.armor.revision, relay.listRows.armor.modifiedAt = 20, 20
+        remote.listRows.armor.players[1], relay.listRows.armor.players[1] = '7-00000001', '7-00000001'
+
+        local applied, result = PullOfferedCopies(timer, remote, relay)
+        assert.is_true(applied, result)
+        assert.equals('Remote configuration', follower.configs.raid.name)
+        assert.equals('7-00000001', follower.listRows.armor.players[1])
+        assert.equals(20, follower.listRows.armor.modifiedAt)
     end)
 
     it('discards dates from a previously matching copy if local contents changed during the pull', function()
@@ -916,6 +997,101 @@ describe('Guild replication protocol', function()
         deferred()
         priority:SavePriorities()
         assert.same({'7-00000002', '7-00000001'}, follower.listRows.armor.players)
+    end)
+
+    it('rechecks current permissions when confirming deletion after a guild pull', function()
+        AddOn:PrepareForLaunch()
+        local timer = CaptureDiscoveryTimer()
+        remote.configs.raid.name = follower.configs.raid.name
+        follower.configs.raid.modifiedAt = 3
+        remote.configs.raid.revision, remote.configs.raid.modifiedAt = 4, 4
+        SetOwners(follower, followerGuid)
+        SetOwners(remote, remoteGuid)
+
+        local config = assert(follower.service.Configuration:Get(configId))
+        assert.is_true(config:IsOwner(follower.player))
+        local list = assert(follower.service.List:Get('armor'))
+        local dialogs = AddOn:GetLibrary('Dialog')
+        lists.OnDeleteConfigurationClick(config)
+        lists.OnDeleteListClick(list)
+        local configDialog = assert(dialogs:ActiveDialog(C.Popups.ConfirmDeleteListConfig, config))
+        local listDialog = assert(dialogs:ActiveDialog(C.Popups.ConfirmDeleteListList, list))
+        local applied, result = PullOfferedCopies(timer, remote)
+        assert.is_true(applied, result)
+        assert.is_false(follower.service.Configuration:Get(configId):IsOwner(follower.player))
+
+        local yes = listDialog.buttons[1]
+        yes:GetScript('OnClick')(yes)
+        assert.is_not_nil(follower.listRows.armor)
+        yes = configDialog.buttons[1]
+        yes:GetScript('OnClick')(yes)
+        assert.is_not_nil(follower.configs.raid)
+        assert.is_not_nil(follower.listRows.armor)
+    end)
+
+    it('keeps the selected configuration when a guild rename reorders rows', function()
+        AddOn:PrepareForLaunch()
+        local timer = CaptureDiscoveryTimer()
+        follower.configs.raid.name, follower.configs.raid.modifiedAt = 'Alpha', 3
+        follower.configs.other = {name = 'Bravo', revision = 3}
+        remote.configs.raid.name = 'Zulu'
+        remote.configs.raid.revision, remote.configs.raid.modifiedAt = 4, 4
+        SetOwners(follower, followerGuid)
+        SetOwners(remote, followerGuid)
+        local tab = lists.configTab
+        tab:Refresh()
+        tab.configList:SetTo(1)
+        tab:Update()
+        assert.equals(configId, tab.configList:Selected().id)
+        local applied, result = PullOfferedCopies(timer, remote)
+        assert.is_true(applied, result)
+        assert.equals('Zulu', follower.configs.raid.name)
+        assert.equals(configId, tab.configList:Selected().id)
+    end)
+
+    it('uses the current list selection and the confirmed ID after a guild pull changes the list set', function()
+        AddOn:PrepareForLaunch()
+        local timer = CaptureDiscoveryTimer()
+        remote.configs.raid.name = follower.configs.raid.name
+        SetOwners(follower, followerGuid)
+        SetOwners(remote, followerGuid)
+        follower.configs.raid.listSetModifiedAt, remote.configs.raid.listSetModifiedAt = 3, 4
+        remote.listRows.armor = nil
+        remote.listRows.accessories = {configId = configId, name = 'Accessories'}
+        remote.listRows.weapons = {configId = configId, name = 'Weapons'}
+        local tab = lists.listTab
+        tab.config:SetList(follower.service:Configurations())
+        tab.config:SetViaKey(configId)
+        tab.lists:SetTo(1)
+        local deleteEnabled
+        local setEnabled = tab.delete.SetEnabled
+        tab.delete.SetEnabled = function(self, enabled)
+            deleteEnabled = enabled
+            setEnabled(self, enabled)
+        end
+        finally(function() tab.delete.SetEnabled = setEnabled end)
+        tab:Update()
+        assert.equals('armor', tab.lists:Selected().id)
+        assert.is_true(deleteEnabled)
+        local applied, result = PullOfferedCopies(timer, remote)
+        assert.is_true(applied, result)
+        assert.is_nil(tab.lists:Selected())
+        assert.is_false(deleteEnabled)
+        assert.has_no.errors(function()
+            tab.delete:GetScript('OnClick')(tab.delete)
+        end)
+
+        tab.lists:SetTo(2)
+        local weapons = tab.lists:Selected()
+        assert.equals('weapons', weapons.id)
+        lists.OnDeleteListClick(weapons)
+        local dialog = assert(AddOn:GetLibrary('Dialog'):ActiveDialog(C.Popups.ConfirmDeleteListList, weapons))
+        tab.lists:SetTo(1)
+        local yes = dialog.buttons[1]
+        yes:GetScript('OnClick')(yes)
+        assert.is_nil(follower.listRows.weapons)
+        assert.is_not_nil(follower.listRows.accessories)
+        assert.equals('accessories', tab.lists:Selected().id)
     end)
 
 end)

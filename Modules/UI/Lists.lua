@@ -104,7 +104,7 @@ function Lists:OnResourceRequestCompleted(_, resource)
 	local ok,msg = pcall(
 		function()
 			if Util.Objects.IsInstanceOf(resource, Configuration) and self.configTab then
-				self.configTab:Refresh(resource)
+				self.configTab:Refresh()
 			end
 
 			if Util.Objects.IsInstanceOf(resource, List) and self.listTab then
@@ -324,11 +324,14 @@ function Lists:LayoutConfigurationTab(tab)
 		end
 	end
 
-	tab.Refresh = function(self, config)
+	tab.Refresh = function(self)
 		Logging:Trace("Lists.ConfigurationTab:Refresh()")
-		local cs = module:GetService():Configurations()
-		self.configList:SetList(cs, AlphabeticalOrder(cs))
-		self:ConfigurationUpdated(nil, {entity=config})
+		local selected = SelectedConfiguration()
+		local configs = module:GetService():Configurations()
+		local order = AlphabeticalOrder(configs)
+		self.configList:SetList(configs, order)
+		self.configList:SetTo(selected and Util.Tables.Find(order, selected.id))
+		self:Update()
 	end
 
 	-- handles updates to configuration, both via UI and external sources
@@ -368,7 +371,7 @@ function Lists:LayoutConfigurationTab(tab)
 end
 
 function Lists.OnDeleteConfigurationClick(config)
-	Dialog:Spawn(C.Popups.ConfirmDeleteListConfig, config)
+	if config then Dialog:Spawn(C.Popups.ConfirmDeleteListConfig, config) end
 end
 
 function Lists.DeleteConfigurationOnShow(frame, config)
@@ -377,27 +380,15 @@ function Lists.DeleteConfigurationOnShow(frame, config)
 end
 
 function Lists:DeleteConfigurationOnClickYes(_, config)
-	-- need to remove the associated lists as well
-	local lists = self:GetService().List:GetAll(
-		function(list)
-			return list.configId == config.id
-		end
-	)
-	if lists then
-		for _, list in pairs(lists) do
-			self:GetService().List:Remove(list)
-		end
+	local service = self:GetService()
+	local current = config and service.Configuration:Get(config.id)
+	if not (current and AddOn.player and current:IsOwner()) then return end
+
+	for _, list in pairs(service:Lists(current.id)) do
+		service.List:Remove(list)
 	end
-	self:GetService().Configuration:Remove(config)
-	local configList = self.configTab.configList
-	local selected = configList:Selected()
-	local function IndexOf(id)
-		return (Util.Tables.FindFn(configList:GetList(), function(entry) return entry.id == id end))
-	end
-	local index = IndexOf(config.id)
-	if index then configList:Remove(index) end
-	configList:SetTo(selected and IndexOf(selected.id))
-	self.configTab:Update()
+	service.Configuration:Remove(current)
+	self:Refresh()
 end
 
 function Lists:ExportFrame()
@@ -1266,10 +1257,11 @@ function Lists:LayoutListTab(tab)
 
 	--- @param self any
 	--- @param config Models.List.Configuration
-	tab.SetButtonsEnabled = function(self, config)
+	--- @param list Models.List.List
+	tab.SetButtonsEnabled = function(self, config, list)
 		local enabled = config and config:IsAdminOrOwner()
 		self.add:SetEnabled(enabled)
-		self.delete:SetEnabled(enabled)
+		self.delete:SetEnabled(enabled and list ~= nil)
 	end
 
 	--- @param self any
@@ -1284,7 +1276,7 @@ function Lists:LayoutListTab(tab)
 		local config, list = SelectedConfiguration(), SelectedList()
 		Logging:Trace("List(Tab).Update() : %s - %s", tostring(config and config.id or nil), tostring(list and list.id or nil))
 		self:SetFieldsEnabled(config, list)
-		self:SetButtonsEnabled(config)
+		self:SetButtonsEnabled(config, list)
 
 		if list then
 			self.name:Text(list.name)
@@ -1380,7 +1372,7 @@ function Lists:LayoutListTab(tab)
 end
 
 function Lists.OnDeleteListClick(list)
-	Dialog:Spawn(C.Popups.ConfirmDeleteListList, list)
+	if list then Dialog:Spawn(C.Popups.ConfirmDeleteListList, list) end
 end
 
 function Lists.DeleteListOnShow(frame, list)
@@ -1389,9 +1381,12 @@ function Lists.DeleteListOnShow(frame, list)
 end
 
 function Lists:DeleteListOnClickYes(_, list)
-	self:GetService():RemoveList(list)
-	self.listTab.lists:RemoveSelected()
-	self.listTab:Update()
+	local service = self:GetService()
+	local current = list and service.List:Get(list.id)
+	if not current or not CanEditConfiguration(self, current.configId) then return end
+
+	service:RemoveList(current)
+	self.listTab:Refresh()
 end
 
 function Lists:LayoutListEquipmentTab(tab, configSupplier, listSupplier)
