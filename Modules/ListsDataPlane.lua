@@ -106,7 +106,7 @@ function Base:initialize(type, id, cid)
 end
 
 function Base:IsValid()
-	return Util.Strings.IsSet(self.type) and Util.Strings.IsSet(self.id)
+	return Util.Strings.IsSet(self.type) and Util.Strings.IsSet(self.id) and not self.id:find('[.:]')
 end
 
 function Base:__tostring()
@@ -139,6 +139,35 @@ function ListsDP:CreateRequest(type, id)
 	return Request(type, id)
 end
 
+local function ResourceDao(type)
+	local service = Lists:GetService()
+	if type == Configuration.name then return service.Configuration end
+	if type == List.name then return service.List end
+end
+
+local function RequestSender(target)
+	local name = AddOn:UnitName(type(target) == 'table' and target.name or target)
+	return name and Util.Utf8.Utf8Lower(name)
+end
+
+local function SendResourceRequest(self, to, callback, request, replica)
+	local dao = request:IsValid() and ResourceDao(request.type)
+	local sender = RequestSender(to)
+	if not dao or not sender then return end
+
+	local current = dao.db[request.id]
+	self.requestsTemp[request.cid] = {
+		sender = sender,
+		type = request.type,
+		id = request.id,
+		current = current,
+		revision = current and current.revision,
+		callback = callback,
+		replica = replica,
+	}
+	self:Send(to, C.Commands.ConfigResourceRequest, request)
+end
+
 function ListsDP:SendRequest(to, callback, ...)
 	to = to or AddOn.masterLooter
 	callback = callback or Util.Functions.Noop
@@ -151,8 +180,7 @@ function ListsDP:SendRequest(to, callback, ...)
 	end
 
 	for _, r in Util.Objects.Each(Util.Tables.Temp(...)) do
-		self.requestsTemp[r.cid] = callback
-		self:Send(to, C.Commands.ConfigResourceRequest, r)
+		SendResourceRequest(self, to, callback, r)
 	end
 end
 
@@ -164,17 +192,8 @@ function ListsDP:OnResourceRequest(sender, payload)
 	if request then
 		Logging:Trace("OnResourceRequest() : %s from %s", tostring(request), tostring(sender))
 		if request:IsValid() then
-			local resource
-
-			if Util.Strings.Equal(request.type, Configuration.name) then
-				resource = Lists:GetService().Configuration:Get(request.id)
-			elseif Util.Strings.Equal(request.type, List.name) then
-				resource = Lists:GetService().List:Get(request.id)
-			else
-				Logging:Warn("OnResourceRequest() : unsupported request type %s", request.type)
-				return
-			end
-
+			local dao = ResourceDao(request.type)
+			local resource = dao and dao:Get(request.id)
 			if resource then
 				local response = Response(request.type, request.id, request.cid)
 				response.payload = resource:toTable()
@@ -198,51 +217,59 @@ function ListsDP:SendResponse(to, ...)
 	end
 end
 
+local function IsCurrentReplicaReply(pending, revision)
+	local replica = pending.replica
+	local leader = replica.leader
+	return replica.running and leader and RequestSender(leader.id) == pending.sender
+		and revision >= leader:Term()
+		and (not pending.current or revision > (pending.revision or 0))
+end
+
 function ListsDP:OnResourceResponse(sender, payload)
-	--- @type Lists.Response
-	local response = Response:reconstitute(payload)
-	Logging:Trace("OnResourceResponse() : %s from %s", tostring(response and response or nil), tostring(sender))
-	if response then
-		local resource = response:ResolvePayload()
-		if resource then
-
-			local callback = self.requestsTemp[response.cid]
-			if Util.Objects.IsNil(callback) then
-				Logging:Warn("OnResourceResponse() : no pending request %s for response from %s", tostring(response.cid),  tostring(sender))
-				return
-			end
-
-			Logging:Trace("OnResourceResponse() : Adding %s (%s) from %s",  tostring(resource.clazz.name), tostring(resource.id), tostring(sender))
-			-- todo : should add some logic here for ignoring the update if two admins (or owner) are interacting
-			-- todo : as they could have different/conflicting versions of resource
-			-- todo : this is unlikely to be right place to do that though and instead in the requesting code
-
-			-- persist the payload
-			-- intentionally do not fire callbacks on the adds as they could result in
-			-- traffic audit events being generated, configuration re-activation (when unnecessary), etc.
-			-- these adds are a direct result of a resource being out of date or missing with another authoritative player
-			if Util.Objects.IsInstanceOf(resource, Configuration) then
-				-- todo : there could be settings on configuration which influence other configs
-				-- todo : such as 'default', relying upon Broadcast functionality and cleanup to handle
-				Lists:GetService().Configuration:Add(resource, false)
-			elseif Util.Objects.IsInstanceOf(resource, List) then
-				Lists:GetService().List:Add(resource, false)
-			end
-
-			Util.Functions.try(
-				function()
-					Logging:Trace("OnResourceResponse() : invoking callback with %s (from %s)", tostring(resource), tostring(sender))
-					callback(resource)
-				end
-			).finally(
-				function()
-					Logging:Trace("OnResourceResponse() : removing request handle %s and sending 'ResourceRequestCompleted' message", tostring(response.cid))
-					self.requestsTemp[response.cid] = nil
-					self:SendMessage(C.Messages.ResourceRequestCompleted, resource)
-				end
-			)
-		end
+	if type(payload) ~= 'table' or type(payload.cid) ~= 'string' then return end
+	local pending = self.requestsTemp[payload.cid]
+	if not pending or RequestSender(sender) ~= pending.sender
+		or pending.type ~= payload.type or pending.id ~= payload.id then
+		Logging:Warn("OnResourceResponse() : response does not match a request from %s", tostring(sender))
+		return
 	end
+
+	local data = payload.payload
+	if type(data) ~= 'table' or data.id ~= pending.id or type(data.name) ~= 'string' then return end
+	local revision = data.revision
+	if revision == nil then revision = 0 end
+	if type(revision) ~= 'number' or revision < 0 or revision == math.huge or revision % 1 ~= 0 then return end
+
+	local dao = ResourceDao(pending.type)
+	local current = dao.db[pending.id]
+	if current ~= pending.current or (current and current.revision) ~= pending.revision
+		or (pending.replica and not IsCurrentReplicaReply(pending, revision)) then
+		self.requestsTemp[payload.cid] = nil
+		Logging:Warn("OnResourceResponse() : ignoring stale response for %s from %s", pending.id, tostring(sender))
+		return
+	end
+
+	if pending.type == List.name and (not Util.Strings.IsSet(data.configId)
+		or (current and current.configId ~= data.configId)) then
+		return
+	end
+
+	local response = Response:reconstitute(payload)
+	local ok, resource = pcall(Response.ResolvePayload, response)
+	if not ok or not resource then
+		Logging:Warn("OnResourceResponse() : invalid data for %s from %s", pending.id, tostring(sender))
+		return
+	end
+
+	self.requestsTemp[payload.cid] = nil
+	if not dao.ShouldPersist() then return end
+	-- A resource received from a peer does not generate a local edit or traffic event.
+	dao:Add(resource, false)
+	Util.Functions.try(function()
+		pending.callback(resource)
+	end).finally(function()
+		self:SendMessage(C.Messages.ResourceRequestCompleted, resource)
+	end)
 end
 
 --- broadcasts the specified configuration and any associated lists (for add or update) to specified target
@@ -379,7 +406,9 @@ function ListsDP:OnReplicaLeaderChanged(replica)
 
 		if behind then
 			local typeAndId = Util.Strings.Split(replica.id, ':')
-			self:SendRequest(leader.id, function() replica:LocalMemberUpdated(false) end, self:CreateRequest(typeAndId[1], typeAndId[2]))
+			SendResourceRequest(self, leader.id, function()
+				replica:LocalMemberUpdated(false)
+			end, self:CreateRequest(typeAndId[1], typeAndId[2]), replica)
 		end
 	end
 end

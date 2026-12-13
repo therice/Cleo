@@ -39,6 +39,15 @@ describe("Replication #travisignore", function()
 		local listsDp
 		--- @type Lists
 		local lists
+		local currentPlayer
+
+		local function WithPlayer(name, fn)
+			local originalPlayer, originalService = currentPlayer, lists:GetService()
+			currentPlayer, lists.listsService = name, engines[name]:EntityProvider()
+			local ok, err = pcall(fn)
+			currentPlayer, lists.listsService = originalPlayer, originalService
+			if not ok then error(err, 0) end
+		end
 
 		local function CreateStub(player)
 			print(format("CreateEngine(%s)", tostring(player)))
@@ -128,9 +137,7 @@ describe("Replication #travisignore", function()
 					delegate(replica)
 				end
 
-				if dp then
-					dp:OnReplicaLeaderChanged(replica)
-				end
+				WithPlayer(pname, function() dp:OnReplicaLeaderChanged(replica) end)
 			end
 		end
 
@@ -258,36 +265,19 @@ describe("Replication #travisignore", function()
 				-- up to this point the data plane is not handling data replication due to
 				-- messages not being sent and consumed
 
-				-- this is hokey as hell, but trying to emulate multiple players having addon loaded
-				-- in separate games within same process
-				listsDp.Send = function(_, to, cmd, data)
-					print(format("ListDataPlane.Send() : %s, %s, %s",  tostring(to), tostring(cmd), Util.Objects.ToString(data)))
-
-					local sender
-					if Util.Objects.Equals(to, "Eliovak-Atiesh") then
-						sender = "Gnomechómsky-Atiesh"
-					else
-						sender = "Eliovak-Atiesh"
-					end
-
-					local originalService, replacementService =  lists:GetService(), engines[to]:EntityProvider()
-
-					Util.Functions.try(
-						function()
-							lists.listsService = replacementService
-
-							if Util.Objects.Equals(cmd, C.Commands.ConfigResourceRequest) then
-								listsDp:OnResourceRequest(sender, data:toTable())
-							elseif Util.Objects.Equals(cmd, C.Commands.ConfigResourceResponse) then
-								listsDp:OnResourceResponse(sender, data:toTable())
-							end
+				-- Give each simulated receive the destination's local storage and sender.
+				local function route(_, to, cmd, data)
+					local sender = currentPlayer
+					WithPlayer(to, function()
+						if cmd == C.Commands.ConfigResourceRequest then
+							listsDp:OnResourceRequest(sender, data:toTable())
+						elseif cmd == C.Commands.ConfigResourceResponse then
+							listsDp:OnResourceResponse(sender, data:toTable())
 						end
-					).finally(
-						function()
-							lists.listsService = originalService
-						end
-					)
+					end)
 				end
+				local send = stub(listsDp, 'Send', route)
+				finally(function() send:revert() end)
 
 				-- perform an update on an entity, resulting in an update to peers and new election
 				local entityProvider = engines['Eliovak-Atiesh']:EntityProvider()
@@ -320,6 +310,7 @@ describe("Replication #travisignore", function()
 				local leaderTerm, _ = leaderReplica:LocalMember():Term()
 				local followerTerm, _ = followerReplica:LocalMember():Term()
 				assert.equal(leaderTerm, followerTerm)
+					assert.equals(config.name, followerEngine:EntityProvider().Configuration:Get(config.id).name)
 			end
 		))
 	end)

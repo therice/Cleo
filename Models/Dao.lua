@@ -228,6 +228,9 @@ function Dao:Update(entity, attr, fireCallbacks, ...)
 	-- for versioned entities, trigger a new revision if attribute is marked as such
 	if Util.Objects.IsInstanceOf(entity, Versioned) then
 		if entity:TriggersNewRevision(attr) then
+			if shouldPersist then
+				entity.revision = math.max(entity.revision or 0, self.db[entity.id].revision or 0)
+			end
 			Logging:Trace(
 				"Dao.Update(%s)[%s] : '%s' triggering (%s) new revision, current = %d",
 				tostring(self.entityClass), entity.id,

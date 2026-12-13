@@ -79,7 +79,7 @@ function Member:initialize(id, isLocal, term)
 end
 
 local function TermFromEntity(entity, authz)
-	local revision = entity and entity.revision or 0
+	local revision = entity and (entity.revision or 0) or -1
 	return revision, Util.Objects.Default(authz, 0)
 end
 
@@ -596,19 +596,14 @@ local function ReplicaId(entity)
 end
 
 --- @param self Models.Replication.Engine
---- @param entity Models.List.Configuration|Models.List.List
-local function EntityWithAuthz(self, entity)
-	local entityProvider = self:EntityProvider()
-	local e, authzSource = entityProvider:GetDao(entity.clazz):Get(entity.id), nil
+local function EntityWithAuthz(self, class, id)
+	local provider = self:EntityProvider()
+	local entity = provider:GetDao(class):Get(id)
+	if not entity then return nil end
 
-	if Util.Objects.IsInstanceOf(entity, Configuration) then
-		authzSource = e
-	-- if the entity is a List, we need to get authz from Configuration (which must be loaded)
-	elseif Util.Objects.IsInstanceOf(entity, List) then
-		authzSource = entityProvider:GetDao(Configuration):Get(entity.configId)
-	end
-
-	return e, authzSource:PlayerPermissionsToOrdinal(self.member)
+	-- A list can arrive before its configuration when a follower first catches up.
+	local config = class == Configuration and entity or provider.Configuration:Get(entity.configId)
+	return entity, config and config:PlayerPermissionsToOrdinal(self.member)
 end
 
 function Engine:CreateReplicaDefinitions()
@@ -620,7 +615,7 @@ function Engine:CreateReplicaDefinitions()
 
 	local function replica(entity)
 		local replicaId = function() return ReplicaId(entity) end
-		local entitySupplier = function() return EntityWithAuthz(self, entity) end
+		local entitySupplier = function() return EntityWithAuthz(self, entity.clazz, entity.id) end
 
 		return {
 			-- a function which yields an id of form <Type>:<Id>, e.g. "Configuration:61534E26-36A0-4F24-51D7-BE511B88B834"
@@ -818,32 +813,37 @@ function Engine:QueryPeers(processor)
 	end
 end
 
+local ReplicaClasses = {[Configuration.name] = Configuration, [List.name] = List}
+
+local function AddDiscoveredReplica(engine, replicaId)
+	if type(replicaId) ~= 'string' then return nil end
+	local typeName, id = replicaId:match('^([^:]+):([^:.]+)$')
+	local class = ReplicaClasses[typeName]
+	if not class or not Util.Strings.IsSet(id) then return nil end
+
+	local provider = engine:EntityProvider()
+	local entity = provider:GetDao(class).db[id]
+	local config = class == Configuration and entity or entity and provider.Configuration.db[entity.configId]
+	local status = AddOn:DevModeEnabled() and Configuration.Status.Inactive or Configuration.Status.Active
+	if config and config.status ~= status then return nil end
+
+	local replica = engine:AddReplica(Replica(replicaId, engine.Send))
+	replica:AddMember(Member(engine:LocalMemberId(), true, function()
+		return EntityWithAuthz(engine, class, id)
+	end))
+	return replica
+end
+
 function Engine:StartReplicas(peers)
 	peers = Util.Objects.Default(peers, self.peers)
 	Logging:Debug("StartReplicas() : peers => %s", Util.Objects.ToString(peers))
 
-	--- @type Models.Replication.Replica
-	local replica
-	--- @type Models.Replication.Member
-	local member
-
-	-- this iterates all the current peers and makes sure
-	-- they are added to the replica
 	for peerId, peerData in pairs(peers) do
 		for replicaId, term in pairs(peerData) do
-			replica = self:GetReplica(replicaId)
-			-- if this is a new replica, create it now
-			-- this indicates a peer with a data partition (id) we don't currently have
-			-- as opposed to one we have, but may be out of date
-			if not replica then
-				replica = self:AddReplica(Replica(replicaId, self.Send))
-				member = Member(self:LocalMemberId(), true, term)
-				replica:AddMember(member)
+			local replica = self:GetReplica(replicaId) or AddDiscoveredReplica(self, replicaId)
+			if replica then
+				replica:AddMember(Member(peerId, false, term))
 			end
-
-			-- always add the remote peer to replica
-			member = Member(peerId, false, term)
-			replica:AddMember(member)
 		end
 	end
 
