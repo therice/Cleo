@@ -258,8 +258,20 @@ function ListsDP:OnResourceResponse(sender, payload)
 	self.requestsTemp[payload.cid] = nil
 	if not dao.ShouldPersist() then return end
 	ApplyModifiedAt(resource, response.modifiedAt)
+	local service = Lists:GetService()
+	local listSetModifiedAt
+	if pending.type == Configuration.name then
+		listSetModifiedAt = service:GetListSetModifiedAt(resource.id)
+	end
 	-- A resource received from a peer does not generate a local edit or traffic event.
 	dao:Add(resource, false)
+	if pending.type == Configuration.name then
+		-- A configuration-only reply leaves the local set of lists in place.
+		service:SetListSetModifiedAt(resource.id, listSetModifiedAt)
+	elseif not current then
+		-- A single list reply establishes no date for the resulting set of lists.
+		service:SetListSetModifiedAt(resource.configId, nil)
+	end
 	Util.Functions.try(function()
 		pending.callback(resource)
 	end).finally(function()
@@ -275,15 +287,17 @@ function ListsDP:Broadcast(configId, target)
 	Logging:Debug("Broadcast(%s, %s)", tostring(configId), tostring(target))
 
 	if Util.Strings.IsSet(configId) and Util.Strings.IsSet(target) then
-		local config = Lists:GetService().Configuration:Get(configId)
+		local service = Lists:GetService()
+		local config = service.Configuration:Get(configId)
 		if config and config:IsAdminOrOwner(AddOn.player) then
-			local lists = Lists:GetService():Lists(configId) or {}
+			local lists = service:Lists(configId) or {}
 			self:Send(target, C.Commands.ConfigBroadcast, {
 				config = config,
 				lists = lists,
 				modifiedAt = {
 					config = config.modifiedAt,
 					lists = Util.Tables.Copy(lists, function(list) return list.modifiedAt end),
+					listSet = service:GetListSetModifiedAt(configId),
 				},
 			})
 		end
@@ -368,6 +382,7 @@ function ListsDP:OnBroadcastReceived(payload)
 			end
 		end
 
+		service:SetListSetModifiedAt(config.id, modifiedAt.listSet)
 		Lists:Refresh()
 
 	end

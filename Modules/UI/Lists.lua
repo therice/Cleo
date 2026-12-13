@@ -1133,7 +1133,7 @@ function Lists:LayoutListTab(tab)
 					local config = SelectedConfiguration()
 					local list = module:GetService().List:Create(config.id)
 					tab.lists:Add(list)
-					module:GetService().List:Add(list)
+					module:GetService():AddList(list)
 					-- select it in the list
 					tab.lists:SetToLast()
 					-- update fields to reflect the selected list
@@ -1313,7 +1313,7 @@ function Lists.DeleteListOnShow(frame, list)
 end
 
 function Lists:DeleteListOnClickYes(_, list)
-	self:GetService().List:Remove(list)
+	self:GetService():RemoveList(list)
 	self.listTab.lists:RemoveSelected()
 	self.listTab:Update()
 end

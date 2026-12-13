@@ -1,6 +1,6 @@
 local AddOn, C, guildStorage, replication, lists, listsDp, comm, Service, Player
 local requestCommand, snapshotCommand
-local protocolVersion = 2
+local protocolVersion = 3
 local guildName, configId, generation = 'Snapshot Guild', 'raid', 7
 local publisherName, followerName, otherName = 'Mira Birch', 'Nell Ward', 'Mira Ash'
 local publisherGuid, followerGuid, otherGuid = 'Player-7-00000001', 'Player-7-00000002', 'Player-7-00000003'
@@ -188,7 +188,7 @@ describe('Guild replication publisher protocol', function()
         local reply = Reply(1, true)
         Deliver(snapshotCommand, reply, publisherName, C.CommPrefixes.Lists)
         Deliver(snapshotCommand, reply, publisherName, nil, C.Channels.Guild)
-        for _, version in ipairs({false, 1, 3, '2'}) do
+        for _, version in ipairs({false, 1, 2, 4, '3'}) do
             reply.version = version or nil
             Deliver(snapshotCommand, reply, publisherName)
         end
@@ -270,7 +270,7 @@ describe('Guild replication publisher protocol', function()
         assert(replication:PublishSnapshot(configId))
         Deliver(requestCommand, request, 'Outsider Smith')
         Deliver(requestCommand, request, publisherName)
-        request.version = 1
+        request.version = 2
         Deliver(requestCommand, request, followerName)
         assert.is_nil(sent[snapshotCommand])
         request.version = protocolVersion

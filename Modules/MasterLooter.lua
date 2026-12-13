@@ -901,7 +901,9 @@ function ML:BuildActiveConfig(config)
 		}
 
 		Util.Tables.Set(activeConfig, 'config', config:ToRef())
-		local lists = AddOn:ListsModule():GetService():Lists(config.id)
+		local service = AddOn:ListsModule():GetService()
+		activeConfig.listSetModifiedAt = service:GetListSetModifiedAt(config.id)
+		local lists = service:Lists(config.id)
 		for _, list in pairs(lists) do
 			local ref = list:ToRef()
 			-- Logging:Trace("SendActiveConfig(%s) : %s", tostring(list.id), Util.Objects.ToString(ref))

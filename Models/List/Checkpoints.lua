@@ -165,7 +165,7 @@ end
 
 local ConfigurationFields = {
     name = true, permissions = true, alts = true, status = true, default = true,
-    revision = true, version = true, modifiedAt = true,
+    revision = true, version = true, modifiedAt = true, listSetModifiedAt = true,
 }
 local ListFields = {
     name = true, configId = true, equipment = true, players = true,
@@ -224,6 +224,7 @@ end
 
 local function ValidConfiguration(row)
     return ValidRow(row, ConfigurationFields)
+        and (row.listSetModifiedAt == nil or NonnegativeInteger(row.listSetModifiedAt))
         and (row.default == nil or type(row.default) == 'boolean')
         and (row.status == nil or row.status == Configuration.Status.Active or row.status == Configuration.Status.Inactive)
         and ValidEntries(row.permissions, ValidPlayerGuid, function(permission)

@@ -48,12 +48,21 @@ local function OpenSession()
     list:NewRevision(now)
     service.Configuration:Add(config, false)
     service.List:Add(list, false)
+    if service.SetListSetModifiedAt then service:SetListSetModifiedAt(configId, now) end
 
     AddOn:CallModule('MasterLooter')
     master:UpdateDb()
     dataPlane:Broadcast(configId, C.group)
     master:ActivateConfiguration(config)
     assert.is_true(AddOn:ListsModule():HasActiveConfiguration())
+    if service.GetListSetModifiedAt then
+        local valid, _, args = comm:ProcessReceived(sent[C.Commands.ActivateConfig].message)
+        assert.is_true(valid)
+        assert.equals(now, args[1].listSetModifiedAt)
+        valid, _, args = comm:ProcessReceived(sent[C.Commands.ConfigBroadcast].message)
+        assert.is_true(valid)
+        assert.equals(now, args[1].modifiedAt.listSet)
+    end
 
     master:AddLootTableItem(firstItem, AddOn.Testing.LootSource)
     master:StartSession()
@@ -76,6 +85,9 @@ local function EnterSession(transcript)
     local ok, _, args = comm:ProcessReceived(transcript.activation.message)
     assert.is_true(ok)
     local preferred = args[1]
+    if service.GetListSetModifiedAt then
+        assert.equals(preferred.listSetModifiedAt, service:GetListSetModifiedAt(configId))
+    end
     local verification = active:Verify(preferred.config, preferred.lists)
     assert.is_true(verification[1].verified)
     assert.is_true(verification[2][1][listId].verified)

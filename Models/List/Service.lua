@@ -59,6 +59,35 @@ function Service:GetConfigurationState(configId, create)
 	return state
 end
 
+local function ValidListSetTime(value)
+	return type(value) == 'number' and value >= 0 and value < 2^53 and value % 1 == 0
+end
+
+function Service:GetListSetModifiedAt(configId)
+	local config = self.Configuration.db[configId]
+	local modifiedAt = config and config.listSetModifiedAt
+	return ValidListSetTime(modifiedAt) and modifiedAt or nil
+end
+
+function Service:SetListSetModifiedAt(configId, modifiedAt)
+	local config = self.Configuration.db[configId]
+	if config and self.Configuration.ShouldPersist() and (modifiedAt == nil or ValidListSetTime(modifiedAt)) then
+		config.listSetModifiedAt = modifiedAt
+	end
+end
+
+function Service:AddList(list)
+	local isNew = self.List.db[list.id] == nil
+	self.List:Add(list)
+	if isNew then self:SetListSetModifiedAt(list.configId, GetServerTime()) end
+end
+
+function Service:RemoveList(list)
+	local saved = self.List.db[list.id]
+	self.List:Remove(list)
+	if saved then self:SetListSetModifiedAt(saved.configId, GetServerTime()) end
+end
+
 local function Dao(self, class)
 	if class == Configuration then
 		return self.Configuration

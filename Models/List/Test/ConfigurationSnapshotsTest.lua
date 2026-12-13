@@ -15,7 +15,7 @@ describe("Configuration snapshots", function()
     local service, configs, lists, base, incoming
     before_each(function()
         configs = {
-            raid = {name = 'Original raid', default = true, revision = 10},
+            raid = {name = 'Original raid', default = true, revision = 10, listSetModifiedAt = 9},
             other = {name = 'Unrelated configuration'},
         }
         lists = {
@@ -28,7 +28,7 @@ describe("Configuration snapshots", function()
 
         local publisher = Service(
             {listsModule, {raid = {
-                name = 'Updated raid', default = true, revision = 12, modifiedAt = 11,
+                name = 'Updated raid', default = true, revision = 12, modifiedAt = 11, listSetModifiedAt = 13,
                 version = {major = 1, minor = 0, patch = 0},
                 permissions = {['Player-7-00000001'] = {bitfield = 3}},
                 alts = {['7-00000001'] = {'7-00000002'}},
@@ -51,6 +51,35 @@ describe("Configuration snapshots", function()
         local data = AddOn:Serialize(content)
         return {data = data, hash = sha256(data)}
     end
+
+    it('dates local additions and deletions independently of edits to existing rows', function()
+        local now = 20
+        local clock = stub(_G, 'GetServerTime', function() return now end)
+        finally(function() clock:revert() end)
+        local config = service.Configuration:Get('raid')
+        local originalRef = config:ToRef()
+        local added = AddOn.Package('Models.List').List('raid', 'new-list', 'Extra list')
+
+        service:AddList(added)
+        assert.equals(20, service:GetListSetModifiedAt('raid'))
+        assert.same(originalRef, service.Configuration:Get('raid'):ToRef())
+        assert.is_nil(service.Configuration:Get('raid'):toTable().listSetModifiedAt)
+
+        now = 21
+        added.name = 'Renamed list'
+        service.List:Update(added, 'name', false)
+        config.name = 'Renamed raid'
+        service.Configuration:Update(config, 'name', false)
+        assert.equals(20, service:GetListSetModifiedAt('raid'))
+
+        now = 22
+        service:RemoveList(added)
+        assert.equals(22, service:GetListSetModifiedAt('raid'))
+        assert.is_nil(lists[added.id])
+        now = 23
+        service:RemoveList(added)
+        assert.equals(22, service:GetListSetModifiedAt('raid'))
+    end)
 
     it("compares snapshot rows independently of manifest order and DAO lookups", function()
         local reordered = ChangeSnapshot(base, function(content)
@@ -75,6 +104,7 @@ describe("Configuration snapshots", function()
         assert.is_string(undo)
         assert.equals('Updated raid', configs.raid.name)
         assert.equals(11, configs.raid.modifiedAt)
+        assert.equals(13, service:GetListSetModifiedAt('raid'))
         assert.equals(3, configs.raid.permissions['Player-7-00000001'].bitfield)
         assert.same({'7-00000002'}, configs.raid.alts['7-00000001'])
         assert.same({[1] = '7-00000001', [4] = '7-00000008'}, lists.armor.players)
@@ -84,6 +114,7 @@ describe("Configuration snapshots", function()
 
         assert(service:RestoreCheckpoint('raid', undo))
         assert.same(previousConfiguration, configs.raid)
+        assert.equals(9, service:GetListSetModifiedAt('raid'))
         assert.same(previousArmor, lists.armor)
         assert.equals('Retired', lists.retired.name)
         assert.is_nil(lists.weapons)

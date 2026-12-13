@@ -642,9 +642,11 @@ local ActivationState = {
 									local listResults = verification[2]
 									local verifications, extraLocally, missingLocally = listResults[1], listResults[2], listResults[3]
 									needsFullConfiguration = #extraLocally > 0
+									local listsMatch = not needsFullConfiguration and #missingLocally == 0
 
 									for id, vfn in pairs(verifications) do
 										if not vfn.verified then
+											listsMatch = false
 											Logging:Warn(
 												"AttemptActivation(%s)[List] : failed hash verification %s / %s",
 												id,
@@ -662,6 +664,10 @@ local ActivationState = {
 
 									for _, id in pairs(extraLocally) do
 										Logging:Warn("AttemptActivation(%s)[List] : Extra local list", id)
+									end
+
+									if listsMatch and activation.listSetModifiedAt ~= nil then
+										lists.listsService:SetListSetModifiedAt(activate.id, activation.listSetModifiedAt)
 									end
 								end
 							end

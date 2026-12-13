@@ -145,6 +145,8 @@ end
 
 function Configuration:afterReconstitute(instance)
 	instance = Configuration.super:afterReconstitute(instance)
+	-- The saved timestamp belongs to the set of lists, outside the configuration payload.
+	instance.listSetModifiedAt = nil
 	instance.permissions = Util.Tables.Copy(instance.permissions,
 		function(p)
 			return Permission:reconstitute(p)

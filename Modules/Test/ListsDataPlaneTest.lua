@@ -1,4 +1,4 @@
-local AddOn, C, List, listsDp, service
+local AddOn, C, Configuration, List, listsDp, service
 local peer = 'Testpeer-Realm1'
 
 describe("List resource replies", function()
@@ -7,7 +7,8 @@ describe("List resource replies", function()
         name, AddOn = loadfile("Test/TestSetup.lua")(true, 'ListsDataPlane')
         AddOnLoaded(name, true)
         C = AddOn.Constants
-        List = AddOn.Package('Models.List').List
+        local models = AddOn.Package('Models.List')
+        Configuration, List = models.Configuration, models.List
         listsDp = AddOn:ListsDataPlaneModule()
         service = AddOn:ListsModule():GetService()
     end)
@@ -18,11 +19,11 @@ describe("List resource replies", function()
         return {cid = request.cid, type = request.type, id = request.id, payload = data}
     end
 
-    local function RequestList(id, callback, target)
+    local function RequestResource(resourceType, id, callback, target)
         target = target or peer
         local send = stub(listsDp, 'Send')
         finally(function() send:revert() end)
-        local request = listsDp:CreateRequest(List.name, id)
+        local request = listsDp:CreateRequest(resourceType, id)
         listsDp:SendRequest(target, callback, request)
         assert.stub(send).was.called_with(listsDp, target, C.Commands.ConfigResourceRequest, request)
         return request
@@ -30,7 +31,7 @@ describe("List resource replies", function()
 
     it("binds a reply to its sender, resource type, and resource ID", function()
         local calls = 0
-        local request = RequestList('bound-list', function() calls = calls + 1 end)
+        local request = RequestResource(List.name, 'bound-list', function() calls = calls + 1 end)
         local list = List('bound-config', request.id, 'Expected list')
         local reply = Reply(request, list:toTable())
 
@@ -55,7 +56,7 @@ describe("List resource replies", function()
     it("preserves surnames when matching Forever senders", function()
         local regionalNames = stub(_G, 'RegionalUniqueNamesEnabled', function() return true end)
         finally(function() regionalNames:revert() end)
-        local request = RequestList('surname-list', nil, 'Mira Birch')
+        local request = RequestResource(List.name, 'surname-list', nil, 'Mira Birch')
         local list = List('surname-config', request.id, 'Expected list')
         local reply = Reply(request, list:toTable())
 
@@ -68,7 +69,7 @@ describe("List resource replies", function()
     it("preserves a newer local edit when a reply arrives late", function()
         local list = List('delayed-config', 'delayed-list', 'Original')
         service.List:Add(list, false)
-        local request = RequestList(list.id)
+        local request = RequestResource(List.name, list.id)
         local reply = Reply(request, list:toTable())
 
         list.name = 'Local edit'
@@ -99,10 +100,32 @@ describe("List resource replies", function()
     it("accepts the requested master looter copy when the raid cache stayed unchanged", function()
         local list = List('raid-config', 'raid-list', 'Local cache')
         service.List:Add(list, false)
-        local request = RequestList(list.id)
+        local request = RequestResource(List.name, list.id)
         local incoming = list:toTable()
         incoming.name, incoming.revision = 'Master looter copy', list.revision - 1
         listsDp:OnResourceResponse(peer, Reply(request, incoming))
         assert.equals('Master looter copy', service.List:Get(list.id).name)
+    end)
+
+    it('preserves the date for the same set of lists and clears it after a partial change to the list set', function()
+        local config = Configuration('list-set-config', 'Raid')
+        local list = List(config.id, 'list-set-existing', 'Existing list')
+        service.Configuration:Add(config, false)
+        service.List:Add(list, false)
+        service:SetListSetModifiedAt(config.id, 10)
+
+        local configRequest = RequestResource(Configuration.name, config.id)
+        listsDp:OnResourceResponse(peer, Reply(configRequest, config:toTable()))
+        assert.equals(10, service:GetListSetModifiedAt(config.id))
+
+        local listRequest = RequestResource(List.name, list.id)
+        listsDp:OnResourceResponse(peer, Reply(listRequest, list:toTable()))
+        assert.equals(10, service:GetListSetModifiedAt(config.id))
+
+        local added = List(config.id, 'list-set-added', 'Added list')
+        local addedRequest = RequestResource(List.name, added.id)
+        listsDp:OnResourceResponse(peer, Reply(addedRequest, added:toTable()))
+        assert.is_not_nil(service.List:Get(added.id))
+        assert.is_nil(service:GetListSetModifiedAt(config.id))
     end)
 end)

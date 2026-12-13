@@ -66,6 +66,7 @@ describe('Raid configuration activation', function()
     end
 
     it('requests the advertised configuration and a missing list before the local copy matches', function()
+        activation.listSetModifiedAt = 11
         service.Configuration:Add(config, false)
         service.List:Add(weapons, false)
         local stale = service.Configuration:Get(configId)
@@ -82,10 +83,12 @@ describe('Raid configuration activation', function()
         assert.equals(1, #requests)
         assert.equals('List', requests[1].type)
         assert.equals(armorId, requests[1].id)
+        assert.is_nil(service:GetListSetModifiedAt(configId))
 
         service.List:Add(armor, false)
         retry()
         AssertMatchesAnnouncement()
+        assert.equals(11, service:GetListSetModifiedAt(configId))
     end)
 
     it('asks for the full configuration when the local list set has an extra list', function()
@@ -94,12 +97,32 @@ describe('Raid configuration activation', function()
         service.List:Add(armor, false)
         local extra = List(configId, 'extra', 'Extra list')
         service.List:Add(extra, false)
+        service:SetListSetModifiedAt(configId, 5)
+        activation.listSetModifiedAt = 12
 
         Deliver(masterName)
         assert.same({masterName, configId}, broadcast)
-        service.List:Remove(extra, false)
+        assert.equals(5, service:GetListSetModifiedAt(configId))
+        dataPlane:OnBroadcastReceived({
+            config = config:toTable(),
+            lists = {[weaponsId] = weapons:toTable(), [armorId] = armor:toTable()},
+            modifiedAt = {listSet = 12},
+        })
+        assert.is_nil(service.List:Get(extra.id))
+        assert.equals(12, service:GetListSetModifiedAt(configId))
         retry()
         AssertMatchesAnnouncement()
+    end)
+
+    it('keeps a known date when an older master looter advertises matching lists', function()
+        service.Configuration:Add(config, false)
+        service.List:Add(weapons, false)
+        service.List:Add(armor, false)
+        service:SetListSetModifiedAt(configId, 5)
+
+        Deliver(masterName)
+        AssertMatchesAnnouncement()
+        assert.equals(5, service:GetListSetModifiedAt(configId))
     end)
 
 end)

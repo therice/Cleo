@@ -9,7 +9,7 @@ local Comm = AddOn.RequireOnUse('Core.Comm')
 local Replication = AddOn.Instance('Models.Replication.Engine', function() return {} end)
 
 local Prefix = C.CommPrefixes.Replication
-local ProtocolVersion, RequestLifetime = 2, 120
+local ProtocolVersion, RequestLifetime = 3, 120
 local InitialGeneration = 1
 local RequestCommand, SnapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
 
