@@ -300,6 +300,36 @@ local function LoadSnapshot(configId, snapshot)
     return content
 end
 
+local function LoadPublishedSnapshot(configId, snapshot)
+    local content, message = LoadSnapshot(configId, snapshot)
+    if not content then return nil, message end
+    if not content.configuration then return nil, 'Snapshot is missing its configuration' end
+
+    local assigned = {}
+    for id, list in pairs(content.lists) do
+        for _, equipment in pairs(list.equipment or {}) do
+            -- Custom items can be stored as numeric IDs or numeric strings.
+            local key = tonumber(equipment) or AddOn.NormalizeEquipmentLocation(equipment)
+            local previous = assigned[key]
+            if previous and previous ~= id then
+                return nil, format('Equipment %s is assigned to both %s and %s',
+                    tostring(key), content.lists[previous].name, list.name)
+            end
+            assigned[key] = id
+        end
+    end
+    return content
+end
+
+--- Capture a publication and validate the equipment assignments.
+function Service:CapturePublishableConfigurationSnapshot(configId)
+    local snapshot, message = self:CaptureConfigurationSnapshot(configId)
+    if not snapshot then return nil, message end
+    local content, validationError = LoadPublishedSnapshot(configId, snapshot)
+    if not content then return nil, validationError end
+    return snapshot
+end
+
 local function HasSnapshotRows(snapshot, configuration, lists)
     return (snapshot.configuration == configuration or Util.Tables.Equals(snapshot.configuration, configuration, true))
         and Util.Tables.Equals(snapshot.lists, lists, true)
@@ -322,9 +352,8 @@ function Service:ApplyConfigurationSnapshot(configId, snapshot, base)
     if not self.Configuration.ShouldPersist() then return nil, 'List persistence is disabled' end
     if not ValidId(configId) then return nil, 'Invalid configuration ID' end
 
-    local incoming, message = LoadSnapshot(configId, snapshot)
+    local incoming, message = LoadPublishedSnapshot(configId, snapshot)
     if not incoming then return nil, message end
-    if not incoming.configuration then return nil, 'Snapshot is missing its configuration' end
 
     local before, baseError = LoadSnapshot(configId, base)
     if not before then return nil, baseError end

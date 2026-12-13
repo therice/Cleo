@@ -161,6 +161,34 @@ describe("Configuration snapshots", function()
         assert.equals(0, #service:GetCheckpoints('raid'))
     end)
 
+    it("rejects a published snapshot assigning the same custom item to different lists", function()
+        local duplicate = ChangeSnapshot(incoming, function(content)
+            content.lists.armor.equipment = {'18832'}
+        end)
+        local applied, message = service:ApplyConfigurationSnapshot('raid', duplicate, base)
+        assert.is_nil(applied)
+        assert.matches('Equipment 18832 is assigned to both', message)
+        assert.equals('Original raid', configs.raid.name)
+        assert.equals(0, #service:GetCheckpoints('raid'))
+    end)
+
+    it("recognizes equivalent equipment slots when checking a publication", function()
+        lists.armor.equipment = {'INVTYPE_CHEST'}
+        lists.retired.equipment = {'INVTYPE_ROBE'}
+        local snapshot, message = service:CapturePublishableConfigurationSnapshot('raid')
+        assert.is_nil(snapshot)
+        assert.matches('Equipment INVTYPE_CHEST is assigned to both', message)
+    end)
+
+    it("can replace a local duplicate assignment using a clean publication", function()
+        lists.armor.equipment, lists.retired.equipment = {'INVTYPE_HEAD'}, {'INVTYPE_HEAD'}
+        local localBase = assert(service:CaptureConfigurationSnapshot('raid'))
+        assert(service:ApplyConfigurationSnapshot('raid', incoming, localBase))
+        assert.same({'INVTYPE_HEAD'}, lists.armor.equipment)
+        assert.is_nil(lists.retired)
+        assert.equals(1, #service:GetCheckpoints('raid'))
+    end)
+
     it("rejects a snapshot that would replace another configuration's list ID", function()
         local collision = ChangeSnapshot(incoming, function(content)
             content.lists.unrelated = {configId = 'raid', name = 'Collision'}

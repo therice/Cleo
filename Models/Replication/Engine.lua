@@ -9,7 +9,7 @@ local Comm = AddOn.RequireOnUse('Core.Comm')
 local Replication = AddOn.Instance('Models.Replication.Engine', function() return {} end)
 
 local Prefix = C.CommPrefixes.Replication
-local ProtocolVersion, RequestLifetime = 1, 120
+local ProtocolVersion, RequestLifetime = 2, 120
 local RequestCommand, SnapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
 
 function Replication:IsRunning()
@@ -116,6 +116,22 @@ function Replication:GetPublisher(configId)
     return publisher and publisher.name
 end
 
+--- Make the current saved copy available to followers until the next successful publication.
+function Replication:PublishSnapshot(configId)
+    if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
+    local guild, service = ExchangeContext(self)
+    if not guild then return nil, 'Replication is unavailable' end
+    local publisher = FindPublisher(service, guild, configId)
+    if not publisher or publisher.guid ~= AddOn.player.guid then
+        return nil, 'Only the configured publisher can publish this configuration'
+    end
+
+    local snapshot, message = service:CapturePublishableConfigurationSnapshot(configId)
+    if not snapshot then return nil, message end
+    publisher.publishedSnapshot = snapshot
+    return true
+end
+
 local function RequestBase(service, configId, publisher, replaceLocal)
     if replaceLocal == true then return service:CaptureConfigurationSnapshot(configId) end
 
@@ -170,20 +186,18 @@ function Replication:OnSnapshotRequest(sender, request)
     local configId = request.configId
     local publisher = FindPublisher(service, guild, configId)
     if not publisher or publisher.guid ~= AddOn.player.guid or publisher.generation ~= request.generation
-        or not service.Configuration.db[configId] then return end
+        or not publisher.publishedSnapshot or not service.Configuration.db[configId] then return end
     local requester = GuildMember(sender)
     if not requester or requester.guid == publisher.guid then return end
 
     local sequence = publisher.sequence + 1
     if not PositiveInteger(sequence) then return end
-    local snapshot = service:CaptureConfigurationSnapshot(configId)
-    if not snapshot then return end
     publisher.sequence = sequence
     self:Send({
         target = requester.name, command = SnapshotCommand, prio = 'BULK',
         data = {{
             version = ProtocolVersion, configId = configId, generation = publisher.generation, cid = request.cid,
-            sequence = sequence, snapshot = snapshot,
+            sequence = sequence, snapshot = publisher.publishedSnapshot,
         }},
     })
 end

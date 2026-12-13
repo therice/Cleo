@@ -1,5 +1,6 @@
 local AddOn, C, guildStorage, replication, lists, listsDp, comm, Service, Player
 local requestCommand, snapshotCommand
+local protocolVersion = 2
 local guildName, configId, generation = 'Snapshot Guild', 'raid', 7
 local publisherName, followerName, otherName = 'Mira Birch', 'Nell Ward', 'Mira Ash'
 local publisherGuid, followerGuid, otherGuid = 'Player-7-00000001', 'Player-7-00000002', 'Player-7-00000003'
@@ -109,6 +110,7 @@ describe('Guild replication publisher protocol', function()
         assert.equals(C.CommPrefixes.Replication, sent[requestCommand].prefix)
         assert.equals(C.Channels.Whisper, sent[requestCommand].channel)
         assert.equals(publisherName, sent[requestCommand].target)
+        assert.equals(protocolVersion, sent[requestCommand].payload.version)
         return sent[requestCommand].payload
     end
 
@@ -127,6 +129,7 @@ describe('Guild replication publisher protocol', function()
     it('pulls a full snapshot through the replication prefix and saves an undo checkpoint', function()
         UseClient(publisher)
         assert(replication:SetPublisher(configId, publisherName, generation))
+        assert(replication:PublishSnapshot(configId))
         UseClient(follower)
         local request = StartRequest(true)
         UseClient(publisher)
@@ -156,11 +159,11 @@ describe('Guild replication publisher protocol', function()
         local reply = Reply(1, true)
         Deliver(snapshotCommand, reply, publisherName, C.CommPrefixes.Lists)
         Deliver(snapshotCommand, reply, publisherName, nil, C.Channels.Guild)
-        for _, version in ipairs({false, 0, 2, '1'}) do
+        for _, version in ipairs({false, 1, 3, '2'}) do
             reply.version = version or nil
             Deliver(snapshotCommand, reply, publisherName)
         end
-        reply.version = 1
+        reply.version = protocolVersion
         local cid = reply.cid
         reply.cid = '01234567-1234-1234-1234-012345678901'
         Deliver(snapshotCommand, reply, publisherName)
@@ -222,20 +225,88 @@ describe('Guild replication publisher protocol', function()
         assert.equals('Publisher configuration', follower.configs.raid.name)
     end)
 
-    it('requires a local binding and a current guild member before serving an exact-version request', function()
+    it('serves exact-version requests from guild members only after the configured publisher publishes', function()
         local request = StartRequest(true)
+        local published, message = replication:PublishSnapshot(configId)
+        assert.is_nil(published)
+        assert.matches('Only the configured publisher', message)
+
         UseClient(publisher)
         Deliver(requestCommand, request, followerName)
         assert.is_nil(sent[snapshotCommand])
         assert(replication:SetPublisher(configId, publisherName, generation))
-        Deliver(requestCommand, request, 'Outsider Smith')
-        Deliver(requestCommand, request, publisherName)
-        request.version = 2
         Deliver(requestCommand, request, followerName)
         assert.is_nil(sent[snapshotCommand])
+
+        assert(replication:PublishSnapshot(configId))
+        Deliver(requestCommand, request, 'Outsider Smith')
+        Deliver(requestCommand, request, publisherName)
         request.version = 1
         Deliver(requestCommand, request, followerName)
+        assert.is_nil(sent[snapshotCommand])
+        request.version = protocolVersion
+        Deliver(requestCommand, request, followerName)
         assert.equals(1, sent[snapshotCommand].payload.sequence)
+
+        assert(replication:SetPublisher(configId, publisherName, generation + 1))
+        request.generation = generation + 1
+        sent[snapshotCommand] = nil
+        Deliver(requestCommand, request, followerName)
+        assert.is_nil(sent[snapshotCommand])
+    end)
+
+    it('serves the saved publication during live edits and adopts a completed move only after republishing', function()
+        UseClient(publisher)
+        assert(replication:SetPublisher(configId, publisherName, generation))
+        publisher.listRows.armor.equipment = {'INVTYPE_HEAD'}
+        publisher.listRows.tier = {configId = configId, name = 'Tier', players = {}, equipment = {}}
+        assert(replication:PublishSnapshot(configId))
+
+        -- Removing the old assignment is just the first step in moving it.
+        publisher.listRows.armor.equipment = {}
+        replication:Stop()
+        publisher.service = Service({lists, publisher.configs}, {lists, publisher.listRows}, publisher.localDb)
+        replication:Start()
+        UseClient(follower)
+        local request = StartRequest(true)
+        UseClient(publisher)
+        Deliver(requestCommand, request, followerName)
+        UseClient(follower)
+        Deliver(snapshotCommand, sent[snapshotCommand].payload, publisherName)
+        assert.same({'INVTYPE_HEAD'}, follower.listRows.armor.equipment)
+        assert.same({}, follower.listRows.tier.equipment)
+
+        UseClient(publisher)
+        publisher.listRows.tier.equipment = {'INVTYPE_HEAD'}
+        assert(replication:PublishSnapshot(configId))
+        UseClient(follower)
+        request = StartRequest()
+        UseClient(publisher)
+        Deliver(requestCommand, request, followerName)
+        UseClient(follower)
+        Deliver(snapshotCommand, sent[snapshotCommand].payload, publisherName)
+        assert.same({}, follower.listRows.armor.equipment)
+        assert.same({'INVTYPE_HEAD'}, follower.listRows.tier.equipment)
+    end)
+
+    it('preserves the last publication when duplicate equipment prevents republishing', function()
+        UseClient(publisher)
+        assert(replication:SetPublisher(configId, publisherName, generation))
+        publisher.listRows.armor.equipment = {'INVTYPE_HEAD'}
+        assert(replication:PublishSnapshot(configId))
+        publisher.listRows.tier = {configId = configId, name = 'Tier', players = {}, equipment = {'INVTYPE_HEAD'}}
+
+        local published, message = replication:PublishSnapshot(configId)
+        assert.is_nil(published)
+        assert.matches('Equipment INVTYPE_HEAD is assigned to both', message)
+        UseClient(follower)
+        local request = StartRequest(true)
+        UseClient(publisher)
+        Deliver(requestCommand, request, followerName)
+        UseClient(follower)
+        Deliver(snapshotCommand, sent[snapshotCommand].payload, publisherName)
+        assert.same({'INVTYPE_HEAD'}, follower.listRows.armor.equipment)
+        assert.is_nil(follower.listRows.tier)
     end)
 
     it('retains the accepted sequence after disabling and reenabling the module', function()
