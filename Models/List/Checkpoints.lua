@@ -5,6 +5,7 @@ local Service = AddOn.Package('Models.List').Service
 --- @type LibUtil
 local Util = AddOn:GetLibrary('Util')
 local sha256 = AddOn:GetLibrary('SHA').sha256
+local pack = AddOn:GetLibrary('MessagePack').pack
 local Configuration = AddOn.Package('Models.List').Configuration
 local Player = AddOn.Package('Models').Player
 local SemanticVersion = AddOn.Package('Models').SemanticVersion
@@ -322,13 +323,42 @@ local function LoadPublishedSnapshot(configId, snapshot)
     return content
 end
 
+local function OrderedEntries(value)
+    if type(value) ~= 'table' then return value end
+    local keys = Util.Tables.Keys(value)
+    table.sort(keys, function(first, second)
+        if type(first) == type(second) then return first < second end
+        return type(first) < type(second)
+    end)
+    local ordered = {}
+    for index, key in ipairs(keys) do
+        ordered[index] = {key, OrderedEntries(value[key])}
+    end
+    return ordered
+end
+
+local function Fingerprint(content)
+    -- The manifest lists the same IDs as the saved rows and can arrive in any order.
+    local ok, bytes = pcall(function()
+        return pack(OrderedEntries({content.configuration, content.lists}))
+    end)
+    if not ok then return nil, 'Could not fingerprint configuration snapshot' end
+    return sha256(bytes)
+end
+
+function Service:ConfigurationSnapshotFingerprint(configId, snapshot)
+    local content, message = LoadPublishedSnapshot(configId, snapshot)
+    if not content then return nil, message end
+    return Fingerprint(content)
+end
+
 --- Capture a publication and validate the equipment assignments.
-function Service:CapturePublishableConfigurationSnapshot(configId)
+function Service:CapturePublishableConfigurationSnapshot(configId, fingerprint)
     local snapshot, message = self:CaptureConfigurationSnapshot(configId)
     if not snapshot then return nil, message end
     local content, validationError = LoadPublishedSnapshot(configId, snapshot)
     if not content then return nil, validationError end
-    return snapshot
+    return snapshot, nil, fingerprint and Fingerprint(content) or nil
 end
 
 local function HasSnapshotRows(snapshot, configuration, lists)
@@ -343,8 +373,9 @@ local function SameRecordContent(first, second)
     return Util.Tables.Equals(Content(first), Content(second), true)
 end
 
-local function CompareCopies(configuration, lists, incoming)
-    if not configuration then return 1 end
+local function CompareCopies(configuration, lists, incoming, keepDates)
+    if not configuration then return incoming.configuration and 1 or 0 end
+    if not incoming.configuration then return -1 end
 
     local order, retainedDates = 0, false
     local function CompareChange(localTime, incomingTime, description)
@@ -364,7 +395,7 @@ local function CompareCopies(configuration, lists, incoming)
             return CompareChange(localRow.modifiedAt, incomingRow.modifiedAt, description)
         end
         -- An unchanged record can carry an older timestamp from a peer's saved copy.
-        if NonnegativeInteger(localRow.modifiedAt) and localRow.modifiedAt > (incomingRow.modifiedAt or -1) then
+        if keepDates and NonnegativeInteger(localRow.modifiedAt) and localRow.modifiedAt > (incomingRow.modifiedAt or -1) then
             incomingRow.modifiedAt = localRow.modifiedAt
             incomingRow.revision = math.max(incomingRow.revision or 0, localRow.revision or 0, localRow.modifiedAt)
             retainedDates = true
@@ -401,12 +432,39 @@ local function CompareCopies(configuration, lists, incoming)
                 return nil, format('List "%s" was edited at or after the change to the set of lists', list.name)
             end
         end
-    elseif NonnegativeInteger(localTime) and localTime > (incomingTime or -1) then
+    elseif keepDates and NonnegativeInteger(localTime) and localTime > (incomingTime or -1) then
         remote.listSetModifiedAt = localTime
         retainedDates = true
     end
 
     return order, nil, retainedDates
+end
+
+--- Select a copy only when its contents are equivalent to or newer than every other copy.
+function Service:SelectConfigurationSnapshot(configId, base, snapshots)
+    local current, message = LoadSnapshot(configId, base)
+    if not current then return nil, message end
+    local copies = {{content = current}}
+    for _, snapshot in pairs(snapshots) do
+        local content, reason = LoadPublishedSnapshot(configId, snapshot)
+        if not content then return nil, reason end
+        copies[#copies + 1] = {content = content, snapshot = snapshot}
+    end
+
+    for _, candidate in ipairs(copies) do
+        local newest = true
+        for _, other in ipairs(copies) do
+            if other ~= candidate then
+                local order = CompareCopies(other.content.configuration, other.content.lists, candidate.content)
+                if not order or order < 0 then
+                    newest = false
+                    break
+                end
+            end
+        end
+        if newest then return candidate.snapshot, nil end
+    end
+    return nil, 'Guild copies disagree. Could not identify a newer complete copy.'
 end
 
 --- Compare saved rows with a snapshot, independent of serialization order.
@@ -440,7 +498,7 @@ function Service:ApplyConfigurationSnapshot(configId, snapshot, base, requireNew
 
     local actualSnapshot
     if requireNewer then
-        local order, comparisonError, retainedDates = CompareCopies(configuration, lists, incoming)
+        local order, comparisonError, retainedDates = CompareCopies(configuration, lists, incoming, true)
         if not order then return nil, comparisonError end
         if order < 0 then return nil, 'The received copy is older than the local copy' end
         if order == 0 then return true, nil, base end

@@ -111,6 +111,13 @@ function Lists:OnResourceRequestCompleted(_, resource)
 	end
 end
 
+function Lists:HasUnsavedEdits()
+	local alts, priorities = self.configAltsTab, self.listPriorityTab
+	return (alts and alts:IsVisible() and alts:HasPendingChanges())
+		or (priorities and priorities:IsVisible() and priorities:HasPendingChanges())
+		or false
+end
+
 -- will refresh any displayed UI element with updated data
 function Lists:Refresh()
 	local ok, msg = pcall(

@@ -1,6 +1,6 @@
 local AddOn, C, guildStorage, replication, lists, listsDp, comm, Service, Player
 local requestCommand, snapshotCommand, discoveryRequest, discoveryOffer
-local protocolVersion = 4
+local protocolVersion = 5
 local guildName, configId, generation = 'Snapshot Guild', 'raid', 7
 local publisherName, followerName, otherName = 'Mira Birch', 'Nell Ward', 'Mira Ash'
 local publisherGuid, followerGuid, otherGuid = 'Player-7-00000001', 'Player-7-00000002', 'Player-7-00000003'
@@ -26,7 +26,7 @@ describe('Guild replication publisher protocol', function()
 
     teardown(function() After() end)
 
-    local active, guild, now, sent, publisher, follower, members
+    local active, guild, now, sent, transmissions, publisher, follower, members
     local inParty, inRaid
     local oldPlayer, oldGroup, roster, oldMembers, stubs
 
@@ -61,7 +61,7 @@ describe('Guild replication publisher protocol', function()
         for name, member in pairs(members) do
             oldMembers[name], roster[name] = roster[name], member
         end
-        guild, now, sent = guildName, 1, {}
+        guild, now, sent, transmissions = guildName, 1, {}, {}
         inParty, inRaid = false, false
         WoWAPI_SetUnitName('raid1', 'Nell', 'Ward', followerGuid)
         WoWAPI_SetUnitName('raid2', 'Mira', 'Birch', publisherGuid)
@@ -79,7 +79,10 @@ describe('Guild replication publisher protocol', function()
             stub(comm.AceComm, 'SendCommMessage', function(_, prefix, message, channel, target, priority)
                 local ok, command, args = comm:ProcessReceived(message)
                 assert.is_true(ok)
-                sent[command] = {prefix = prefix, channel = channel, target = target, priority = priority, payload = args[1]}
+                local packet = {prefix = prefix, channel = channel, target = target, priority = priority, payload = args[1]}
+                sent[command] = packet
+                transmissions[command] = transmissions[command] or {}
+                table.insert(transmissions[command], packet)
             end),
         }
         publisher = Client(publisherGuid, publisherName, 'Publisher configuration')
@@ -173,6 +176,28 @@ describe('Guild replication publisher protocol', function()
         return function() return timer end, cancelled
     end
 
+    local function OfferCopies(timer, ...)
+        local request = sent[discoveryRequest].payload
+        for _, client in ipairs({...}) do
+            UseClient(client)
+            sent[discoveryOffer] = nil
+            Deliver(discoveryRequest, request, followerName, nil, C.Channels.Guild)
+            local offer = assert(sent[discoveryOffer])
+            UseClient(follower)
+            Deliver(discoveryOffer, offer.payload, client.player.name)
+        end
+        timer()()
+        return transmissions[requestCommand]
+    end
+
+    local function ServeCopy(client, request)
+        UseClient(client)
+        sent[snapshotCommand] = nil
+        Deliver(requestCommand, request.payload, followerName)
+        UseClient(follower)
+        return assert(sent[snapshotCommand])
+    end
+
     it('discovers a guildmate with a saved copy without requiring them to be the owner or publisher', function()
         local messages = CaptureMessages()
         local timer = CaptureDiscoveryTimer()
@@ -193,7 +218,11 @@ describe('Guild replication publisher protocol', function()
         assert.equals(C.CommPrefixes.Replication, offer.prefix)
         assert.equals(C.Channels.Whisper, offer.channel)
         assert.equals(followerName, offer.target)
-        assert.same(request.payload, offer.payload)
+        assert.equals(request.payload.cid, offer.payload.cid)
+        assert.equals(configId, offer.payload.configId)
+        assert.equals(protocolVersion, offer.payload.version)
+        assert.equals(64, #offer.payload.fingerprint)
+        assert.is_nil(offer.payload.snapshot)
         assert.is_nil(publisher.service:GetConfigurationState(configId))
 
         UseClient(follower)
@@ -237,6 +266,7 @@ describe('Guild replication publisher protocol', function()
         assert.matches('already in progress', reason)
 
         local offer = sent[discoveryRequest].payload
+        offer.fingerprint = string.rep('a', 64)
         Deliver(discoveryOffer, offer, otherName, nil, C.Channels.Guild)
         Deliver(discoveryOffer, offer, 'Outside Guild')
         Deliver(discoveryOffer, offer, followerName)
@@ -254,7 +284,7 @@ describe('Guild replication publisher protocol', function()
         Deliver(discoveryOffer, offer, otherName)
 
         timer()()
-        assert.same({[publisherGuid] = publisherName}, peers)
+        assert.same({[publisherGuid] = {name = publisherName, fingerprint = offer.fingerprint}}, peers)
         AssertUnchanged()
     end)
 
@@ -287,6 +317,148 @@ describe('Guild replication publisher protocol', function()
         assert.is_nil(peers)
         assert.equals(1, completions)
         assert.is_nil(replication:Discover(configId, function() end))
+    end)
+
+    it('pulls one identical copy from guild relays without a publisher and saves an undo checkpoint', function()
+        local messages = CaptureMessages()
+        local timer = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, 'Latest Guild Copy')
+        publisher.configs.raid.name = relay.configs.raid.name
+        follower.configs.raid.modifiedAt, publisher.configs.raid.modifiedAt, relay.configs.raid.modifiedAt = 10, 20, 20
+        SetOwners(publisher, followerGuid)
+        SetOwners(relay, followerGuid)
+        SetOwners(follower, followerGuid)
+
+        __WOW_Input('/cleo replication pull "Local configuration"')
+        __WOW_Input('/cleo replication status raid')
+        assert.matches('Waiting for guild copies.', messages(), 1, true)
+        local requests = OfferCopies(timer, publisher, relay)
+        assert.equals(1, #requests)
+        assert.equals(otherName, requests[1].target)
+        local reply = ServeCopy(relay, requests[1])
+        assert.equals('BULK', reply.priority)
+        assert.equals(followerName, reply.target)
+        Deliver(snapshotCommand, reply.payload, publisherName)
+        AssertUnchanged()
+        Deliver(snapshotCommand, reply.payload, otherName)
+
+        assert.equals('Latest Guild Copy', follower.configs.raid.name)
+        assert.matches('Snapshot received for Local configuration.', messages(), 1, true)
+        local checkpoint = follower.service:GetCheckpoints(configId)[1].id
+        assert(follower.service:RestoreCheckpoint(configId, checkpoint))
+        assert.equals('Local configuration', follower.configs.raid.name)
+    end)
+
+    it('waits for distinct copies and applies the one that is newer than all others', function()
+        local timer = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, 'Newest Copy')
+        follower.configs.raid.modifiedAt, publisher.configs.raid.modifiedAt, relay.configs.raid.modifiedAt = 10, 20, 30
+        local result
+        assert(replication:PullFromGuild(configId, function(applied) result = applied end))
+        local requests = OfferCopies(timer, publisher, relay)
+        assert.equals(2, #requests)
+        local earlier = requests[1].target == publisherName and requests[1] or requests[2]
+        local latest = requests[1].target == otherName and requests[1] or requests[2]
+
+        Deliver(snapshotCommand, ServeCopy(publisher, earlier).payload, publisherName)
+        AssertUnchanged()
+        assert.is_nil(result)
+        Deliver(snapshotCommand, ServeCopy(relay, latest).payload, otherName)
+        assert.is_true(result)
+        assert.equals('Newest Copy', follower.configs.raid.name)
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+    end)
+
+    it('keeps local data when different relays have conflicting newer changes', function()
+        local timer = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, 'Other Copy')
+        follower.configs.raid.modifiedAt, publisher.configs.raid.modifiedAt, relay.configs.raid.modifiedAt = 10, 30, 20
+        follower.listRows.armor.modifiedAt, publisher.listRows.armor.modifiedAt, relay.listRows.armor.modifiedAt = 10, 20, 30
+        publisher.listRows.armor.players[1], relay.listRows.armor.players[1] = '7-00000001', '7-00000002'
+        local message
+        assert(replication:PullFromGuild(configId, function(_, reason) message = reason end))
+        local requests = OfferCopies(timer, publisher, relay)
+        for _, request in ipairs(requests) do
+            local client = request.target == publisherName and publisher or relay
+            Deliver(snapshotCommand, ServeCopy(client, request).payload, client.player.name)
+        end
+
+        assert.matches('Guild copies disagree', message)
+        AssertUnchanged()
+        assert.equals('7-00000003', follower.listRows.armor.players[1])
+    end)
+
+    it('rejects a changed offer or a saved edit made while the pull was pending', function()
+        local timer = CaptureDiscoveryTimer()
+        follower.configs.raid.modifiedAt, publisher.configs.raid.modifiedAt = 10, 20
+        local message
+        local function CaptureResult(_, reason) message = reason end
+
+        assert(replication:PullFromGuild(configId, CaptureResult))
+        local requests = OfferCopies(timer, publisher)
+        local reply = ServeCopy(publisher, requests[1])
+        publisher.configs.raid.name = 'Changed After Offer'
+        reply.payload.snapshot = assert(publisher.service:CapturePublishableConfigurationSnapshot(configId))
+        Deliver(snapshotCommand, reply.payload, publisherName)
+        assert.matches('did not match their offer', message)
+        AssertUnchanged()
+
+        assert(replication:PullFromGuild(configId, CaptureResult))
+        OfferCopies(timer, publisher)
+        local request = assert(sent[requestCommand])
+        follower.listRows.armor.players[1] = '7-00000002'
+        Deliver(snapshotCommand, ServeCopy(publisher, request).payload, publisherName)
+        assert.matches('changed after the snapshot request', message)
+        AssertUnchanged()
+        assert.equals('7-00000002', follower.listRows.armor.players[1])
+    end)
+
+    it('pulls a previously unknown configuration by ID from a guildmate', function()
+        local timer = CaptureDiscoveryTimer()
+        local id = '12345678-1234-1234-1234-123456789ABC'
+        publisher.configs[id] = {name = 'Imported Raid'}
+        __WOW_Input('/cleo replication pull ' .. id)
+        local requests = OfferCopies(timer, publisher)
+        assert.equals(id, requests[1].payload.configId)
+        Deliver(snapshotCommand, ServeCopy(publisher, requests[1]).payload, publisherName)
+        assert.equals('Imported Raid', follower.configs[id].name)
+        assert.equals(0, #follower.service:GetCheckpoints(id))
+    end)
+
+    it('preserves unsaved priority edits made before or during a guild pull', function()
+        local timer = CaptureDiscoveryTimer()
+        local original = lists.listPriorityTab
+        local dirty, message = true, nil
+        lists.listPriorityTab = {
+            IsVisible = function() return true end,
+            HasPendingChanges = function() return dirty end,
+        }
+        finally(function() lists.listPriorityTab = original end)
+        follower.configs.raid.modifiedAt, publisher.configs.raid.modifiedAt = 10, 20
+
+        local started, reason = replication:PullFromGuild(configId, function() end)
+        assert.is_nil(started)
+        assert.matches('Save or revert pending edits', reason)
+
+        dirty = false
+        assert(replication:PullFromGuild(configId, function(_, detail) message = detail end))
+        local requests = OfferCopies(timer, publisher)
+        dirty = true
+        Deliver(snapshotCommand, ServeCopy(publisher, requests[1]).payload, publisherName)
+        assert.matches('Save or revert pending edits', message)
+        AssertUnchanged()
+    end)
+
+    it('leaves the saved copy in place when a guild reply times out', function()
+        local timer = CaptureDiscoveryTimer()
+        follower.configs.raid.modifiedAt, publisher.configs.raid.modifiedAt = 10, 20
+        local message
+        assert(replication:PullFromGuild(configId, function(_, reason) message = reason end))
+        local requests = OfferCopies(timer, publisher)
+        timer()()
+        assert.matches('Timed out while waiting for guild copies', message)
+        Deliver(snapshotCommand, ServeCopy(publisher, requests[1]).payload, publisherName)
+        AssertUnchanged()
     end)
 
     it('pulls a full snapshot through the replication prefix and saves an undo checkpoint', function()
@@ -322,7 +494,7 @@ describe('Guild replication publisher protocol', function()
         local reply = Reply(1, true)
         Deliver(snapshotCommand, reply, publisherName, C.CommPrefixes.Lists)
         Deliver(snapshotCommand, reply, publisherName, nil, C.Channels.Guild)
-        for _, version in ipairs({false, 1, 2, 3, 5, '4'}) do
+        for _, version in ipairs({false, 1, 2, 3, 4, 6, '5'}) do
             reply.version = version or nil
             Deliver(snapshotCommand, reply, publisherName)
         end
@@ -694,9 +866,6 @@ describe('Guild replication publisher protocol', function()
         UseClient(follower)
         follower.configs.raid.name = 'My Local Raid'
         __WOW_Input('/cleo replication publisher "My Local Raid" 7 "Mira Birch"')
-        __WOW_Input('/cleo replication pull "My Local Raid"')
-        assert.matches('Local configuration has no replication baseline', messages(), 1, true)
-        assert.is_nil(sent[requestCommand])
         __WOW_Input('/cleo replication replace "My Local Raid"')
         __WOW_Input('/cleo replication status raid')
         assert.matches('Publisher Mira Birch (generation 7)', messages(), 1, true)
@@ -740,7 +909,7 @@ describe('Guild replication publisher protocol', function()
 
         UseClient(follower)
         __WOW_Input('/cleo replication publisher ' .. id:lower() .. ' 1 "Mira Birch"')
-        __WOW_Input('/cleo replication pull ' .. id)
+        __WOW_Input('/cleo replication replace ' .. id)
         local request = sent[requestCommand].payload
         assert.equals(id, request.configId)
         UseClient(publisher)

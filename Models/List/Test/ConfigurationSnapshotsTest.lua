@@ -93,6 +93,21 @@ describe("Configuration snapshots", function()
         assert.is_false(service:MatchesConfigurationSnapshot('raid', reordered))
     end)
 
+    it('fingerprints saved rows independently of manifest order and includes dates and sparse priorities', function()
+        local fingerprint = assert(service:ConfigurationSnapshotFingerprint('raid', incoming))
+        local reordered = ChangeSnapshot(incoming, function(content)
+            content.listIds[1], content.listIds[2] = content.listIds[2], content.listIds[1]
+        end)
+        assert.equals(fingerprint, service:ConfigurationSnapshotFingerprint('raid', reordered))
+
+        local changedDate = ChangeSnapshot(incoming, function(content) content.configuration.modifiedAt = 12 end)
+        local movedPlayer = ChangeSnapshot(incoming, function(content)
+            content.lists.armor.players[5], content.lists.armor.players[4] = content.lists.armor.players[4], nil
+        end)
+        assert.is_not_equal(fingerprint, service:ConfigurationSnapshotFingerprint('raid', changedDate))
+        assert.is_not_equal(fingerprint, service:ConfigurationSnapshotFingerprint('raid', movedPlayer))
+    end)
+
     it("replaces the complete configuration and restores the exact pre-apply rows", function()
         -- Lookups before the reply arrives should leave the captured base equivalent.
         assert(service.Configuration:Get('raid'))

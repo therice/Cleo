@@ -33,7 +33,7 @@ local function ShowUsage(self)
     self:Print('/cleo replication status|discover|owner|publish|pull|replace|checkpoints <configuration>')
     self:Print('/cleo replication publisher <configuration> <generation> "Full Character Name"')
     self:Print('/cleo replication restore <configuration> <checkpoint ID>')
-    self:Print('Replace explicitly allows the next pull to overwrite local changes.')
+    self:Print('Pull checks with online guildmates. Replace explicitly uses the configured publisher.')
 end
 
 local function ShowStatus(self, configId, name)
@@ -48,23 +48,33 @@ local function ShowStatus(self, configId, name)
         self:Print(format('Publisher %s (generation %d)', status.publisher, status.generation))
         if status.published then self:Print('A published snapshot is available on this character.') end
         if status.received then self:Print('A previously accepted snapshot is available for comparison.') end
-    else
-        self:Print('Use /cleo replication owner to approve the stored owner as publisher.')
     end
-    self:Print(status.pending and 'Waiting for a snapshot reply.' or 'No snapshot request is pending.')
+    if status.guildPull then
+        self:Print('Waiting for guild copies.')
+    else
+        self:Print(status.pending and 'Waiting for a snapshot reply.' or 'No snapshot request is pending.')
+    end
 end
 
 local function RequestSnapshot(self, configId, name, replaceLocal)
-    local requested, message = Replication():RequestSnapshot(configId, replaceLocal, function(applied, result)
-        if applied then
+    local function OnResult(applied, result, current)
+        if current then
+            self:Print(format('The saved copy of %s is current among guild replies.', name))
+        elseif applied then
             self:Print(format('Snapshot received for %s.', name))
             if result then self:Print(format('Undo checkpoint %s', result)) end
         else
             self:PrintWarning(result)
         end
-    end)
+    end
+    local requested, message
+    if replaceLocal then
+        requested, message = Replication():RequestSnapshot(configId, true, OnResult)
+    else
+        requested, message = Replication():PullFromGuild(configId, OnResult)
+    end
     if requested then
-        self:Print(format('Requested a snapshot for %s. Check with /cleo replication status %s.', name, configId))
+        self:Print(format('Requested a copy of %s. Check with /cleo replication status %s.', name, configId))
     else
         self:PrintWarning(message)
     end
@@ -73,7 +83,8 @@ end
 local function DiscoverCopies(self, configId, name)
     local requested, message = Replication():Discover(configId, function(peers, reason)
         if not peers then return self:PrintWarning(reason) end
-        local names = Util.Tables.Values(peers)
+        local names = {}
+        for _, peer in pairs(peers) do names[#names + 1] = peer.name end
         table.sort(names)
         if #names == 0 then return self:Print(format('No guildmate offered a saved copy of %s.', name)) end
         self:Print(format('Guildmates with a saved copy of %s include %s.', name, table.concat(names, ', ')))
