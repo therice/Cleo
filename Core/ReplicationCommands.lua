@@ -30,7 +30,7 @@ end
 local function ShowUsage(self)
     self:Print('Use /cleo rm to toggle guild replication.')
     self:Print('Use a configuration ID or put its full name in quotes.')
-    self:Print('/cleo replication status|owner|publish|pull|replace|checkpoints <configuration>')
+    self:Print('/cleo replication status|discover|owner|publish|pull|replace|checkpoints <configuration>')
     self:Print('/cleo replication publisher <configuration> <generation> "Full Character Name"')
     self:Print('/cleo replication restore <configuration> <checkpoint ID>')
     self:Print('Replace explicitly allows the next pull to overwrite local changes.')
@@ -70,13 +70,27 @@ local function RequestSnapshot(self, configId, name, replaceLocal)
     end
 end
 
+local function DiscoverCopies(self, configId, name)
+    local requested, message = Replication():Discover(configId, function(peers, reason)
+        if not peers then return self:PrintWarning(reason) end
+        local names = Util.Tables.Values(peers)
+        table.sort(names)
+        if #names == 0 then return self:Print(format('No guildmate offered a saved copy of %s.', name)) end
+        self:Print(format('Guildmates with a saved copy of %s include %s.', name, table.concat(names, ', ')))
+    end)
+    if not requested then return self:PrintWarning(message) end
+    self:Print(format('Looking for guildmates with a saved copy of %s.', name))
+end
+
 function AddOn:ConfirmReplicationOwner(candidate)
     local approved, name = Replication():ApproveOwner(candidate)
     if not approved then return self:PrintWarning(name) end
     self:Print(format('Approved %s as publisher for %s.', name, candidate.configurationName))
 end
 
-local ArgumentCounts = {status = 0, owner = 0, publisher = 2, publish = 0, pull = 0, replace = 0, checkpoints = 0, restore = 1}
+local ArgumentCounts = {
+    status = 0, discover = 0, owner = 0, publisher = 2, publish = 0, pull = 0, replace = 0, checkpoints = 0, restore = 1,
+}
 
 function AddOn:HandleReplicationCommand(action, reference, ...)
     action = action and action:lower()
@@ -109,6 +123,8 @@ function AddOn:HandleReplicationCommand(action, reference, ...)
         if result then self:Print(format('Undo checkpoint %s', result)) end
     elseif not self:ReplicationModeEnabled() then
         self:PrintWarning('Replication is off. Use /cleo rm to enable it.')
+    elseif action == 'discover' then
+        DiscoverCopies(self, configId, name)
     elseif action == 'owner' then
         local candidate, message = Replication():GetOwnerCandidate(configId)
         if not candidate then return self:PrintWarning(message) end

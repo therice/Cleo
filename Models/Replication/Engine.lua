@@ -9,9 +9,10 @@ local Comm = AddOn.RequireOnUse('Core.Comm')
 local Replication = AddOn.Instance('Models.Replication.Engine', function() return {} end)
 
 local Prefix = C.CommPrefixes.Replication
-local ProtocolVersion, RequestLifetime = 3, 120
+local ProtocolVersion, RequestLifetime, DiscoveryLifetime = 4, 120, 10
 local InitialGeneration = 1
 local RequestCommand, SnapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
+local DiscoveryRequest, DiscoveryOffer = C.Commands.ReplicationDiscoveryRequest, C.Commands.ReplicationDiscoveryOffer
 
 function Replication:IsRunning()
     return self.pending ~= nil
@@ -22,6 +23,16 @@ function Replication:Start()
     self.pending = {}
     self.Send = Comm():GetSender(Prefix)
     self.subscriptions = Comm():BulkSubscribe(Prefix, {
+        [DiscoveryRequest] = function(data, sender, _, channel)
+            if channel == C.Channels.Guild and type(data) == 'table' then
+                self:OnDiscoveryRequest(sender, data[1])
+            end
+        end,
+        [DiscoveryOffer] = function(data, sender, _, channel)
+            if channel == C.Channels.Whisper and type(data) == 'table' then
+                self:OnDiscoveryOffer(sender, data[1])
+            end
+        end,
         [RequestCommand] = function(data, sender, _, channel)
             if channel == C.Channels.Whisper and type(data) == 'table' then
                 self:OnSnapshotRequest(sender, data[1])
@@ -39,6 +50,12 @@ function Replication:Stop()
     if not self:IsRunning() then return end
     AddOn.Unsubscribe(self.subscriptions)
     self.pending, self.subscriptions = nil, nil
+    local discovery = self.discovery
+    if discovery then
+        self.discovery = nil
+        AddOn:CancelTimer(discovery.timer)
+        discovery.onComplete(nil, 'Guild discovery stopped')
+    end
 end
 
 local function ValidConfigId(id)
@@ -260,6 +277,58 @@ end
 local function ValidEnvelope(payload)
     return type(payload) == 'table' and payload.version == ProtocolVersion and ValidConfigId(payload.configId)
         and type(payload.cid) == 'string' and #payload.cid == 36
+end
+
+--- Report responding guildmate names by player GUID when the discovery window ends.
+function Replication:Discover(configId, onComplete)
+    if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
+    local guild, service = ExchangeContext(self)
+    if not guild then return nil, 'Replication is unavailable' end
+    if self.discovery then return nil, 'Guild discovery is already in progress' end
+
+    local discovery = {
+        cid = Util.UUID.UUID(), guild = guild, service = service, configId = configId,
+        expires = GetTime() + DiscoveryLifetime, peers = {}, onComplete = onComplete,
+    }
+    self.discovery = discovery
+    discovery.timer = AddOn:ScheduleTimer(function()
+        if self.discovery ~= discovery then return end
+        self.discovery = nil
+        local currentGuild, currentService = ExchangeContext(self)
+        if currentGuild == discovery.guild and currentService == discovery.service then
+            discovery.onComplete(discovery.peers)
+        else
+            discovery.onComplete(nil, 'Guild discovery stopped')
+        end
+    end, DiscoveryLifetime)
+    self:Send(C.guild, DiscoveryRequest, {version = ProtocolVersion, configId = configId, cid = discovery.cid})
+    return true
+end
+
+function Replication:OnDiscoveryRequest(sender, request)
+    if not ValidEnvelope(request) then return end
+    local guild, service = ExchangeContext(self)
+    if not guild then return end
+
+    local member = GuildMember(sender)
+    if not member or member.guid == AddOn.player.guid then return end
+    local configId = request.configId
+    if service.Configuration.db[configId] and service:CapturePublishableConfigurationSnapshot(configId) then
+        self:Send(member.name, DiscoveryOffer, {version = ProtocolVersion, configId = configId, cid = request.cid})
+    end
+end
+
+function Replication:OnDiscoveryOffer(sender, offer)
+    local discovery = self.discovery
+    if not discovery or not ValidEnvelope(offer) or offer.cid ~= discovery.cid
+        or offer.configId ~= discovery.configId or GetTime() >= discovery.expires then return end
+    local guild, service = ExchangeContext(self)
+    if guild ~= discovery.guild or service ~= discovery.service then return end
+
+    local member = GuildMember(sender)
+    if member and member.guid ~= AddOn.player.guid then
+        discovery.peers[member.guid] = member.name
+    end
 end
 
 function Replication:OnSnapshotRequest(sender, request)

@@ -1,6 +1,6 @@
 local AddOn, C, guildStorage, replication, lists, listsDp, comm, Service, Player
-local requestCommand, snapshotCommand
-local protocolVersion = 3
+local requestCommand, snapshotCommand, discoveryRequest, discoveryOffer
+local protocolVersion = 4
 local guildName, configId, generation = 'Snapshot Guild', 'raid', 7
 local publisherName, followerName, otherName = 'Mira Birch', 'Nell Ward', 'Mira Ash'
 local publisherGuid, followerGuid, otherGuid = 'Player-7-00000001', 'Player-7-00000002', 'Player-7-00000003'
@@ -13,6 +13,7 @@ describe('Guild replication publisher protocol', function()
         AddOnLoaded(name, true)
         C = AddOn.Constants
         requestCommand, snapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
+        discoveryRequest, discoveryOffer = C.Commands.ReplicationDiscoveryRequest, C.Commands.ReplicationDiscoveryOffer
         guildStorage = AddOn:GetLibrary('GuildStorage')
         replication = AddOn.Require('Models.Replication.Engine')
         lists = AddOn:ListsModule()
@@ -155,6 +156,139 @@ describe('Guild replication publisher protocol', function()
         button:GetScript('OnClick')(button, 'LeftButton', false)
     end
 
+    local function CaptureDiscoveryTimer()
+        local timer
+        local cancelled = {}
+        local schedule = stub(AddOn, 'ScheduleTimer', function(_, callback)
+            timer = callback
+            return callback
+        end)
+        local cancel = stub(AddOn, 'CancelTimer', function(_, handle)
+            if handle then cancelled[handle] = true end
+        end)
+        finally(function()
+            schedule:revert()
+            cancel:revert()
+        end)
+        return function() return timer end, cancelled
+    end
+
+    it('discovers a guildmate with a saved copy without requiring them to be the owner or publisher', function()
+        local messages = CaptureMessages()
+        local timer = CaptureDiscoveryTimer()
+        SetOwners(publisher, otherGuid)
+        __WOW_Input('/cleo replication discover "Local configuration"')
+        assert.matches('Looking for guildmates', messages(), 1, true)
+        local request = sent[discoveryRequest]
+        assert.equals(C.CommPrefixes.Replication, request.prefix)
+        assert.equals(C.Channels.Guild, request.channel)
+        assert.equals(protocolVersion, request.payload.version)
+        assert.equals(configId, request.payload.configId)
+
+        Deliver(discoveryRequest, request.payload, followerName, nil, C.Channels.Guild)
+        assert.is_nil(sent[discoveryOffer])
+        UseClient(publisher)
+        Deliver(discoveryRequest, request.payload, followerName, nil, C.Channels.Guild)
+        local offer = sent[discoveryOffer]
+        assert.equals(C.CommPrefixes.Replication, offer.prefix)
+        assert.equals(C.Channels.Whisper, offer.channel)
+        assert.equals(followerName, offer.target)
+        assert.same(request.payload, offer.payload)
+        assert.is_nil(publisher.service:GetConfigurationState(configId))
+
+        UseClient(follower)
+        Deliver(discoveryOffer, offer.payload, publisherName)
+        Deliver(discoveryOffer, offer.payload, 'mira birch-Realm1')
+        timer()()
+        assert.matches('Guildmates with a saved copy of Local configuration include Mira Birch.', messages(), 1, true)
+        AssertUnchanged()
+        assert.is_nil(follower.service:GetConfigurationState(configId))
+    end)
+
+    it('responds only to matching guild requests when a valid saved copy is available outside a raid', function()
+        UseClient(publisher)
+        local request = {version = protocolVersion, configId = configId, cid = '01234567-1234-1234-1234-012345678901'}
+        Deliver(discoveryRequest, request, followerName)
+        Deliver(discoveryRequest, request, 'Outside Guild', nil, C.Channels.Guild)
+        Deliver(discoveryRequest, request, followerName, C.CommPrefixes.Lists, C.Channels.Guild)
+        request.version = protocolVersion - 1
+        Deliver(discoveryRequest, request, followerName, nil, C.Channels.Guild)
+        request.version, request.configId = protocolVersion, 'unknown-config'
+        Deliver(discoveryRequest, request, followerName, nil, C.Channels.Guild)
+        request.configId = configId
+        inRaid = true
+        Deliver(discoveryRequest, request, followerName, nil, C.Channels.Guild)
+        inRaid = false
+        publisher.listRows.armor.players[0] = '7-00000001'
+        Deliver(discoveryRequest, request, followerName, nil, C.Channels.Guild)
+        assert.is_nil(sent[discoveryOffer])
+
+        publisher.listRows.armor.players[0] = nil
+        Deliver(discoveryRequest, request, followerName, nil, C.Channels.Guild)
+        assert.equals(followerName, sent[discoveryOffer].target)
+    end)
+
+    it('rejects unrelated offers, keeps each guildmate once, and ignores late replies', function()
+        local timer = CaptureDiscoveryTimer()
+        local peers
+        assert(replication:Discover(configId, function(found) peers = found end))
+        local requested, reason = replication:Discover(configId, function() end)
+        assert.is_nil(requested)
+        assert.matches('already in progress', reason)
+
+        local offer = sent[discoveryRequest].payload
+        Deliver(discoveryOffer, offer, otherName, nil, C.Channels.Guild)
+        Deliver(discoveryOffer, offer, 'Outside Guild')
+        Deliver(discoveryOffer, offer, followerName)
+        local cid = offer.cid
+        offer.cid = '01234567-1234-1234-1234-012345678901'
+        Deliver(discoveryOffer, offer, otherName)
+        offer.cid, offer.configId = cid, 'other-config'
+        Deliver(discoveryOffer, offer, otherName)
+        offer.configId, offer.version = configId, protocolVersion - 1
+        Deliver(discoveryOffer, offer, otherName)
+        offer.version = protocolVersion
+        Deliver(discoveryOffer, offer, publisherName)
+        Deliver(discoveryOffer, offer, 'mira birch-Realm1')
+        now = now + 20
+        Deliver(discoveryOffer, offer, otherName)
+
+        timer()()
+        assert.same({[publisherGuid] = publisherName}, peers)
+        AssertUnchanged()
+    end)
+
+    it('reports discovery completion when no guildmate offers the requested configuration', function()
+        local messages = CaptureMessages()
+        local timer = CaptureDiscoveryTimer()
+        local id = '01234567-1234-1234-1234-012345678901'
+        __WOW_Input('/cleo replication discover ' .. id)
+        assert.equals(id, sent[discoveryRequest].payload.configId)
+        timer()()
+        assert.matches('No guildmate offered a saved copy of ' .. id, messages(), 1, true)
+    end)
+
+    it('cancels guild discovery on joining a raid and ignores its queued callbacks', function()
+        local timer, cancelled = CaptureDiscoveryTimer()
+        local peers, message, completions
+        completions = 0
+        assert(replication:Discover(configId, function(found, reason)
+            peers, message = found, reason
+            completions = completions + 1
+        end))
+        local offer = sent[discoveryRequest].payload
+        local timeout = timer()
+        inRaid = true
+        WoWAPI_FireEvent('GROUP_ROSTER_UPDATE')
+        assert.is_true(cancelled[timeout])
+        assert.equals('Guild discovery stopped', message)
+        Deliver(discoveryOffer, offer, publisherName)
+        timeout()
+        assert.is_nil(peers)
+        assert.equals(1, completions)
+        assert.is_nil(replication:Discover(configId, function() end))
+    end)
+
     it('pulls a full snapshot through the replication prefix and saves an undo checkpoint', function()
         UseClient(publisher)
         assert(replication:SetPublisher(configId, publisherName, generation))
@@ -188,7 +322,7 @@ describe('Guild replication publisher protocol', function()
         local reply = Reply(1, true)
         Deliver(snapshotCommand, reply, publisherName, C.CommPrefixes.Lists)
         Deliver(snapshotCommand, reply, publisherName, nil, C.Channels.Guild)
-        for _, version in ipairs({false, 1, 2, 4, '3'}) do
+        for _, version in ipairs({false, 1, 2, 3, 5, '4'}) do
             reply.version = version or nil
             Deliver(snapshotCommand, reply, publisherName)
         end
@@ -270,7 +404,7 @@ describe('Guild replication publisher protocol', function()
         assert(replication:PublishSnapshot(configId))
         Deliver(requestCommand, request, 'Outsider Smith')
         Deliver(requestCommand, request, publisherName)
-        request.version = 2
+        request.version = protocolVersion - 1
         Deliver(requestCommand, request, followerName)
         assert.is_nil(sent[snapshotCommand])
         request.version = protocolVersion
