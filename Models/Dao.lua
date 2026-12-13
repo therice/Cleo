@@ -94,14 +94,22 @@ function Dao:Clear(fireCallbacks, ...)
 end
 
 
+local function StoredAttributes(entity)
+	local attrs = entity:toTable()
+	attrs.id = nil
+	if Util.Objects.IsInstanceOf(entity, Versioned) then
+		attrs.modifiedAt = entity.modifiedAt
+	end
+	return attrs
+end
+
 -- C(reate)
 --- @param entity any the entity to add
 --- @param fireCallbacks boolean should callbacks be fired
 --- @param ... any additional callback arguments
 function Dao:Add(entity, fireCallbacks, ...)
 	fireCallbacks = Util.Objects.Default(fireCallbacks, true)
-	local asTable = entity:toTable()
-	asTable['id'] = nil
+	local asTable = StoredAttributes(entity)
 	Logging:Trace("Dao.Add[%s](%s) : %s", tostring(self.entityClass), tostring(entity.id), Util.Objects.ToString(asTable))
 	if self.ShouldPersist() then
 		if not entity.id then
@@ -153,10 +161,7 @@ function Dao:UpdateAll(entity, fireCallbacks, ...)
 
 	if self.ShouldPersist() then
 		if self.db[entity.id] then
-			local asTable = entity:toTable()
-			asTable['id'] = nil
-
-			self.module:SetDbValue(self.db, entity.id, asTable)
+			self.module:SetDbValue(self.db, entity.id, StoredAttributes(entity))
 
 			if fireCallbacks then
 				self:FireCallbacks(Events.EntityUpdated, EventDetail(entity, nil, nil, nil, ...))
@@ -244,6 +249,7 @@ function Dao:Update(entity, attr, fireCallbacks, ...)
 					self.Key(entity, 'revision'),
 					entity.revision
 				)
+				self.module:SetDbValue(self.db, self.Key(entity, 'modifiedAt'), entity.modifiedAt)
 			end
 		end
 

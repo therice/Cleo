@@ -163,6 +163,50 @@ describe("Lists", function()
 				ua
 			)
 		end)
+		it("keeps the most recently modified default even if another list has a higher revision", function()
+			local service = lists:GetService()
+			local earlier = service.Configuration:Create()
+			local later = service.Configuration:Create()
+			earlier.status, later.status = Configuration.Status.Active, Configuration.Status.Active
+			earlier.default, later.default = true, true
+			local earlierList = service.List:Create(earlier.id)
+			local laterList = service.List:Create(later.id)
+			local now = GetServerTime()
+			earlierList.revision, earlierList.modifiedAt = now + 10, now - 5
+			laterList.revision, laterList.modifiedAt = now + 1, now
+
+			finally(function()
+				service.List:Remove(earlierList, false)
+				service.List:Remove(laterList, false)
+				service.Configuration:Remove(earlier, false)
+				service.Configuration:Remove(later, false)
+			end)
+
+			service.Configuration:Add(earlier, false)
+			service.Configuration:Add(later, false)
+			service.List:Add(earlierList, false)
+			service.List:Add(laterList, false)
+			lists:ValidateConfigurations()
+			assert.is_false(service.Configuration:Get(earlier.id).default)
+			assert.is_true(service.Configuration:Get(later.id).default)
+		end)
+
+		it("shows the recorded modification time in list details", function()
+			local list = List('tooltip-config', 'tooltip-list', 'Tooltip')
+			list.modifiedAt, list.revision = GetServerTime(), GetServerTime() + 60
+			local labels = {}
+			local tip = {
+				AddDoubleLine = function(_, label, value) labels[label] = value end,
+				SetOwner = Util.Functions.Noop, AddLine = Util.Functions.Noop,
+				Show = Util.Functions.Noop, SetAnchorType = Util.Functions.Noop,
+				GetHeight = function() return 100 end,
+			}
+			lists:UpdateMoreInfo({moreInfo = tip, GetName = function() return 'TooltipTest' end}, list)
+			local formatter = AddOn.Package('Models').DateFormat('mm/dd/yyyy HH:MM:SS')
+			assert.equals(formatter:format(list.modifiedAt), labels[AddOn.Locale.modified])
+			assert.equals(list.revision, labels[AddOn.Locale.revision])
+		end)
+
 		it("handles dao events", function()
 			--- @type Models.Audit.TrafficRecord
 			local TrafficRecord = AddOn.Package('Models.Audit').TrafficRecord
@@ -277,14 +321,24 @@ describe("Lists", function()
 			assert(config)
 			assert.equal("614A4F87-AF52-34B4-E983-B9E8929D44AF", config.id)
 
+			local dao = lists:GetService().List
+			local source = dao:Get("615247A9-311F-57E4-0503-CC3F53E61597")
+			local now = GetServerTime()
+			source:NewRevision(now + 20)
+			source:NewRevision(now)
+			dao:Add(source, false)
 			local cbCalled = false
 			response = nil
-			listsDp:SendRequest(AddOn.player, function() cbCalled = true end, listsDp:CreateRequest(List.name, "615247A9-311F-57E4-0503-CC3F53E61597"))
+			listsDp:SendRequest(AddOn.player, function() cbCalled = true end, listsDp:CreateRequest(List.name, source.id))
 			assert(response)
 			assert(cbCalled)
 			local list = response:ResolvePayload()
 			assert(list)
-			assert.equal("615247A9-311F-57E4-0503-CC3F53E61597", list.id)
+			assert.equal(source.id, list.id)
+			assert.equals(now, response.modifiedAt)
+			assert.is_nil(response.payload.modifiedAt)
+			assert.equals(source:hash(), list:hash())
+			assert.equals(now, dao:Get(source.id):GetModifiedAt())
 
 			finally(function()
 				listsDp.OnResourceResponse =  OnResourceResponse
@@ -323,11 +377,24 @@ describe("Lists", function()
 			local configs = service:Configurations()
 			local config = Util.Tables.Values(configs)[1]
 
+			local list = Util.Tables.Values(service:Lists(config.id))[1]
+			local now = GetServerTime()
+			config:NewRevision(now + 10)
+			config:NewRevision(now - 1)
+			list:NewRevision(now + 10)
+			list:NewRevision(now)
+			service.Configuration:Add(config, false)
+			service.List:Add(list, false)
+
 			local _OnBroadcastRequest, _OnBroadcastReceived = listsDp.OnBroadcastRequest, listsDp.OnBroadcastReceived
 			local requestCount, receivedCount = 0, 0
 
 			listsDp.OnBroadcastReceived =  function(self, payload)
 				receivedCount = receivedCount + 1
+				assert.is_nil(payload.config.modifiedAt)
+				assert.is_nil(payload.lists[list.id].modifiedAt)
+				assert.equals(now - 1, payload.modifiedAt.config)
+				assert.equals(now, payload.modifiedAt.lists[list.id])
 				_OnBroadcastReceived(self, payload)
 			end
 
@@ -340,6 +407,8 @@ describe("Lists", function()
 
 			assert.equal(requestCount, 1)
 			assert.equal(receivedCount, 1)
+			assert.equals(now - 1, service.Configuration:Get(config.id):GetModifiedAt())
+			assert.equals(now, service.List:Get(list.id):GetModifiedAt())
 			finally(function()
 				listsDp.OnBroadcastRequest =  _OnBroadcastRequest
 				listsDp.OnBroadcastReceived =  _OnBroadcastReceived

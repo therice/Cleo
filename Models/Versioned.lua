@@ -38,8 +38,7 @@ function Versioned:initialize(version)
 	--- @type Models.SemanticVersion
 	self.version = version and SemanticVersion(version) or DefaultVersion
 	--- @type number
-	self.revision = 0
-	self:NewRevision()
+	self.revision = GetServerTime()
 end
 
 -- version is for compatibility across definitions
@@ -56,9 +55,10 @@ function Versioned.IncludeAttrsInRef(clazz)
 	end
 end
 
---- we only want to serialize the player's stripped guid which is enough
 function Versioned:toTable()
 	local t = Versioned.super.toTable(self)
+	-- Keep the entity payload and its hash compatible with older clients.
+	t.modifiedAt = nil
 	return t
 end
 
@@ -70,7 +70,12 @@ end
 function Versioned:NewRevision(revision)
 	revision = Util.Objects.Default(revision, GetServerTime())
 	if not Util.Objects.IsNumber(revision) then error('revision must be a number') end
-	self.revision = math.max(Date(revision, true).time, (self.revision or 0) + 1)
+	self.modifiedAt = revision
+	self.revision = math.max(revision, (self.revision or 0) + 1)
+end
+
+function Versioned:GetModifiedAt()
+	return self.modifiedAt or self.revision
 end
 
 function Versioned:RevisionAsDate()

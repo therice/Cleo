@@ -163,6 +163,13 @@ function Lists:GetActiveConfiguration()
 	return self.activeConfig
 end
 
+local function MoreRecentlyModified(first, second)
+	if not first or not second then return first ~= nil end
+	local firstTime, secondTime = first:GetModifiedAt(), second:GetModifiedAt()
+	if firstTime == secondTime then return first.revision > second.revision end
+	return firstTime > secondTime
+end
+
 function Lists:ValidateConfigurations()
 	Logging:Debug("ValidateConfigurations()")
 	local configs = self:GetService():Configurations(nil, true)
@@ -182,42 +189,11 @@ function Lists:ValidateConfigurations()
 					:Sort(
 						-- returns true when the first element must come before the second in the final order
 						function (c1, c2)
-							--Logging:Debug("Comparing : %s (c1) to %s (c2)", c1.name, c2.name)
-							-- cannot base which should be default purely based upon last time configuration was updated
-							-- instead should look at lists associated with configuration to see which was mostly
-							-- recently updated
-							local l1 = self:GetService():Lists(c1.id)
-							local l2 = self:GetService():Lists(c2.id)
-
-							-- if no lists for c1, then c2 comes 1st
-							if Util.Objects.IsNil(l1) or Util.Tables.Count(l1) == 0 then
-								return false
-							end
-
-							-- if no lists for c2, then c1 comes first
-							if Util.Objects.IsNil(l2) or Util.Tables.Count(l2) == 0 then
-								return true
-							end
-
-							-- sort the lists to find the most recent revision (date) for each
-							local l1MostRecent = Util(l1):Values():Sort(function(l1, l2) return l1.revision > l2.revision end)()[1]
-							local l2MostRecent = Util(l2):Values():Sort(function(l1, l2) return l1.revision > l2.revision end)()[1]
-
-							-- if no most recent list for c1, then c2 comes 1st
-							if Util.Objects.IsNil(l1MostRecent) then
-								return false
-							end
-
-							-- if no most recent list for c2, then c1 comes 1st
-							if Util.Objects.IsNil(l2MostRecent) then
-								return true
-							end
-
-							--Logging:Debug("%s/%s (l1) %s/%s (l2)", l1MostRecent.name, tostring(Date(l1MostRecent.revision)), l2MostRecent.name, tostring(Date(l2MostRecent.revision)))
-
-							-- compare most recent list revision for each configuration to determine which
-							-- configuration should become the default
-							return l1MostRecent.revision > l2MostRecent.revision
+							-- Compare the most recently edited list within each configuration.
+							local service = self:GetService()
+							local first = Util(service:Lists(c1.id)):Values():Sort(MoreRecentlyModified)()[1]
+							local second = Util(service:Lists(c2.id)):Values():Sort(MoreRecentlyModified)()[1]
+							return MoreRecentlyModified(first, second)
 						end)()
 
 			local defaultConfig = sorted[1]

@@ -2097,7 +2097,7 @@ function Lists:UpdateMoreInfo(tab, entity)
 		tip:AddLine(" ")
 		tip:AddDoubleLine(L["hash"], entity:hash(), 0.90, 0.80, 0.50, 1,1,1)
 		tip:AddDoubleLine(L["revision"], entity.revision, 0.90, 0.80, 0.50, 1,1,1)
-		tip:AddDoubleLine(L["modified"], FullDf:format(entity.revision), 0.90, 0.80, 0.50, 1,1,1)
+		tip:AddDoubleLine(L["modified"], FullDf:format(entity:GetModifiedAt()), 0.90, 0.80, 0.50, 1,1,1)
 
 		local leader = ListsDp:GetReplicaLeader(entity)
 		local c = leader and UIUtil.GetPlayerClassColor(leader) or C.Colors.Aluminum

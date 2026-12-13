@@ -197,6 +197,7 @@ function ListsDP:OnResourceRequest(sender, payload)
 			if resource then
 				local response = Response(request.type, request.id, request.cid)
 				response.payload = resource:toTable()
+				response.modifiedAt = resource.modifiedAt
 				self:SendResponse(sender, response)
 			else
 				Logging:Warn("OnResourceRequest() : could not find resource of type %s id %s", request.type, request.id)
@@ -223,6 +224,14 @@ local function IsCurrentReplicaReply(pending, revision)
 	return replica.running and leader and RequestSender(leader.id) == pending.sender
 		and revision >= leader:Term()
 		and (not pending.current or revision > (pending.revision or 0))
+end
+
+local function ApplyModifiedAt(resource, modifiedAt)
+	resource.modifiedAt = nil
+	if type(modifiedAt) == 'number' and modifiedAt >= 0 and modifiedAt % 1 == 0
+		and type(resource.revision) == 'number' and modifiedAt <= resource.revision then
+		resource.modifiedAt = modifiedAt
+	end
 end
 
 function ListsDP:OnResourceResponse(sender, payload)
@@ -263,6 +272,7 @@ function ListsDP:OnResourceResponse(sender, payload)
 
 	self.requestsTemp[payload.cid] = nil
 	if not dao.ShouldPersist() then return end
+	ApplyModifiedAt(resource, response.modifiedAt)
 	-- A resource received from a peer does not generate a local edit or traffic event.
 	dao:Add(resource, false)
 	Util.Functions.try(function()
@@ -282,8 +292,15 @@ function ListsDP:Broadcast(configId, target)
 	if Util.Strings.IsSet(configId) and Util.Strings.IsSet(target) then
 		local config = Lists:GetService().Configuration:Get(configId)
 		if config and config:IsAdminOrOwner(AddOn.player) then
-			local lists = Lists:GetService():Lists(configId)
-			self:Send(target, C.Commands.ConfigBroadcast, {config = config, lists = lists or {}})
+			local lists = Lists:GetService():Lists(configId) or {}
+			self:Send(target, C.Commands.ConfigBroadcast, {
+				config = config,
+				lists = lists,
+				modifiedAt = {
+					config = config.modifiedAt,
+					lists = Util.Tables.Copy(lists, function(list) return list.modifiedAt end),
+				},
+			})
 		end
 	end
 end
@@ -333,12 +350,16 @@ function ListsDP:OnBroadcastReceived(payload)
 		local lists = Util.Tables.Map(payload.lists, function(v) return List:reconstitute(v) end)
 		Logging:Debug("OnBroadcastReceived() : config id = %s, list count = %d", tostring(config.id), Util.Tables.Count(lists))
 		local service = Lists:GetService()
+		local modifiedAt = type(payload.modifiedAt) == 'table' and payload.modifiedAt or {}
+		local listModifiedAt = type(modifiedAt.lists) == 'table' and modifiedAt.lists or {}
+		ApplyModifiedAt(config, modifiedAt.config)
 
 		-- add will overwrite any current data (no need to delete in advance)
 		service.Configuration:Add(config, false)
 		Logging:Debug("OnBroadcastReceived() : updated/added config id = %s", tostring(config.id))
 
 		for _, list in pairs(lists) do
+			ApplyModifiedAt(list, listModifiedAt[list.id])
 			service.List:Add(list, false)
 			Logging:Debug("OnBroadcastReceived() : updated/added config id = %s, list id = %s", tostring(config.id), tostring(list.id))
 		end

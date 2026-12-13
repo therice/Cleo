@@ -93,6 +93,8 @@ describe("List resource replies", function()
         local updated = service.List:Get(list.id)
         assert.equals(latest.revision + 1, updated.revision)
         assert.same({'INVTYPE_CHEST'}, updated.equipment)
+        assert.is_true(updated:GetModifiedAt() < updated.revision)
+        assert.equals(older.modifiedAt, updated:GetModifiedAt())
     end)
 
     it("accepts the requested master looter copy when the raid cache stayed unchanged", function()
