@@ -1,0 +1,105 @@
+local AddOn, C, lists, dataPlane, Config, List, Player, Service, comm
+local configId, weaponsId, armorId = 'raid-config', 'weapons', 'armor'
+local masterName = 'Mira Birch'
+local masterGuid, followerGuid = 'Player-7-00000001', 'Player-7-00000002'
+
+describe('Raid configuration activation', function()
+    setup(function()
+        local name
+        name, AddOn = loadfile('Test/TestSetup.lua')(true, 'RaidConfiguration')
+        WoWAPI_SetUnitName('player', 'Nell', 'Ward', followerGuid)
+        AddOnLoaded(name, true)
+        C = AddOn.Constants
+        local models = AddOn.Package('Models.List')
+        Config, List, Service = models.Configuration, models.List, models.Service
+        Player = AddOn.Package('Models').Player
+        lists, dataPlane = AddOn:ListsModule(), AddOn:ListsDataPlaneModule()
+        comm = AddOn.Require('Core.Comm').private
+    end)
+
+    teardown(function() After() end)
+
+    local service, config, weapons, armor, activation, requests, retry, broadcast
+    local originalService, originalActive, originalMaster, stubs
+
+    before_each(function()
+        originalService, originalActive, originalMaster = lists:GetService(), lists.activeConfig, AddOn.masterLooter
+        service = Service({lists, {}}, {lists, {}})
+        lists.listsService, lists.activeConfig = service, nil
+        AddOn.masterLooter = Player(masterGuid, masterName, 'WARRIOR')
+        stubs = {
+            stub(lists, 'ScheduleTimer', function(_, callback) retry = callback end),
+            stub(dataPlane, 'SendRequest', function(_, to, _, ...)
+                assert.equals(AddOn.masterLooter:GetName(), to)
+                requests = {...}
+            end),
+            stub(dataPlane, 'SendBroadcastRequest', function(_, to, id) broadcast = {to, id} end),
+        }
+        requests, retry, broadcast = {}, nil, nil
+        config = Config(configId, 'Friday Raid')
+        config:GrantPermissions(AddOn.masterLooter, Config.Permissions.Owner)
+        weapons, armor = List(configId, weaponsId, 'Weapons'), List(configId, armorId, 'Armor')
+        weapons:AddEquipment('INVTYPE_WEAPON')
+        armor:AddEquipment('INVTYPE_HEAD')
+        activation = {config = config:ToRef(), lists = {weapons:ToRef(), armor:ToRef()}}
+    end)
+
+    after_each(function()
+        lists.listsService, lists.activeConfig, AddOn.masterLooter = originalService, originalActive, originalMaster
+        for _, mock in ipairs(stubs) do mock:revert() end
+    end)
+
+    local function Deliver(sender)
+        local message = comm:PrepareForSend(C.Commands.ActivateConfig, activation)
+        comm:ReceiveComm(C.CommPrefixes.Main, message, C.Channels.Raid, sender)
+    end
+
+    local function AssertMatchesAnnouncement()
+        local active = assert(lists:GetActiveConfiguration())
+        local verified = active:Verify(activation.config, activation.lists)
+        assert.is_true(verified[1].verified)
+        local listResults = verified[2]
+        assert.is_true(listResults[1][weaponsId].verified)
+        assert.is_true(listResults[1][armorId].verified)
+        assert.same({}, listResults[2])
+        assert.same({}, listResults[3])
+    end
+
+    it('requests the advertised configuration and a missing list before the local copy matches', function()
+        service.Configuration:Add(config, false)
+        service.List:Add(weapons, false)
+        local stale = service.Configuration:Get(configId)
+        stale.name = 'Stale local configuration'
+        service.Configuration:Update(stale, 'name', false)
+
+        Deliver(masterName)
+        assert.equals(1, #requests)
+        assert.equals('Configuration', requests[1].type)
+        assert.equals(configId, requests[1].id)
+
+        service.Configuration:Add(config, false)
+        retry()
+        assert.equals(1, #requests)
+        assert.equals('List', requests[1].type)
+        assert.equals(armorId, requests[1].id)
+
+        service.List:Add(armor, false)
+        retry()
+        AssertMatchesAnnouncement()
+    end)
+
+    it('asks for the full configuration when the local list set has an extra list', function()
+        service.Configuration:Add(config, false)
+        service.List:Add(weapons, false)
+        service.List:Add(armor, false)
+        local extra = List(configId, 'extra', 'Extra list')
+        service.List:Add(extra, false)
+
+        Deliver(masterName)
+        assert.same({masterName, configId}, broadcast)
+        service.List:Remove(extra, false)
+        retry()
+        AssertMatchesAnnouncement()
+    end)
+
+end)

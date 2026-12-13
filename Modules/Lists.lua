@@ -558,16 +558,25 @@ local ActivationState = {
 				AddOn:PrintError(L["invalid_configuration_max_attempts"])
 			else
 				local configForActivation = activation['config']
+				local needsFullConfiguration = false
 				-- setup mechanism for requesting remote resource should it be needed
 				-- it will vary based upon current strategy, but default to noop (which will be the case for None)
 				local enqueue, submit = Util.Functions.Noop, Util.Functions.False
 				-- todo : may be necessary/preferred to refresh the activation contents, as it's possible the
 				-- todo : original hash is no longer valid for a recently requested/received configuration or list
 				-- todo : however, in that case a new activation message should be received and restart the process
-				local submitAndReattempt = function(...)
+				local submitAndReattempt = function()
 					local delay = 30
+					local requested
+					if needsFullConfiguration and strategy ~= ActivationResourceRequestStrategy.None then
+						Util.Tables.Wipe(self.requests)
+						ListsDp:SendBroadcastRequest(originator, configForActivation.id)
+						requested = true
+					else
+						requested = submit()
+					end
 
-					if submit(...) then
+					if requested then
 						Logging:Trace("AttemptActivation() : scheduling another activation attempt in %d seconds", delay)
 						self.timer = lists:ScheduleTimer(function()  self:AttemptActivation(lists, originator, activation) end, delay)
 						return true
@@ -615,9 +624,7 @@ local ActivationState = {
 								--
 								-- no need to check version and revision here, just compare hashes of data
 								--
-								-- we intentionally pass 'activate' as that is what was requested and we need to compare
-								-- the active configuration against it
-								local verification = lists.activeConfig:Verify(activate, activation['lists'])
+								local verification = activated:Verify(configForActivation, activation['lists'])
 								-- index 1 is always the configuration verification
 								local v = verification[1]
 								if not v.verified then
@@ -633,7 +640,8 @@ local ActivationState = {
 								else
 									-- index 2 is the list verifications
 									local listResults = verification[2]
-									local verifications, missing, extra = listResults[1], listResults[2], listResults[3]
+									local verifications, extraLocally, missingLocally = listResults[1], listResults[2], listResults[3]
+									needsFullConfiguration = #extraLocally > 0
 
 									for id, vfn in pairs(verifications) do
 										if not vfn.verified then
@@ -647,15 +655,13 @@ local ActivationState = {
 										end
 									end
 
-									for _, id in pairs(missing) do
+									for _, id in pairs(missingLocally) do
 										Logging:Warn("AttemptActivation(%s)[List] : Missing", tostring(id))
 										enqueue(id, List.name)
 									end
 
-									for _, id in pairs(extra) do
-										Logging:Warn("AttemptActivation(%s)[List] : Extra (this should not occur unless player is the admin/owner and not current master looter)", id)
-										-- no request to make for an extra one, the sender won't have it
-										-- signifies an issue with owners/admins not having synchronized config/list data
+									for _, id in pairs(extraLocally) do
+										Logging:Warn("AttemptActivation(%s)[List] : Extra local list", id)
 									end
 								end
 							end

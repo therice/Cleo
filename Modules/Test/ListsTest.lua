@@ -477,7 +477,7 @@ describe("Lists", function()
 									activated.Verify = function(self, config, lists)
 										local verification = _Verify(self, config, lists)
 										local listResults = verification[2]
-										local listsMissing = listResults[2]
+										local listsMissing = listResults[3]
 
 										Util.Tables.Push(listsMissing, '615247A9-311F-57E4-0503-CC3F53E61599')
 
