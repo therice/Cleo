@@ -387,7 +387,7 @@ local function CompareCopies(configuration, lists, incoming, keepDates)
     if not configuration then return incoming.configuration and 1 or 0 end
     if not incoming.configuration then return -1 end
 
-    local order, datesChanged = 0, false
+    local order = 0
     local function CompareChange(localTime, incomingTime, description)
         if not NonnegativeInteger(localTime) or not NonnegativeInteger(incomingTime) or localTime == incomingTime then
             return nil, format('Cannot determine which copy has the newer %s', description)
@@ -407,7 +407,6 @@ local function CompareCopies(configuration, lists, incoming, keepDates)
         -- An unchanged record can carry an older timestamp from a peer's saved copy.
         if keepDates and KeepNewerDate(incomingRow, localRow.modifiedAt) then
             incomingRow.revision = math.max(incomingRow.revision, localRow.revision or 0)
-            datesChanged = true
         end
         return true
     end
@@ -443,49 +442,37 @@ local function CompareCopies(configuration, lists, incoming, keepDates)
         end
     elseif keepDates and NonnegativeInteger(localTime) and localTime > (incomingTime or -1) then
         remote.listSetModifiedAt = localTime
-        datesChanged = true
     end
 
-    return order, nil, datesChanged
+    return order
 end
 
---- Select a copy only when its contents are equivalent to or newer than every other copy.
-function Service:SelectConfigurationSnapshot(configId, base, snapshots)
-    local current, message = LoadSnapshot(configId, base)
-    if not current then return nil, message end
-    local copies = {{content = current}}
+local function SelectNewestCopy(current, snapshots)
+    local copies = {current}
     for _, snapshot in pairs(snapshots) do
-        local content, reason = LoadPublishedSnapshot(configId, snapshot)
+        local content, reason = LoadPublishedSnapshot(current.configId, snapshot)
         if not content then return nil, reason end
-        copies[#copies + 1] = {content = content, snapshot = snapshot}
+
+        -- Fold equivalent copies into the local comparison base before ranking changes.
+        if CompareCopies(content.configuration, content.lists, current) == 0 then
+            CompareCopies(content.configuration, content.lists, current, true)
+        else
+            copies[#copies + 1] = content
+        end
     end
 
     for _, candidate in ipairs(copies) do
         local newest = true
-        local matching = not candidate.snapshot and {}
         for _, other in ipairs(copies) do
             if other ~= candidate then
-                local order = CompareCopies(other.content.configuration, other.content.lists, candidate.content)
+                local order = CompareCopies(other.configuration, other.lists, candidate)
                 if not order or order < 0 then
                     newest = false
                     break
                 end
-                if matching and order == 0 then matching[#matching + 1] = other.content end
             end
         end
-        if newest then
-            if candidate.snapshot then return candidate.snapshot end
-            -- Confirm the saved contents first, then collect dates backed by matching guild copies.
-            local datesChanged = false
-            for _, content in ipairs(matching) do
-                local _, _, changed = CompareCopies(content.configuration, content.lists, current, true)
-                if changed then datesChanged = true end
-            end
-            if not datesChanged then return nil end
-            local snapshot = Encode(current)
-            if not snapshot then return nil, 'Could not serialize configuration snapshot' end
-            return snapshot
-        end
+        if newest then return candidate end
     end
     return nil, 'Guild copies disagree. Could not identify a newer complete copy.'
 end
@@ -499,6 +486,49 @@ function Service:MatchesConfigurationSnapshot(configId, snapshot)
 
     local configuration, lists = SnapshotRows(self, configId)
     return HasSnapshotRows(content, configuration, lists)
+end
+
+local function ApplyNewerCopy(service, configId, current, incoming)
+    local order, comparisonError = CompareCopies(current.configuration, current.lists, incoming, true)
+    if not order then return nil, comparisonError end
+    if order < 0 then return nil, 'The received copy is older than the local copy' end
+    if order == 0 then
+        -- The saved contents already match. Keep their identity and update only the dates.
+        local saved = service.Configuration.db[configId]
+        local datesChanged = KeepNewerDate(saved, incoming.configuration.modifiedAt)
+        if saved.listSetModifiedAt ~= incoming.configuration.listSetModifiedAt then
+            service:SetListSetModifiedAt(configId, incoming.configuration.listSetModifiedAt)
+            datesChanged = true
+        end
+        for id, list in pairs(incoming.lists) do
+            if KeepNewerDate(service.List.db[id], list.modifiedAt) then datesChanged = true end
+        end
+        return true, nil, datesChanged
+    end
+
+    return ReplaceSavedConfiguration(service, configId, incoming.configuration, incoming.lists)
+end
+
+--- Apply one complete guild copy when it can be ordered against every reply and the saved copy.
+--- @return boolean? applied, string? undoCheckpointIdOrError, boolean? unchanged, boolean? datesChanged
+function Service:ApplyNewestConfigurationSnapshot(configId, base, snapshots)
+    if not self.Configuration.ShouldPersist() then return nil, 'List persistence is disabled' end
+    if not ValidId(configId) then return nil, 'Invalid configuration ID' end
+
+    local current, message = LoadSnapshot(configId, base)
+    if not current then return nil, message end
+    local configuration, lists = SnapshotRows(self, configId)
+    if not HasSnapshotRows(current, configuration, lists) then
+        return nil, 'Local configuration or lists changed after the snapshot request'
+    end
+
+    local incoming, reason = SelectNewestCopy(current, snapshots)
+    if not incoming then return nil, reason end
+    if HasSnapshotRows(incoming, configuration, lists) then return true, nil, true end
+
+    -- Keep the learned dates in memory until the full copy has passed selection and can be saved.
+    local applied, result, datesChanged = ApplyNewerCopy(self, configId, current, incoming)
+    return applied, result, nil, datesChanged
 end
 
 --- Apply a complete snapshot if local data still matches the state captured before the request.
@@ -519,24 +549,6 @@ function Service:ApplyConfigurationSnapshot(configId, snapshot, base, requireNew
         return nil, 'Local configuration or lists changed after the snapshot request'
     end
 
-    if requireNewer then
-        local order, comparisonError = CompareCopies(configuration, lists, incoming, true)
-        if not order then return nil, comparisonError end
-        if order < 0 then return nil, 'The received copy is older than the local copy' end
-        if order == 0 then
-            -- The saved contents already match. Keep their identity and update only the dates.
-            local saved = self.Configuration.db[configId]
-            local datesChanged = KeepNewerDate(saved, incoming.configuration.modifiedAt)
-            if saved.listSetModifiedAt ~= incoming.configuration.listSetModifiedAt then
-                self:SetListSetModifiedAt(configId, incoming.configuration.listSetModifiedAt)
-                datesChanged = true
-            end
-            for id, list in pairs(incoming.lists) do
-                if KeepNewerDate(self.List.db[id], list.modifiedAt) then datesChanged = true end
-            end
-            return true, nil, datesChanged
-        end
-    end
-
+    if requireNewer then return ApplyNewerCopy(self, configId, before, incoming) end
     return ReplaceSavedConfiguration(self, configId, incoming.configuration, incoming.lists)
 end

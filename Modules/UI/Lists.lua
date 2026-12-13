@@ -108,7 +108,7 @@ function Lists:OnResourceRequestCompleted(_, resource)
 			end
 
 			if Util.Objects.IsInstanceOf(resource, List) and self.listTab then
-				self.listTab:Refresh(resource)
+				self.listTab:Refresh()
 			end
 		end
 	)
@@ -1178,6 +1178,15 @@ function Lists:LayoutListTab(tab)
 		return tab.lists:Selected()
 	end
 
+	local function LoadLists(config, selectedId)
+		local entries = config and module:GetService():Lists(config.id) or {}
+		local order = AlphabeticalOrder(entries)
+		tab.lists:SetList(entries, order)
+		tab.lists:SetTo(selectedId and Util.Tables.Find(order, selectedId))
+		tab:Update()
+		module.bulkManageFrame:Update()
+	end
+
 	tab.delete =
 		UI:New('ButtonClose', tab)
 			:Point("TOPRIGHT", tab.lists, "TOPRIGHT", -5, 25)
@@ -1228,11 +1237,7 @@ function Lists:LayoutListTab(tab)
 				function(item)
 					local config = item.value
 					Logging:Trace("List.Config.OnValueChanged(%s)", tostring(config.id))
-					local lists = module:GetService():Lists(config.id)
-					tab.lists:SetList(lists, AlphabeticalOrder(lists))
-					tab.lists:ClearSelection()
-					tab:Update()
-					tab:SetButtonsEnabled(config)
+					LoadLists(config)
 					return true
 				end
 			)
@@ -1297,11 +1302,18 @@ function Lists:LayoutListTab(tab)
 		end
 	end
 
-	tab.Refresh = function(self, list)
+	tab.Refresh = function(self)
 		Logging:Trace("Lists.ListsTab:Refresh()")
+		local selected = SelectedList()
 		local configs = module:GetService():Configurations()
 		self.config:SetList(configs, AlphabeticalOrder(configs))
-		self:ListUpdated(nil, {entity=list})
+		local config = SelectedConfiguration()
+		if config then
+			self.config:SetText(config.name)
+		else
+			self.config:ClearValue()
+		end
+		LoadLists(config, selected and selected.id)
 	end
 
 	-- various tabs related to a configuration list
@@ -1826,7 +1838,11 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 
 		Logging:Trace("UpdatePriorities(%s) : reschedule(%s)", list and list.id or 'nil', tostring(reschedule))
 		if reschedule then
-			AddOn:ScheduleTimer(function() tab:UpdatePriorities(true, list) end, 6)
+			AddOn:ScheduleTimer(function()
+				if tab:IsVisible() and list == listSupplier() and not tab:HasPendingChanges() then
+					tab:UpdatePriorities()
+				end
+			end, 6)
 		end
 	end
 

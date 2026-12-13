@@ -356,10 +356,16 @@ function Replication:OnSnapshotRequest(sender, request)
     })
 end
 
-local function ApplyGuildCopy(self, pull, snapshot, requireNewer)
+local function ApplyGuildCopy(self, pull, replacement)
     if AddOn:ListsModule():HasUnsavedEdits() then return CompleteGuildPull(self, pull, nil, UnsavedEdits) end
-    local applied, result, datesChanged = pull.service:ApplyConfigurationSnapshot(pull.configId, snapshot, pull.base, requireNewer)
-    CompleteGuildPull(self, pull, applied, result, nil, datesChanged)
+    if replacement then
+        local applied, result = pull.service:ApplyConfigurationSnapshot(pull.configId, replacement, pull.base)
+        return CompleteGuildPull(self, pull, applied, result)
+    end
+    local applied, result, unchanged, datesChanged =
+        pull.service:ApplyNewestConfigurationSnapshot(pull.configId, pull.base, pull.snapshots)
+    if not applied and pull.automatic then Logging:Warn('Keeping the local configuration %s (%s)', pull.configId, result) end
+    CompleteGuildPull(self, pull, applied, result, unchanged, datesChanged)
 end
 
 function Replication:OnSnapshot(sender, reply)
@@ -375,7 +381,7 @@ function Replication:OnSnapshot(sender, reply)
     if pull.replacementGuid then
         if member.guid ~= pull.replacementGuid or reply.fingerprint ~= nil then return end
         if reply.snapshot == nil then return CompleteGuildPull(self, pull, nil, 'That guildmate has no valid saved copy') end
-        return ApplyGuildCopy(self, pull, reply.snapshot, false)
+        return ApplyGuildCopy(self, pull, reply.snapshot)
     end
 
     if not ValidFingerprint(reply.fingerprint) then return end
@@ -403,17 +409,5 @@ function Replication:OnSnapshot(sender, reply)
     pull.snapshots[fingerprint], pull.sources[fingerprint] = reply.snapshot, nil
     if next(pull.sources) then return end
 
-    local chosen, reason = service:SelectConfigurationSnapshot(pull.configId, pull.base, pull.snapshots)
-    if reason then
-        if pull.automatic then Logging:Warn('Keeping the local configuration %s (%s)', pull.configId, reason) end
-        return CompleteGuildPull(self, pull, nil, reason)
-    end
-    if not chosen then
-        local matches, message = service:MatchesConfigurationSnapshot(pull.configId, pull.base)
-        if not matches then
-            return CompleteGuildPull(self, pull, nil, message or 'Local configuration or lists changed after the snapshot request')
-        end
-        return CompleteGuildPull(self, pull, true, nil, true)
-    end
-    ApplyGuildCopy(self, pull, chosen, true)
+    ApplyGuildCopy(self, pull)
 end

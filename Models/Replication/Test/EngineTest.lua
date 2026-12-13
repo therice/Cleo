@@ -412,6 +412,34 @@ describe('Guild replication protocol', function()
         assert.equals(0, #follower.service:GetCheckpoints(configId))
     end)
 
+    it('uses dates from a matching guild copy to order a newer edit in the same pull', function()
+        local timer = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, follower.configs.raid.name)
+        remote.configs.raid.name = follower.configs.raid.name
+        relay.configs.raid.modifiedAt, relay.configs.raid.listSetModifiedAt = 3, 3
+        relay.listRows.armor.revision, relay.listRows.armor.modifiedAt = 3, 3
+        remote.listRows.armor.revision, remote.listRows.armor.modifiedAt = 4, 4
+        remote.listRows.armor.players[1] = '7-00000001'
+
+        local applied, checkpoint
+        assert(replication:PullFromGuild(configId, function(ok, result) applied, checkpoint = ok, result end))
+        local requests = OfferCopies(timer, relay, remote)
+        assert.equals(2, #requests)
+        for _, request in ipairs(requests) do
+            local client = request.target == remoteName and remote or relay
+            Deliver(snapshotCommand, ServeCopy(client, request).payload, client.player.name)
+        end
+
+        assert.is_true(applied, checkpoint)
+        assert.equals('7-00000001', follower.listRows.armor.players[1])
+        assert.equals(3, follower.configs.raid.modifiedAt)
+        assert.equals(3, follower.configs.raid.listSetModifiedAt)
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+        assert(follower.service:RestoreCheckpoint(configId, checkpoint))
+        assert.equals('7-00000003', follower.listRows.armor.players[1])
+        assert.is_nil(follower.listRows.armor.modifiedAt)
+    end)
+
     it('tries another relay immediately when the requested copy is no longer available', function()
         local timer, cancelled = CaptureDiscoveryTimer()
         local relay = Client(otherGuid, otherName, remote.configs.raid.name)
@@ -847,6 +875,47 @@ describe('Guild replication protocol', function()
         __WOW_Input('/cleo replication pull "Local Configuration"')
         assert.matches('More than one configuration has that name', messages(), 1, true)
         assert.is_nil(sent[discoveryRequest])
+    end)
+
+    it('saves priorities from the refreshed list after applying a guild copy', function()
+        AddOn:PrepareForLaunch()
+        local timer, _, delays = CaptureDiscoveryTimer()
+        remote.configs.raid.name = follower.configs.raid.name
+        SetOwners(follower, followerGuid)
+        SetOwners(remote, followerGuid)
+        follower.configs.raid.listSetModifiedAt, remote.configs.raid.listSetModifiedAt = 3, 4
+        follower.listRows.armor.revision, follower.listRows.armor.modifiedAt = 3, 3
+        remote.listRows.armor.revision, remote.listRows.armor.modifiedAt = 4, 4
+        remote.listRows.armor.players[1] = '7-00000002'
+        follower.listRows.retired = {name = 'Retired', configId = configId}
+        remote.listRows.accessories = {name = 'Accessories', configId = configId}
+
+        local tab, priority = lists.listTab, lists.listPriorityTab
+        tab.config:SetList(follower.service:Configurations())
+        tab.config:SetViaKey(configId)
+        tab.lists:SetTo(1)
+        tab.listSettings:SetTo(priority.button.id)
+        local oldPlayer = tab.lists:Selected():GetPlayer(1)
+        local unresolved = stub(oldPlayer, 'IsUNK').returns(true)
+        finally(function() unresolved:revert() end)
+        priority:Update()
+        local deferred = timer()
+        assert.equals(6, delays[deferred])
+
+        local applied, reason
+        assert(replication:PullFromGuild(configId, function(ok, message) applied, reason = ok, message end))
+        local requests = OfferCopies(timer, remote)
+        Deliver(snapshotCommand, ServeCopy(remote, requests[1]).payload, remoteName)
+        assert.is_true(applied, reason)
+        assert.equals('accessories', tab.lists:GetList()[1].id)
+        assert.equals('armor', tab.lists:Selected().id)
+        assert.equals(2, #tab.lists:GetList())
+        assert.equals('7-00000002', priority:GetPriorities()[1]:ForTransmit())
+
+        priority:SetPriority(remote.player, false)
+        deferred()
+        priority:SavePriorities()
+        assert.same({'7-00000002', '7-00000001'}, follower.listRows.armor.players)
     end)
 
 end)
