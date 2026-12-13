@@ -612,6 +612,166 @@ describe("Lists", function()
 			assert.is_true(draft == priority:GetPriorities())
 		end)
 
+		describe("list editor permissions", function()
+			local service, config, list, first, second
+			local menu, buttons
+			local get, toggleMenu, addButton, previousMenuValue, wasDevelop
+
+			before_each(function()
+				AddOn:PrepareForLaunch()
+				wasDevelop = AddOn:DevModeEnabled()
+				AddOn.mode:Disable(C.Modes.Develop)
+				service = lists:GetService()
+
+				local owner = Player("Player-1-00000801", "Other Owner", "WARRIOR")
+				first = Player("Player-1-00000802", "First Member", "WARRIOR")
+				second = Player("Player-1-00000803", "Second Member", "WARRIOR")
+				local players = {}
+				for _, player in ipairs({owner, first, second}) do
+					players[player.guid], players[player:ForTransmit()] = player, player
+				end
+				local originalGet = Player.Get
+				get = stub(Player, "Get", function(self, key) return players[key] or originalGet(self, key) end)
+
+				config = Configuration("editor-permissions", "Editor Permissions")
+				config:SetOwner(owner)
+				config:SetAlternates(first, second)
+				service.Configuration:Add(config, false)
+				list = List(config.id, "editor-permissions-list", "Editor Permissions List")
+				list:SetPlayers(first, second)
+				service.List:Add(list, false)
+
+				previousMenuValue = _G.MSA_DROPDOWNMENU_MENU_VALUE
+				menu, buttons = nil, {}
+				toggleMenu = stub(_G, "MSA_ToggleDropDownMenu", function(_, _, dropdown) menu = dropdown end)
+				addButton = stub(_G, "MSA_DropDownMenu_AddButton", function(info)
+					buttons[#buttons + 1] = {text = info.text, func = info.func, disabled = info.disabled}
+				end)
+			end)
+
+			after_each(function()
+				toggleMenu:revert()
+				addButton:revert()
+				get:revert()
+				_G.MSA_DROPDOWNMENU_MENU_VALUE = previousMenuValue
+				service.List:Remove(list, false)
+				service.Configuration:Remove(config, false)
+				if wasDevelop then AddOn.mode:Enable(C.Modes.Develop) end
+			end)
+
+			local function MenuButtons(initializer, level, value)
+				buttons = {}
+				_G.MSA_DROPDOWNMENU_MENU_VALUE = value
+				initializer(menu, level)
+				return buttons
+			end
+
+			local function FindButton(menuButtons, label)
+				for _, button in ipairs(menuButtons) do
+					if button.text == label then return button end
+				end
+			end
+
+			it("requires a current owner or administrator role to change and save priorities", function()
+				local tab, priority = lists.listTab, lists.listPriorityTab
+				tab.config:SetList(service:Configurations())
+				tab.config:SetViaKey(config.id)
+				tab.lists:SetTo(1)
+				tab.listSettings:SetTo(priority.button.id)
+				priority:Update()
+
+				local row = priority.priorityEdits[1]
+				row:GetScript("OnMouseDown")(row, C.Buttons.Right)
+				assert.is_nil(menu)
+				priority:ClearPriorities()
+				assert.is_false(priority:HasPendingChanges())
+
+				local saved = service.Configuration:Get(config.id)
+				saved:GrantPermissions(AddOn.player, Configuration.Permissions.Admin)
+				service.Configuration:Update(saved, "permissions", false)
+				priority:Update()
+
+				row:GetScript("OnMouseDown")(row, C.Buttons.Right)
+				assert.is_not_nil(menu)
+				local initializer = lists.PriorityActionsMenuInitializer
+				local moveAfter = MenuButtons(initializer, 3, "AFTER")[1].func
+				moveAfter()
+				assert.equals(second.guid, priority:GetPriorities()[1].guid)
+				local save = assert(FindButton(MenuButtons(initializer, 2, "ALL"), AddOn.Locale.save))
+				assert.is_false(save.disabled)
+
+				menu = {entry = list, module = lists}
+				local listButtons = MenuButtons(lists.ListActionsMenuInitializer, 1)
+				local clear = assert(FindButton(listButtons, AddOn.Locale.clear))
+				local openBulk = assert(FindButton(listButtons, AddOn.Locale.bulk_manage_priorities))
+				local bulk = lists.bulkManageFrame
+				openBulk.func()
+				assert.is_true(bulk:IsShown())
+				bulk.players:Options({}, {second})
+				bulk.action:SetViaKey("Remove")
+
+				saved:RevokePermissions(AddOn.player, Configuration.Permissions.Admin)
+				service.Configuration:Update(saved, "permissions", false)
+				local remove = row.xButton
+				remove:GetScript("OnClick")(remove)
+				priority:SetPriorityRelative(second, first)
+				clear.func()
+				bulk:Execute()
+				bulk:Hide()
+				openBulk.func()
+				assert.is_false(bulk:IsShown())
+				assert.equals(second.guid, priority:GetPriorities()[1].guid)
+				assert.equals(first.guid, priority:GetPriorities()[2].guid)
+				save.func()
+				assert.equals(first.guid, service.List:Get(list.id):GetPlayer(1).guid)
+
+				saved:GrantPermissions(AddOn.player, Configuration.Permissions.Admin)
+				service.Configuration:Update(saved, "permissions", false)
+				save.func()
+				assert.equals(second.guid, service.List:Get(list.id):GetPlayer(1).guid)
+			end)
+
+			it("requires a current owner or administrator role to change and save alts", function()
+				local tab, alts = lists.configTab, lists.configAltsTab
+				tab:Refresh(config)
+				local configs = tab.configList
+				configs:SetTo(Util.Tables.FindFn(configs:GetList(), function(entry) return entry.id == config.id end))
+				tab.configSettings:SetTo(alts.button.id)
+				alts:Update()
+
+				local row = alts.altEdits[2]
+				row:GetScript("OnMouseDown")(row, C.Buttons.Right)
+				assert.is_nil(menu)
+				assert.equals(second.guid, row.guid)
+
+				local saved = service.Configuration:Get(config.id)
+				local owner = saved:GetOwner()
+				saved:SetOwner(AddOn.player)
+				service.Configuration:Update(saved, "permissions", false)
+				row:GetScript("OnMouseDown")(row, C.Buttons.Right)
+				assert.is_not_nil(menu)
+				local remove = row.xButton
+				remove:GetScript("OnClick")(remove)
+				assert.is_nil(row.guid)
+				-- The offline EditBox stub does not dispatch OnTextChanged on SetText.
+				row:GetScript("OnTextChanged")(row, false)
+				assert.is_true(alts:HasPendingChanges())
+				local altButtons = MenuButtons(lists.ConfigAltsMenuInitializer, 1)
+				local save = assert(FindButton(altButtons, AddOn.Locale.save))
+				assert.is_false(save.disabled)
+
+				saved:SetOwner(owner)
+				service.Configuration:Update(saved, "permissions", false)
+				save.func()
+				assert.equals(second.guid, service.Configuration:Get(config.id):GetAlternates(first)[1].guid)
+
+				saved:SetOwner(AddOn.player)
+				service.Configuration:Update(saved, "permissions", false)
+				save.func()
+				assert.same({}, service.Configuration:Get(config.id):GetAlternates())
+			end)
+		end)
+
 		it("clears General after deleting the selected configuration", function()
 			AddOn:PrepareForLaunch()
 			local config = lists:GetService().Configuration:Create()

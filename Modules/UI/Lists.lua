@@ -38,6 +38,12 @@ local Tabs = {
 	[L["list_lists"]]       = L["list_lists_desc"],
 }
 
+local function CanEditConfiguration(module, configId)
+	if not configId or not AddOn.player then return false end
+	local config = module:GetService().Configuration:Get(configId)
+	return config and config:IsAdminOrOwner() or false
+end
+
 local function AlphabeticalOrder(list)
 	local order, index = {}, 1
 	for v, _ in Util.Tables.OrderedPairs(Util.Tables.Flip(list, function(c) return c.name end)) do
@@ -468,6 +474,11 @@ local ConfigAltsActionMenu
 function Lists:LayoutConfigAltsTab(tab, configSupplier)
 	local module = self
 
+	local function EditableConfiguration()
+		local config = configSupplier()
+		if config and CanEditConfiguration(module, config.id) then return config end
+	end
+
 	ConfigAltsActionMenu = MSA_DropDownMenu_Create(C.DropDowns.ConfigAltActions, tab)
 	MSA_DropDownMenu_Initialize(ConfigAltsActionMenu, self.ConfigAltsMenuInitializer, "MENU")
 
@@ -495,7 +506,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 	end
 
 	local function EditOnDragStart(self)
-		if self:IsMovable() then
+		if self:IsMovable() and EditableConfiguration() then
 			Logging:Trace("EditOnDragStart[alts]() : %s / %s", tostring(self:GetText()), tostring(self.guid))
 			-- capture the original position
 			_, _, _, self.x, self.y = self:GetPoint()
@@ -506,7 +517,15 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 	local function EditOnDragStop(self, dragType)
 		Logging:Trace("EditOnDragStop()[alt] : %s / %s", tostring(self:GetText()), tostring(self.guid))
 
+		local originalX, originalY = self.x, self.y
+		if not (originalX and originalY) then return end
+		self.x, self.y = nil, nil
 		self:StopMovingOrSizing()
+		if not EditableConfiguration() then
+			self:NewPoint("TOPLEFT", originalX, originalY)
+			self:ClearFocus()
+			return
+		end
 
 		local function SetText(edit, text, guid)
 			Logging:Trace("SetText()[alt] : %s / %s", tostring(text), tostring(guid))
@@ -528,7 +547,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 					x, y = PriorityCoord(self)
 				elseif dragType == EditDragType.Into then
 					SetText(target, self:GetText(), self.guid)
-					x, y = self.x, self.y
+					x, y = originalX, originalY
 				end
 				break
 			end
@@ -536,7 +555,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 
 		-- not  match, send it back to where it came from
 		if not (x and y) then
-			x, y = self.x, self.y
+			x, y = originalX, originalY
 		end
 
 		self:NewPoint("TOPLEFT", x, y)
@@ -620,7 +639,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 		altEdit.xButton:SetScript(
 			"OnClick",
 			function(self)
-				self:GetParent():Set(nil)
+				if EditableConfiguration() then self:GetParent():Set(nil) end
 			end
 		)
 		altEdit.Reset = function(self)
@@ -662,7 +681,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 
 		altEdit:SetScript("OnMouseDown",
 			function(self, button)
-				if Util.Strings.Equal(C.Buttons.Right, button) then
+				if Util.Strings.Equal(C.Buttons.Right, button) and EditableConfiguration() then
 					ConfigAltsActionMenu.module = module
 					DropDown.ToggleMenu(1, ConfigAltsActionMenu, self)
 				end
@@ -815,21 +834,19 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 	tab.SavePlayers = function(self)
 		Logging:Trace("SavePlayers()[alt]")
 		--- @type Models.List.Configuration
-		local config = configSupplier()
-		if config then
-			if self:HasPendingChanges() then
-				-- clear out any current alt mappings, they will be re-created on save
-				-- technically, should be able to determine the delta and only update those
-				-- but this is "easier"
-				config:ResetAlternates()
+		local config = EditableConfiguration()
+		if config and self:HasPendingChanges() then
+			-- clear out any current alt mappings, they will be re-created on save
+			-- technically, should be able to determine the delta and only update those
+			-- but this is "easier"
+			config:ResetAlternates()
 
-				for main, alts in pairs(self:ProcessPlayers()) do
-					local compacted = Util.Tables.Compact(alts)
-					config:SetAlternates(Player.Resolve(main), unpack(compacted))
-				end
-				module:GetService().Configuration:Update(config, "alts")
-				self:UpdatePlayers()
+			for main, alts in pairs(self:ProcessPlayers()) do
+				local compacted = Util.Tables.Compact(alts)
+				config:SetAlternates(Player.Resolve(main), unpack(compacted))
 			end
+			module:GetService().Configuration:Update(config, "alts")
+			self:UpdatePlayers()
 		end
 	end
 
@@ -1425,6 +1442,11 @@ local PlayerTooltip
 function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	local module = self
 
+	local function EditableList()
+		local list = listSupplier()
+		if list and CanEditConfiguration(module, list.configId) then return list end
+	end
+
 	PriorityActionsMenu = MSA_DropDownMenu_Create(C.DropDowns.ListPriorityActions, tab)
 	PlayerActionsMenu = MSA_DropDownMenu_Create(C.DropDowns.ListPlayerActions, tab)
 	MSA_DropDownMenu_Initialize(PriorityActionsMenu, self.PriorityActionsMenuInitializer, "MENU")
@@ -1445,7 +1467,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	end
 
 	local function EditOnDragStart(self)
-		if self:IsMovable() then
+		if self:IsMovable() and EditableList() then
 			Logging:Trace("EditOnDragStart()[priority] : %s / %s", tostring(self:GetText()), tostring(self.guid))
 			-- capture the original position
 			 _, _, _, self.x, self.y = self:GetPoint()
@@ -1456,7 +1478,15 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	local function EditOnDragStop(self, dragType)
 		Logging:Trace("EditOnDragStop()[priority] : %s / %s", tostring(self:GetText()), tostring(self.guid))
 
+		local originalX, originalY = self.x, self.y
+		if not (originalX and originalY) then return end
+		self.x, self.y = nil, nil
 		self:StopMovingOrSizing()
+		if not EditableList() then
+			self:NewPoint("TOPLEFT", originalX, originalY)
+			self:ClearFocus()
+			return
+		end
 
 		local function SetText(edit, text, guid)
 			Logging:Trace("SetText()[priority] : %s / %s", tostring(text), tostring(guid))
@@ -1478,7 +1508,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 					x, y = PriorityCoord(self)
 				elseif dragType == EditDragType.Into then
 					SetText(target, self:GetText(), self.guid)
-					x, y = self.x, self.y
+					x, y = originalX, originalY
 				end
 				break
 			end
@@ -1486,7 +1516,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 
 		-- not  match, send it back to where it came from
 		if not (x and y) then
-			x, y = self.x, self.y
+			x, y = originalX, originalY
 		end
 
 		self:NewPoint("TOPLEFT", x, y)
@@ -1624,7 +1654,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 		priorityEdit.xButton:SetScript(
 			"OnClick",
 			function(self)
-				self:GetParent():Set(nil)
+				if EditableList() then self:GetParent():Set(nil) end
 			end
 		)
 		priorityEdit.Set = function(self, text, guid)
@@ -1643,7 +1673,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 		end
 		priorityEdit:SetScript("OnMouseDown",
 				function(self, button)
-					if Util.Strings.Equal(C.Buttons.Right, button) then
+					if Util.Strings.Equal(C.Buttons.Right, button) and EditableList() then
 						PriorityActionsMenu.module = module
 						PriorityActionsMenu.name = self:GetText()
 						PriorityActionsMenu.entry = tab.priorities[self.index]
@@ -1694,7 +1724,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 		playerEdit:SetScript("OnDragStart", EditOnDragStart)
 		playerEdit:SetScript("OnDragStop", function(self) EditOnDragStop(self, EditDragType.Into) end)
 		playerEdit:SetScript("OnMouseDown", function(self, button)
-			if Util.Strings.Equal(C.Buttons.Right, button) then
+			if Util.Strings.Equal(C.Buttons.Right, button) and EditableList() then
 				PlayerActionsMenu.name = self:GetText()
 				PlayerActionsMenu.entry = self.player
 				PlayerActionsMenu.module = module
@@ -1761,8 +1791,10 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	end
 
 	tab.ClearPriorities = function(self)
-		self.priorities = {}
-		self:UpdatePriorities(false)
+		if EditableList() then
+			self.priorities = {}
+			self:UpdatePriorities(false)
+		end
 	end
 
 	tab.GetPriorities = function(self)
@@ -1778,7 +1810,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	--- @param modifier LibUtil.Optional if empty, only the specified rank. if present and true, that rank and any rank "higher", if present and false, that rank and any rank "lower"
 	tab.ClearAndPopulatePrioritiesViaGuild = function(self, rank, modifier)
 		local config = configSupplier()
-		if not listSupplier() or not config then return end
+		if not config or not EditableList() then return end
 
 		modifier = modifier or Util.Optional.empty()
 		local minimumLevel = GetMaxPlayerLevel()
@@ -1819,20 +1851,17 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	end
 
 	tab.SavePriorities = function(self)
-		local list = listSupplier()
-		if list then
-			if self:HasPendingChanges() then
-				local compacted = Util.Tables.Compact(self.priorities)
-				list:SetPlayers(unpack(Util.Tables.Values(compacted)))
-				module:GetService().List:Update(list, "players")
-				self:UpdatePriorities()
-			end
+		local list = EditableList()
+		if list and self:HasPendingChanges() then
+			local compacted = Util.Tables.Compact(self.priorities)
+			list:SetPlayers(unpack(Util.Tables.Values(compacted)))
+			module:GetService().List:Update(list, "players")
+			self:UpdatePriorities()
 		end
 	end
 
 	tab.SetPriority = function(self, player, first)
-		local list = listSupplier()
-		if list then
+		if EditableList() then
 			local position
 			-- random
 			if Util.Objects.IsNil(first) then
@@ -1858,8 +1887,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 			return
 		end
 
-		local list = listSupplier()
-		if list then
+		if EditableList() then
 			local priorities, modifier, handled = {}, 0, false
 			for priority, p in Util.Tables.Sparse.ipairs(self.priorities) do
 				if p ~= player and p ~= other then
@@ -1885,8 +1913,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 	end
 
 	tab.RemovePlayer = function(self, player)
-		local list = listSupplier()
-		if list and player then
+		if EditableList() and player then
 			local priority = Util.Tables.Find(self.priorities, player)
 			if priority then
 				self.priorities[priority] = nil
@@ -2389,6 +2416,8 @@ function Lists:LayoutListPriorityBulkManageFrame(_, listSupplier)
 			:Disable()
 
 	f.Execute = function(self)
+		local list = listSupplier()
+		if not list or not CanEditConfiguration(module, list.configId) then return end
 		local action, selected = f.action:Selected()[1].value, f.players.selected:GetList()
 		--Logging:Debug("Execute() : action=%s, players=%d", Util.Objects.ToString(action), Util.Tables.Count(selected))
 		-- index 2 will be the function to execute for action
@@ -2669,8 +2698,7 @@ do
 	--- @param list Models.List.List
 	--- @param module Lists
 	local function ListActionDisabled(_, list, module)
-		local config = module:GetService().Configuration:Get(list.configId)
-		return config and ConfigActionDisabled(config) or false
+		return not CanEditConfiguration(module, list.configId)
 	end
 
 	local ListActionsMenuEntryBuilder =
@@ -2689,7 +2717,9 @@ do
 	            :add():text(L['bulk_manage_priorities'])
 	                :checkable(false):arrow(false)
 	                :disabled(ListActionDisabled)
-	                :fn(function(_, _, module) module.bulkManageFrame:Show() end)
+	                :fn(function(_, list, module)
+					if CanEditConfiguration(module, list.configId) then module.bulkManageFrame:Show() end
+				end)
 	        :nextlevel()
 	            :add():set('special', ListAction.Populate)
 	        :nextlevel()
