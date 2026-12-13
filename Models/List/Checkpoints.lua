@@ -305,6 +305,17 @@ local function HasSnapshotRows(snapshot, configuration, lists)
         and Util.Tables.Equals(snapshot.lists, lists, true)
 end
 
+--- Compare saved rows with a snapshot, independent of serialization order.
+--- @return boolean? matches, string? error
+function Service:MatchesConfigurationSnapshot(configId, snapshot)
+    if not ValidId(configId) then return nil, 'Invalid configuration ID' end
+    local content, message = LoadSnapshot(configId, snapshot)
+    if not content then return nil, message end
+
+    local configuration, lists = SnapshotRows(self, configId)
+    return HasSnapshotRows(content, configuration, lists)
+end
+
 --- Apply a complete snapshot if local data still matches the state captured before the request.
 --- @return boolean? applied, string? undoCheckpointIdOrError
 function Service:ApplyConfigurationSnapshot(configId, snapshot, base)

@@ -52,6 +52,18 @@ describe("Configuration snapshots", function()
         return {data = data, hash = sha256(data)}
     end
 
+    it("compares snapshot rows independently of manifest order and DAO lookups", function()
+        local reordered = ChangeSnapshot(base, function(content)
+            content.listIds[1], content.listIds[2] = content.listIds[2], content.listIds[1]
+        end)
+        assert.is_true(reordered.hash ~= base.hash)
+        assert(service.Configuration:Get('raid'))
+        assert(service.List:Get('armor'))
+        assert.is_true(service:MatchesConfigurationSnapshot('raid', reordered))
+        lists.armor.players[6] = '7-00000009'
+        assert.is_false(service:MatchesConfigurationSnapshot('raid', reordered))
+    end)
+
     it("replaces the complete configuration and restores the exact pre-apply rows", function()
         -- Lookups before the reply arrives should leave the captured base equivalent.
         assert(service.Configuration:Get('raid'))

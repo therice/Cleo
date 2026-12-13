@@ -96,7 +96,10 @@ function Replication:SetPublisher(configId, name, generation)
         end
     end
 
-    publishers[guild] = {guid = member.guid, name = member.name, generation = generation, sequence = 0}
+    publishers[guild] = {
+        guid = member.guid, name = member.name, generation = generation, sequence = 0,
+        lastSnapshot = current and current.lastSnapshot,
+    }
     state.publishers = publishers
     self.pending[configId] = nil
     return true
@@ -113,8 +116,25 @@ function Replication:GetPublisher(configId)
     return publisher and publisher.name
 end
 
---- Request a complete snapshot from the configured publisher, retaining the current local base.
-function Replication:RequestSnapshot(configId)
+local function RequestBase(service, configId, publisher, replaceLocal)
+    if replaceLocal == true then return service:CaptureConfigurationSnapshot(configId) end
+
+    local lastSnapshot = publisher.lastSnapshot
+    if lastSnapshot then
+        local matches, message = service:MatchesConfigurationSnapshot(configId, lastSnapshot)
+        if matches then return lastSnapshot end
+        return nil, message or 'Local configuration or lists changed since the last successful pull'
+    end
+
+    if service.Configuration.db[configId] or publisher.sequence > 0 then
+        return nil, 'Local configuration has no replication baseline. Confirm replacement to start syncing.'
+    end
+    return service:CaptureConfigurationSnapshot(configId)
+end
+
+--- Fetch a snapshot while preserving local edits. Pass true to replace the current local copy once.
+--- The requested replacement still checks for edits made before the reply arrives.
+function Replication:RequestSnapshot(configId, replaceLocal)
     if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
@@ -124,7 +144,7 @@ function Replication:RequestSnapshot(configId)
         return nil, 'No remote publisher is available for this configuration'
     end
 
-    local base, message = service:CaptureConfigurationSnapshot(configId)
+    local base, message = RequestBase(service, configId, publisher, replaceLocal)
     if not base then return nil, message end
 
     local cid = Util.UUID.UUID()
@@ -195,5 +215,6 @@ function Replication:OnSnapshot(sender, reply)
     end
 
     publisher.sequence = reply.sequence
+    publisher.lastSnapshot = {data = reply.snapshot.data, hash = reply.snapshot.hash}
     AddOn:ListsModule():Refresh()
 end

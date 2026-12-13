@@ -103,17 +103,17 @@ describe('Guild replication publisher protocol', function()
             channel or C.Channels.Whisper, sender)
     end
 
-    local function StartRequest()
+    local function StartRequest(replaceLocal)
         assert(replication:SetPublisher(configId, publisherName, generation))
-        assert(replication:RequestSnapshot(configId))
+        assert(replication:RequestSnapshot(configId, replaceLocal))
         assert.equals(C.CommPrefixes.Replication, sent[requestCommand].prefix)
         assert.equals(C.Channels.Whisper, sent[requestCommand].channel)
         assert.equals(publisherName, sent[requestCommand].target)
         return sent[requestCommand].payload
     end
 
-    local function Reply(sequence)
-        local request = StartRequest()
+    local function Reply(sequence, replaceLocal)
+        local request = StartRequest(replaceLocal)
         request.sequence = sequence
         request.snapshot = assert(publisher.service:CaptureConfigurationSnapshot(configId))
         return request
@@ -128,7 +128,7 @@ describe('Guild replication publisher protocol', function()
         UseClient(publisher)
         assert(replication:SetPublisher(configId, publisherName, generation))
         UseClient(follower)
-        local request = StartRequest()
+        local request = StartRequest(true)
         UseClient(publisher)
         Deliver(requestCommand, request, followerName)
         local response = sent[snapshotCommand]
@@ -147,10 +147,13 @@ describe('Guild replication publisher protocol', function()
         assert(follower.service:RestoreCheckpoint(configId, undo[1].id))
         Deliver(snapshotCommand, sent[snapshotCommand].payload, publisherName)
         assert.equals('Local configuration', follower.configs.raid.name)
+        local requested, conflict = replication:RequestSnapshot(configId)
+        assert.is_nil(requested)
+        assert.matches('changed since the last successful pull', conflict)
     end)
 
     it('ignores other channels, other prefixes, unsupported versions, and mismatched replies', function()
-        local reply = Reply(1)
+        local reply = Reply(1, true)
         Deliver(snapshotCommand, reply, publisherName, C.CommPrefixes.Lists)
         Deliver(snapshotCommand, reply, publisherName, nil, C.Channels.Guild)
         for _, version in ipairs({false, 0, 2, '1'}) do
@@ -172,7 +175,7 @@ describe('Guild replication publisher protocol', function()
     end)
 
     it('ignores legacy election traffic and reports a single publisher for a configuration and its lists', function()
-        local reply = Reply(1)
+        local reply = Reply(1, true)
         local oldPeer = {version = AddOn.version:toTable(), replicas = {}}
         Deliver('rpq', oldPeer, publisherName, nil, C.Channels.Guild)
         Deliver('rpr', oldPeer, publisherName)
@@ -188,7 +191,7 @@ describe('Guild replication publisher protocol', function()
     end)
 
     it('starts and stops the snapshot engine with the existing replication mode', function()
-        local oldReply = Reply(1)
+        local oldReply = Reply(1, true)
         __WOW_Input('/cleo rm')
         assert.is_false(replication:IsRunning())
         Deliver(snapshotCommand, oldReply, publisherName)
@@ -199,12 +202,12 @@ describe('Guild replication publisher protocol', function()
         assert.is_true(replication:IsRunning())
         Deliver(snapshotCommand, oldReply, publisherName)
         AssertUnchanged()
-        Deliver(snapshotCommand, Reply(1), publisherName)
+        Deliver(snapshotCommand, Reply(1, true), publisherName)
         assert.equals('Publisher configuration', follower.configs.raid.name)
     end)
 
     it('matches the transport sender to the roster GUID and uses the full Forever name', function()
-        local reply = Reply(1)
+        local reply = Reply(1, true)
         reply.publisher = publisherName
         Deliver(snapshotCommand, reply, otherName)
         members[publisherName].guid = otherGuid
@@ -220,7 +223,7 @@ describe('Guild replication publisher protocol', function()
     end)
 
     it('requires a local binding and a current guild member before serving an exact-version request', function()
-        local request = StartRequest()
+        local request = StartRequest(true)
         UseClient(publisher)
         Deliver(requestCommand, request, followerName)
         assert.is_nil(sent[snapshotCommand])
@@ -236,7 +239,7 @@ describe('Guild replication publisher protocol', function()
     end)
 
     it('retains the accepted sequence after disabling and reenabling the module', function()
-        Deliver(snapshotCommand, Reply(3), publisherName)
+        Deliver(snapshotCommand, Reply(3, true), publisherName)
         replication:Stop()
         follower.service = Service({lists, follower.configs}, {lists, follower.listRows}, follower.localDb)
         replication:Start()
@@ -256,13 +259,13 @@ describe('Guild replication publisher protocol', function()
     end)
 
     it('changes the publisher only through a local newer generation and invalidates its pending reply', function()
-        local original = Reply(1)
+        local original = Reply(1, true)
         assert.is_nil(replication:SetPublisher(configId, otherName, generation))
         assert.is_nil(replication:SetPublisher(configId, otherName, generation - 1))
         assert(replication:SetPublisher(configId, otherName, generation + 1))
         Deliver(snapshotCommand, original, publisherName)
         AssertUnchanged()
-        assert(replication:RequestSnapshot(configId))
+        assert(replication:RequestSnapshot(configId, true))
         assert.equals(otherName, sent[requestCommand].target)
         local reply = sent[requestCommand].payload
         reply.sequence, reply.snapshot = 1, original.snapshot
@@ -273,7 +276,7 @@ describe('Guild replication publisher protocol', function()
     end)
 
     it('drops replies outside the request lifetime and requires the same current guild', function()
-        local reply = Reply(1)
+        local reply = Reply(1, true)
         guild = 'Another Guild'
         Deliver(snapshotCommand, reply, publisherName)
         assert.is_nil(replication:RequestSnapshot(configId))
@@ -282,7 +285,7 @@ describe('Guild replication publisher protocol', function()
         now = now + 120
         Deliver(snapshotCommand, reply, publisherName)
         AssertUnchanged()
-        Deliver(snapshotCommand, Reply(1), publisherName)
+        Deliver(snapshotCommand, Reply(1, true), publisherName)
         assert.equals('Publisher configuration', follower.configs.raid.name)
     end)
 
@@ -290,7 +293,7 @@ describe('Guild replication publisher protocol', function()
         inParty = true
         WoWAPI_FireEvent('GROUP_JOINED')
         assert.is_true(replication:IsRunning())
-        local reply = Reply(1)
+        local reply = Reply(1, true)
 
         inRaid = true
         -- The receive guard applies as soon as the client reports raid membership.
@@ -305,30 +308,102 @@ describe('Guild replication publisher protocol', function()
         assert.is_true(replication:IsRunning())
         Deliver(snapshotCommand, reply, publisherName)
         AssertUnchanged()
-        Deliver(snapshotCommand, Reply(1), publisherName)
+        Deliver(snapshotCommand, Reply(1, true), publisherName)
         assert.equals('Publisher configuration', follower.configs.raid.name)
     end)
 
     it('protects an active loot configuration in a regular party', function()
         inParty = true
         WoWAPI_FireEvent('GROUP_JOINED')
-        local reply = Reply(1)
+        local reply = Reply(1, true)
         local activated = stub(lists, 'HasActiveConfiguration', function() return true end)
         assert.is_nil(replication:RequestSnapshot(configId))
         Deliver(snapshotCommand, reply, publisherName)
         activated:revert()
         AssertUnchanged()
-        Deliver(snapshotCommand, Reply(1), publisherName)
+        Deliver(snapshotCommand, Reply(1, true), publisherName)
         assert.equals('Publisher configuration', follower.configs.raid.name)
     end)
 
     it('preserves edits made during a request and advances the sequence only after applying', function()
-        local reply = Reply(1)
+        local reply = Reply(1, true)
         follower.service.List.db.armor.players[5] = '7-00000002'
         Deliver(snapshotCommand, reply, publisherName)
         AssertUnchanged()
         assert.equals('7-00000002', follower.service.List.db.armor.players[5])
+        Deliver(snapshotCommand, Reply(1, true), publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('requires confirmation for an existing copy with no baseline and allows an empty first pull', function()
+        assert(replication:SetPublisher(configId, publisherName, generation))
+        local requested, message = replication:RequestSnapshot(configId)
+        assert.is_nil(requested)
+        assert.matches('no replication baseline', message)
+        assert.is_nil(sent[requestCommand])
+        AssertUnchanged()
+
+        follower.configs.raid, follower.listRows.armor = nil, nil
         Deliver(snapshotCommand, Reply(1), publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+        assert.equals(0, #follower.service:GetCheckpoints(configId))
+
+        follower.configs.raid, follower.listRows.armor = nil, nil
+        sent[requestCommand] = nil
+        requested, message = replication:RequestSnapshot(configId)
+        assert.is_nil(requested)
+        assert.matches('changed since the last successful pull', message)
+        assert.is_nil(sent[requestCommand])
+    end)
+
+    it('rejects a pull after local priority edits survive a restart and can explicitly replace them', function()
+        Deliver(snapshotCommand, Reply(1, true), publisherName)
+        follower.listRows.armor.players[1] = '7-00000002'
+        replication:Stop()
+        follower.service = Service({lists, follower.configs}, {lists, follower.listRows}, follower.localDb)
+        replication:Start()
+
+        sent[requestCommand] = nil
+        local requested, message = replication:RequestSnapshot(configId)
+        assert.is_nil(requested)
+        assert.matches('changed since the last successful pull', message)
+        assert.is_nil(sent[requestCommand])
+        assert.equals('7-00000002', follower.listRows.armor.players[1])
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+
+        local reply = Reply(2, true)
+        follower.listRows.armor.players[5] = '7-00000003'
+        Deliver(snapshotCommand, reply, publisherName)
+        assert.equals('7-00000003', follower.listRows.armor.players[5])
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+
+        Deliver(snapshotCommand, Reply(2, true), publisherName)
+        assert.equals('7-00000003', follower.listRows.armor.players[1])
+        assert.is_nil(follower.listRows.armor.players[5])
+        local history = follower.service:GetCheckpoints(configId)
+        assert.equals(2, #history)
+        assert(replication:RequestSnapshot(configId))
+        assert(follower.service:RestoreCheckpoint(configId, history[1].id))
+        assert.same({[1] = '7-00000002', [5] = '7-00000003'}, follower.listRows.armor.players)
+    end)
+
+    it('keeps the last accepted state when changing publishers', function()
+        local first = Reply(1, true)
+        Deliver(snapshotCommand, first, publisherName)
+        follower.configs.raid.name = 'Local edit'
+        assert(replication:SetPublisher(configId, otherName, generation + 1))
+
+        sent[requestCommand] = nil
+        local requested, message = replication:RequestSnapshot(configId)
+        assert.is_nil(requested)
+        assert.matches('changed since the last successful pull', message)
+        assert.is_nil(sent[requestCommand])
+
+        assert(replication:RequestSnapshot(configId, true))
+        local reply = sent[requestCommand].payload
+        assert.equals(otherName, sent[requestCommand].target)
+        reply.sequence, reply.snapshot = 1, first.snapshot
+        Deliver(snapshotCommand, reply, otherName)
         assert.equals('Publisher configuration', follower.configs.raid.name)
     end)
 end)
