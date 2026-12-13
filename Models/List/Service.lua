@@ -22,13 +22,14 @@ local ActiveConfiguration = AddOn.Package('Models.List'):Class('ActiveConfigurat
 
 --- @class Models.List.Service
 local Service = AddOn.Package('Models.List'):Class('Service')
-function Service:initialize(configDb, listDb)
+function Service:initialize(configDb, listDb, checkpoints)
 	assert(Util.Objects.IsTable(configDb) and #configDb == 2)
 	assert(Util.Objects.IsTable(listDb) and #listDb == 2)
 	--- @type Models.List.ConfigurationDao
 	self.Configuration = ConfigurationDao(configDb[1], configDb[2])
 	--- @type Models.List.ListDao
 	self.List = ListDao(listDb[1], listDb[2])
+	self.checkpoints = checkpoints or {}
 end
 
 local function Dao(self, class)
