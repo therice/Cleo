@@ -136,9 +136,10 @@ describe('Guild replication protocol', function()
 
     local function CaptureDiscoveryTimer()
         local timer
-        local cancelled = {}
-        local schedule = stub(AddOn, 'ScheduleTimer', function(_, callback)
+        local cancelled, delays = {}, {}
+        local schedule = stub(AddOn, 'ScheduleTimer', function(_, callback, delay)
             timer = callback
+            delays[callback] = delay
             return callback
         end)
         local cancel = stub(AddOn, 'CancelTimer', function(_, handle)
@@ -148,7 +149,7 @@ describe('Guild replication protocol', function()
             schedule:revert()
             cancel:revert()
         end)
-        return function() return timer end, cancelled
+        return function() return timer end, cancelled, delays
     end
 
     local function CaptureAutomaticTimer()
@@ -348,6 +349,90 @@ describe('Guild replication protocol', function()
         assert.is_true(result)
         assert.equals('Newest Copy', follower.configs.raid.name)
         assert.equals(1, #follower.service:GetCheckpoints(configId))
+    end)
+
+    it('tries another relay immediately when the requested copy is no longer available', function()
+        local timer, cancelled = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, remote.configs.raid.name)
+        follower.configs.raid.modifiedAt, remote.configs.raid.modifiedAt, relay.configs.raid.modifiedAt = 10, 20, 20
+        local applied
+        assert(replication:PullFromGuild(configId, function(result) applied = result end))
+        local requests = OfferCopies(timer, remote, relay)
+        assert.equals(1, #requests)
+        assert.equals(otherName, requests[1].target)
+        local retry = timer()
+        relay.configs.raid.name = 'Edited after offering the copy'
+        local unavailable = ServeCopy(relay, requests[1]).payload
+        assert.is_nil(unavailable.snapshot)
+        Deliver(snapshotCommand, unavailable, otherName)
+        AssertUnchanged()
+        assert.is_true(cancelled[retry])
+        retry()
+        assert.equals(2, #requests)
+        assert.equals(remoteName, requests[2].target)
+        assert.equals(requests[1].payload.fingerprint, requests[2].payload.fingerprint)
+        assert.equals(requests[1].payload.cid, requests[2].payload.cid)
+
+        Deliver(snapshotCommand, ServeCopy(remote, requests[2]).payload, remoteName)
+        assert.is_true(applied)
+        assert.equals('Remote configuration', follower.configs.raid.name)
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+    end)
+
+    it('tries a backup for a slow relay and still accepts a verified late reply', function()
+        local timer, _, delays = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, remote.configs.raid.name)
+        follower.configs.raid.modifiedAt, remote.configs.raid.modifiedAt, relay.configs.raid.modifiedAt = 10, 20, 20
+        local applied
+        assert(replication:PullFromGuild(configId, function(result) applied = result end))
+        local requests = OfferCopies(timer, remote, relay)
+        local lateReply = ServeCopy(relay, requests[1]).payload
+        local retry = timer()
+
+        now = now + delays[retry]
+        retry()
+        assert.equals(2, #requests)
+        assert.equals(remoteName, requests[2].target)
+        AssertUnchanged()
+        Deliver(snapshotCommand, lateReply, otherName)
+        assert.is_true(applied)
+        assert.equals('Remote configuration', follower.configs.raid.name)
+        Deliver(snapshotCommand, ServeCopy(remote, requests[2]).payload, remoteName)
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+    end)
+
+    it('preserves local data when all relays for a distinct copy are unavailable', function()
+        local timer = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, remote.configs.raid.name)
+        follower.configs.raid.modifiedAt, remote.configs.raid.modifiedAt, relay.configs.raid.modifiedAt = 10, 20, 20
+        local message
+        assert(replication:PullFromGuild(configId, function(_, reason) message = reason end))
+        local requests = OfferCopies(timer, remote, relay)
+        relay.configs.raid.name, remote.configs.raid.name = 'First new copy', 'Second new copy'
+
+        Deliver(snapshotCommand, ServeCopy(relay, requests[1]).payload, otherName)
+        assert.is_nil(message)
+        Deliver(snapshotCommand, ServeCopy(remote, requests[2]).payload, remoteName)
+        assert.matches('offered copy is no longer available', message)
+        AssertUnchanged()
+    end)
+
+    it('cancels queued relay retries on joining a raid', function()
+        local timer, cancelled = CaptureDiscoveryTimer()
+        local relay = Client(otherGuid, otherName, remote.configs.raid.name)
+        follower.configs.raid.modifiedAt, remote.configs.raid.modifiedAt, relay.configs.raid.modifiedAt = 10, 20, 20
+        local message
+        assert(replication:PullFromGuild(configId, function(_, reason) message = reason end))
+        local requests = OfferCopies(timer, remote, relay)
+        local retry = timer()
+
+        inRaid = true
+        WoWAPI_FireEvent('GROUP_ROSTER_UPDATE')
+        assert.is_true(cancelled[retry])
+        assert.equals('Guild pull stopped', message)
+        retry()
+        assert.equals(1, #requests)
+        AssertUnchanged()
     end)
 
     it('keeps local data when different relays have conflicting newer changes', function()

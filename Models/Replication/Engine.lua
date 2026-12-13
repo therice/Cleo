@@ -10,6 +10,7 @@ local Replication = AddOn.Instance('Models.Replication.Engine', function() retur
 
 local Prefix = C.CommPrefixes.Replication
 local ProtocolVersion, RequestLifetime, DiscoveryLifetime = 7, 120, 10
+local RelayRetryDelay = 20
 local AutomaticPullInterval, AutomaticPullJitter = 90, 30
 local UnsavedEdits = 'Save or revert pending edits in Lists before pulling a guild copy'
 local RequestCommand, SnapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
@@ -51,10 +52,17 @@ function Replication:Start()
     self.automaticTimer = timer
 end
 
+local function CancelRelayRetry(source)
+    local timer = source.retryTimer
+    source.retryTimer = nil
+    if timer then AddOn:CancelTimer(timer) end
+end
+
 local function CompleteGuildPull(self, pull, applied, result, current)
     if self.guildPull ~= pull then return end
     self.guildPull = nil
     if pull.timer then AddOn:CancelTimer(pull.timer) end
+    for _, source in pairs(pull.sources or {}) do CancelRelayRetry(source) end
     if pull.discovery and self.discovery == pull.discovery then
         self.discovery = nil
         AddOn:CancelTimer(pull.discovery.timer)
@@ -212,24 +220,45 @@ local function StartSnapshotRequests(self, pull)
     end, RequestLifetime)
 end
 
+local function RequestRelay(self, pull, fingerprint, source)
+    local relay = source.relays[source.nextRelay]
+    source.nextRelay = source.nextRelay + 1
+    source.current, source.awaiting[relay.guid] = relay.guid, true
+
+    if source.relays[source.nextRelay] then
+        local timer
+        timer = AddOn:ScheduleTimer(function()
+            if source.retryTimer ~= timer then return end
+            source.retryTimer = nil
+            local guild, service = ExchangeContext(self)
+            if guild == pull.guild and service == pull.service and GetTime() < pull.expires and IsGuildPullCurrent(self, pull) then
+                RequestRelay(self, pull, fingerprint, source)
+            end
+        end, RelayRetryDelay)
+        source.retryTimer = timer
+    end
+
+    self:Send(relay.name, RequestCommand, {
+        version = ProtocolVersion, configId = pull.configId, cid = pull.cid, fingerprint = fingerprint,
+    })
+end
+
 local function RequestGuildCopies(self, pull, peers, reason)
     if not IsGuildPullCurrent(self, pull) then return end
     if not peers then return CompleteGuildPull(self, pull, nil, reason) end
     local sources = {}
     for guid, peer in pairs(peers) do
-        local previous = sources[peer.fingerprint]
-        if not previous or peer.name < previous.name then
-            sources[peer.fingerprint] = {guid = guid, name = peer.name}
-        end
+        local source = sources[peer.fingerprint] or {relays = {}, awaiting = {}, nextRelay = 1}
+        source.relays[#source.relays + 1] = {guid = guid, name = peer.name}
+        sources[peer.fingerprint] = source
     end
     if not next(sources) then return CompleteGuildPull(self, pull, nil, 'No guildmate offered a saved copy') end
 
     pull.sources, pull.snapshots = sources, {}
     StartSnapshotRequests(self, pull)
     for fingerprint, source in pairs(sources) do
-        self:Send(source.name, RequestCommand, {
-            version = ProtocolVersion, configId = pull.configId, cid = pull.cid, fingerprint = fingerprint,
-        })
+        table.sort(source.relays, function(first, second) return first.name < second.name end)
+        RequestRelay(self, pull, fingerprint, source)
     end
 end
 
@@ -350,13 +379,28 @@ function Replication:OnSnapshot(sender, reply)
     end
 
     if not ValidFingerprint(reply.fingerprint) then return end
-    local source = pull.sources[reply.fingerprint]
-    if not source or member.guid ~= source.guid then return end
-    if reply.snapshot == nil then return CompleteGuildPull(self, pull, nil, "A guildmate's offered copy is no longer available") end
-    if service:ConfigurationSnapshotFingerprint(pull.configId, reply.snapshot) ~= reply.fingerprint then
-        return CompleteGuildPull(self, pull, nil, 'A guildmate returned a copy that did not match their offer')
+    local fingerprint = reply.fingerprint
+    local source = pull.sources[fingerprint]
+    if not source or not source.awaiting[member.guid] then return end
+    local unavailable
+    if reply.snapshot == nil then
+        unavailable = "A guildmate's offered copy is no longer available"
+    elseif service:ConfigurationSnapshotFingerprint(pull.configId, reply.snapshot) ~= fingerprint then
+        unavailable = 'A guildmate returned a copy that did not match their offer'
     end
-    pull.snapshots[reply.fingerprint], pull.sources[reply.fingerprint] = reply.snapshot, nil
+    if unavailable then
+        source.awaiting[member.guid] = nil
+        if member.guid == source.current and source.relays[source.nextRelay] then
+            CancelRelayRetry(source)
+            RequestRelay(self, pull, fingerprint, source)
+        elseif not next(source.awaiting) then
+            CompleteGuildPull(self, pull, nil, unavailable)
+        end
+        return
+    end
+
+    CancelRelayRetry(source)
+    pull.snapshots[fingerprint], pull.sources[fingerprint] = reply.snapshot, nil
     if next(pull.sources) then return end
 
     local chosen, reason = service:SelectConfigurationSnapshot(pull.configId, pull.base, pull.snapshots)
