@@ -98,6 +98,24 @@ describe("Configuration snapshots", function()
         assert.equals(1, #service:GetCheckpoints('raid'))
     end)
 
+    it("keeps recovery and publisher state local when capturing and applying snapshots", function()
+        assert(service:CreateCheckpoint('raid'))
+        local configurationState = service:GetConfigurationState('raid')
+        local publishers = {Guild = {guid = 'Player-7-00000001', generation = 2, sequence = 3}}
+        configurationState.publishers = publishers
+
+        local snapshot = assert(service:CaptureConfigurationSnapshot('raid'))
+        local ok, payload = AddOn:Deserialize(snapshot.data)
+        assert.is_true(ok)
+        assert.is_nil(payload.configurationState)
+        assert.is_nil(payload.configuration.publishers)
+        assert.is_nil(payload.configuration.checkpoints)
+
+        assert(service:ApplyConfigurationSnapshot('raid', incoming, snapshot))
+        assert.equals(publishers, service:GetConfigurationState('raid').publishers)
+        assert.equals(2, #service:GetCheckpoints('raid'))
+    end)
+
     it("preserves local priority and membership edits made after the base was captured", function()
         lists.armor.players[6] = '7-00000009'
         lists.new = {name = 'New local list', configId = 'raid', players = {}}

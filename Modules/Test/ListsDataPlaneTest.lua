@@ -1,14 +1,13 @@
-local AddOn, C, List, Replicate, listsDp, service
+local AddOn, C, List, listsDp, service
 local peer = 'Testpeer-Realm1'
 
 describe("List resource replies", function()
     setup(function()
         local name
-        name, AddOn = loadfile("Test/TestSetup.lua")(true, 'Models_Replication')
+        name, AddOn = loadfile("Test/TestSetup.lua")(true, 'ListsDataPlane')
         AddOnLoaded(name, true)
         C = AddOn.Constants
         List = AddOn.Package('Models.List').List
-        Replicate = AddOn.Require('Models.Replication.Replicate')
         listsDp = AddOn:ListsDataPlaneModule()
         service = AddOn:ListsModule():GetService()
     end)
@@ -105,36 +104,5 @@ describe("List resource replies", function()
         incoming.name, incoming.revision = 'Master looter copy', list.revision - 1
         listsDp:OnResourceResponse(peer, Reply(request, incoming))
         assert.equals('Master looter copy', service.List:Get(list.id).name)
-    end)
-
-    it("fetches a missing list and waits for the revision advertised by its leader", function()
-        local engine = Replicate.Engine(AddOn.player)
-        engine.Send = function() end
-        engine.callback = function(replica) listsDp:OnReplicaLeaderChanged(replica) end
-        local list = List('unreceived-config', 'unreceived-list', 'Remote list')
-        local replicaId = 'List:' .. list.id
-        local term = {list.revision, 100}
-        local request
-        local send = stub(listsDp, 'Send', function(_, to, cmd, message)
-            assert.equals(peer, to)
-            assert.equals(C.Commands.ConfigResourceRequest, cmd)
-            request = message
-        end)
-        finally(function() send:revert() end)
-
-        engine:StartReplicas({[peer] = {[replicaId] = term}})
-        local replica = engine:GetReplica(replicaId)
-        assert.equals(-1, replica:LocalMember():Term())
-        replica:OnCoordinator(peer, {term = term})
-        assert.equals(list.id, request.id)
-        local older = list:toTable()
-        older.revision = older.revision - 1
-        listsDp:OnResourceResponse(peer, Reply(request, older))
-        assert.is_nil(service.List:Get(list.id))
-
-        replica:UpdateMember(peer, term)
-        listsDp:OnResourceResponse(peer, Reply(request, list:toTable()))
-        assert.equals('Remote list', service.List:Get(list.id).name)
-        assert.equals(list.revision, replica:LocalMember():Term())
     end)
 end)

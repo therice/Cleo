@@ -1,133 +1,334 @@
-local AddOnName, AddOn
---- @type LibUtil
-local Util
---- @type Models.Replication.Replicate
-local Replicate
---- @type Models.Player
-local Player
+local AddOn, C, guildStorage, replication, lists, listsDp, comm, Service, Player
+local requestCommand, snapshotCommand
+local guildName, configId, generation = 'Snapshot Guild', 'raid', 7
+local publisherName, followerName, otherName = 'Mira Birch', 'Nell Ward', 'Mira Ash'
+local publisherGuid, followerGuid, otherGuid = 'Player-7-00000001', 'Player-7-00000002', 'Player-7-00000003'
 
+describe('Guild replication publisher protocol', function()
+    setup(function()
+        local name
+        name, AddOn = loadfile('Test/TestSetup.lua')(true, 'ReplicationEngine')
+        WoWAPI_SetUnitName('player', 'Nell', 'Ward', followerGuid)
+        AddOnLoaded(name, true)
+        C = AddOn.Constants
+        requestCommand, snapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
+        guildStorage = AddOn:GetLibrary('GuildStorage')
+        replication = AddOn.Require('Models.Replication.Engine')
+        lists = AddOn:ListsModule()
+        listsDp = AddOn:ListsDataPlaneModule()
+        comm = AddOn.Require('Core.Comm').private
+        Service = AddOn.Package('Models.List').Service
+        Player = AddOn.Package('Models').Player
+        assert.is_false(replication:IsRunning())
+    end)
 
-describe("Replication", function()
-	setup(function()
-		AddOnName, AddOn = loadfile("Test/TestSetup.lua")(true, 'Models_Replication')
-		Util, Replicate = AddOn:GetLibrary('Util'), AddOn.Require('Models.Replication.Replicate')
-		Player = AddOn.Package('Models').Player
-		AddOn.player = Player:Get("Player1")
-	end)
+    teardown(function() After() end)
 
-	teardown(function()
-		After()
-		AddOn.player = nil
-	end)
+    local active, guild, now, sent, publisher, follower, members
+    local inParty, inRaid
+    local oldPlayer, oldGroup, roster, oldMembers, stubs
 
-	describe("Member", function()
-		it("created for player (noop term)", function()
-			local member = Replicate.Member(AddOn.player.name, true, Util.Functions.Noop)
-			assert.equal(AddOn.player.name, member.id)
-			assert.same({-1, 0}, {member:Term()})
-		end)
-		it("created for player (function term)", function()
-			local function Term()
-				return { revision = 1 }, 50
-			end
-			local member = Replicate.Member(AddOn.player.name, true, Term)
-			assert.equal(AddOn.player.name, member.id)
-			assert.same({1, 50}, {member:Term()})
-		end)
-		it("created for player (table term)", function()
-			local member = Replicate.Member(AddOn.player.name, true, {2, 100})
-			assert.equal(AddOn.player.name, member.id)
-			assert.same({2, 100}, {member:Term()})
-		end)
-		it("has priority (revision only)", function()
-			local m1 = Replicate.Member(AddOn.player.name, true, {3, 100})
-			local m2 = Replicate.Member(Player:Get("Player2").name, false, {2, 100})
-			assert(m1:HasPriority(m2))
-			assert(not m2:HasPriority(m1))
-		end)
-		it("has priority (authz tie breaker)", function()
-			local m1 = Replicate.Member(AddOn.player.name, true, {2, 100})
-			local m2 = Replicate.Member(Player:Get("Player2").name, false, {2, 10})
-			assert(m1:HasPriority(m2))
-			assert(not m2:HasPriority(m1))
-		end)
-		it("has priority (id tie breaker)", function()
-			local m1 = Replicate.Member(AddOn.player.name, true, {2, 100})
-			local m2 = Replicate.Member(Player:Get("Player2").name, false, {2, 100})
-			assert(m1:HasPriority(m2))
-			assert(not m2:HasPriority(m1))
-		end)
-	end)
+    local function Client(guid, name, configurationName)
+        local configs = {raid = {name = configurationName, revision = 3}}
+        local listRows = {armor = {name = 'Armor', configId = configId, players = {[1] = '7-00000003'}}}
+        local localDb = {}
+        return {
+            player = Player(guid, name, 'WARRIOR'),
+            configs = configs,
+            listRows = listRows,
+            service = Service({lists, configs}, {lists, listRows}, localDb),
+            localDb = localDb,
+        }
+    end
 
-	describe("Replica", function()
+    local function UseClient(client)
+        active = client
+        AddOn.player = client.player
+        local first, surname = client.player.name:match('^(%S+) (.+)$')
+        WoWAPI_SetUnitName('player', first, surname, client.player.guid)
+    end
 
-		local function sender()
-			return Util.Functions.Noop
-		end
+    before_each(function()
+        oldPlayer, oldGroup = AddOn.player, AddOn.group
+        roster, oldMembers = guildStorage:GetMembers(), {}
+        members = {
+            [publisherName] = {name = publisherName, guid = publisherGuid},
+            [followerName] = {name = followerName, guid = followerGuid},
+            [otherName] = {name = otherName, guid = otherGuid},
+        }
+        for name, member in pairs(members) do
+            oldMembers[name], roster[name] = roster[name], member
+        end
+        guild, now, sent = guildName, 1, {}
+        inParty, inRaid = false, false
+        WoWAPI_SetUnitName('raid1', 'Nell', 'Ward', followerGuid)
+        WoWAPI_SetUnitName('raid2', 'Mira', 'Birch', publisherGuid)
+        WoWAPI_SetUnitName('party1', 'Mira', 'Birch', publisherGuid)
+        stubs = {
+            stub(_G, 'RegionalUniqueNamesEnabled', function() return true end),
+            stub(_G, 'IsInGuild', function() return true end),
+            stub(_G, 'IsInGroup', function() return inParty or inRaid end),
+            stub(_G, 'IsInRaid', function() return inRaid end),
+            stub(_G, 'GetNumGroupMembers', function() return (inParty or inRaid) and 2 or 0 end),
+            stub(_G, 'GetTime', function() return now end),
+            stub(guildStorage, 'GetGuildName', function() return guild end),
+            stub(guildStorage, 'IsStateCurrent', function() return true end),
+            stub(lists, 'GetService', function() return active.service end),
+            stub(comm.AceComm, 'SendCommMessage', function(_, prefix, message, channel, target, priority)
+                local ok, command, args = comm:ProcessReceived(message)
+                assert.is_true(ok)
+                sent[command] = {prefix = prefix, channel = channel, target = target, priority = priority, payload = args[1]}
+            end),
+        }
+        publisher = Client(publisherGuid, publisherName, 'Publisher configuration')
+        follower = Client(followerGuid, followerName, 'Local configuration')
+        UseClient(follower)
+        __WOW_Input('/cleo rm')
+        assert.is_true(replication:IsRunning())
+    end)
 
-		it("created", function()
-			local group = Replicate.Replica("Configuration:61534E26-36A0-4F24-51D7-BE511B88B834", sender)
-			assert.equal(group.id, "Configuration:61534E26-36A0-4F24-51D7-BE511B88B834")
-		end)
+    after_each(function()
+        if AddOn:ReplicationModeEnabled() then __WOW_Input('/cleo rm') end
+        AddOn.player, AddOn.group = oldPlayer, oldGroup
+        WoWAPI_SetUnitName('player', 'Nell', 'Ward', followerGuid)
+        WoWAPI_SetUnitName('raid1')
+        WoWAPI_SetUnitName('raid2')
+        WoWAPI_SetUnitName('party1')
+        for name in pairs(members) do roster[name] = oldMembers[name] end
+        for _, mock in ipairs(stubs) do mock:revert() end
+    end)
 
-		it("add/get/remove member", function()
-			local replica = Replicate.Replica("Configuration:61534E26-36A0-4F24-51D7-BE511B88B834", sender)
-			local m1 = Replicate.Member(AddOn.player.name, true, Util.Functions.Noop)
-			replica:AddMember(m1)
-			local m2 = replica:GetMember(m1)
-			assert(m1 == m2)
-			replica:RemoveMember(m2.id)
-			assert.Nil(replica:GetMember(m1.id))
-		end)
-		it("provides local members", function()
-			local group = Replicate.Replica("Configuration:61534E26-36A0-4F24-51D7-BE511B88B834", sender)
-			local m1 = Replicate.Member(AddOn.player.name, true, {3, 100})
-			group:AddMember(m1)
-			assert(group:LocalMember() == m1)
-		end)
-		it("provides higher term members", function()
-			local replica = Replicate.Replica("Configuration:61534E26-36A0-4F24-51D7-BE511B88B834", sender)
-			local m1, m2, m3 =
-				Replicate.Member(AddOn.player.name, true, {3, 100}),
-				Replicate.Member(Player:Get("Player2").name, false, {2, 100}),
-				Replicate.Member(Player:Get("Player3").name, false, {1, 100})
+    local function Deliver(command, payload, sender, prefix, channel)
+        comm:ReceiveComm(prefix or C.CommPrefixes.Replication, comm:PrepareForSend(command, payload),
+            channel or C.Channels.Whisper, sender)
+    end
 
-			replica:AddMember(m1)
-			replica:AddMember(m2)
-			replica:AddMember(m3)
+    local function StartRequest()
+        assert(replication:SetPublisher(configId, publisherName, generation))
+        assert(replication:RequestSnapshot(configId))
+        assert.equals(C.CommPrefixes.Replication, sent[requestCommand].prefix)
+        assert.equals(C.Channels.Whisper, sent[requestCommand].channel)
+        assert.equals(publisherName, sent[requestCommand].target)
+        return sent[requestCommand].payload
+    end
 
-			local ms = replica:HigherTermMembers()
-			assert.same({}, ms)
+    local function Reply(sequence)
+        local request = StartRequest()
+        request.sequence = sequence
+        request.snapshot = assert(publisher.service:CaptureConfigurationSnapshot(configId))
+        return request
+    end
 
-			replica:RemoveMember(m2)
-			replica:RemoveMember(m3)
-			m2 = Replicate.Member(Player:Get("Player2").name, false, {5, 100})
-			replica:AddMember(m2)
-			ms = replica:HigherTermMembers()
-			assert(#ms == 1)
-			assert(ms[1] == m2)
-			m3 = Replicate.Member(Player:Get("Player3").name, false, {5, 100})
-			replica:AddMember(m3)
-			ms = replica:HigherTermMembers()
-			assert(#ms == 2)
-			assert(Util.Tables.ContainsValue(ms, m2))
-			assert(Util.Tables.ContainsValue(ms, m3))
-		end)
+    local function AssertUnchanged()
+        assert.equals('Local configuration', follower.configs.raid.name)
+        assert.equals(0, #follower.service:GetCheckpoints(configId))
+    end
 
-		it("provides other members", function()
-			local replica = Replicate.Replica("Configuration:61534E26-36A0-4F24-51D7-BE511B88B834", sender)
-			local m1, m2, m3 =
-				Replicate.Member(AddOn.player.name, true, {3, 100}),
-				Replicate.Member(Player:Get("Player2").name, false, {2, 100}),
-				Replicate.Member(Player:Get("Player3").name, false, {1, 100})
+    it('pulls a full snapshot through the replication prefix and saves an undo checkpoint', function()
+        UseClient(publisher)
+        assert(replication:SetPublisher(configId, publisherName, generation))
+        UseClient(follower)
+        local request = StartRequest()
+        UseClient(publisher)
+        Deliver(requestCommand, request, followerName)
+        local response = sent[snapshotCommand]
+        assert.equals(C.CommPrefixes.Replication, response.prefix)
+        assert.equals(C.Channels.Whisper, response.channel)
+        assert.equals(followerName, response.target)
+        assert.equals('BULK', response.priority)
+        assert.equals(1, response.payload.sequence)
+        Deliver(requestCommand, request, followerName)
+        assert.equals(2, sent[snapshotCommand].payload.sequence)
+        UseClient(follower)
+        Deliver(snapshotCommand, response.payload, publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+        local undo = follower.service:GetCheckpoints(configId)
+        assert.equals(1, #undo)
+        assert(follower.service:RestoreCheckpoint(configId, undo[1].id))
+        Deliver(snapshotCommand, sent[snapshotCommand].payload, publisherName)
+        assert.equals('Local configuration', follower.configs.raid.name)
+    end)
 
-			replica:AddMember(m1)
-			replica:AddMember(m2)
-			replica:AddMember(m3)
-			local ms = replica:OtherMembers()
-			assert(#ms == 2)
-			assert(Util.Tables.ContainsValue(ms, m2))
-			assert(Util.Tables.ContainsValue(ms, m3))
-		end)
-	end)
+    it('ignores other channels, other prefixes, unsupported versions, and mismatched replies', function()
+        local reply = Reply(1)
+        Deliver(snapshotCommand, reply, publisherName, C.CommPrefixes.Lists)
+        Deliver(snapshotCommand, reply, publisherName, nil, C.Channels.Guild)
+        for _, version in ipairs({false, 0, 2, '1'}) do
+            reply.version = version or nil
+            Deliver(snapshotCommand, reply, publisherName)
+        end
+        reply.version = 1
+        local cid = reply.cid
+        reply.cid = '01234567-1234-1234-1234-012345678901'
+        Deliver(snapshotCommand, reply, publisherName)
+        reply.cid, reply.configId = cid, 'wrong-config'
+        Deliver(snapshotCommand, reply, publisherName)
+        reply.configId, reply.generation = configId, generation + 1
+        Deliver(snapshotCommand, reply, publisherName)
+        AssertUnchanged()
+        reply.generation = generation
+        Deliver(snapshotCommand, reply, publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('ignores legacy election traffic and reports a single publisher for a configuration and its lists', function()
+        local reply = Reply(1)
+        local oldPeer = {version = AddOn.version:toTable(), replicas = {}}
+        Deliver('rpq', oldPeer, publisherName, nil, C.Channels.Guild)
+        Deliver('rpr', oldPeer, publisherName)
+        Deliver('rcl', {term = {100, 20}}, publisherName)
+        assert.is_nil(sent.rpr)
+        assert.is_nil(sent[C.Commands.ConfigResourceRequest])
+        AssertUnchanged()
+
+        Deliver(snapshotCommand, reply, publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+        assert.equals(publisherName, listsDp:GetReplicationPublisher(follower.service.Configuration:Get(configId)))
+        assert.equals(publisherName, listsDp:GetReplicationPublisher(follower.service.List:Get('armor')))
+    end)
+
+    it('starts and stops the snapshot engine with the existing replication mode', function()
+        local oldReply = Reply(1)
+        __WOW_Input('/cleo rm')
+        assert.is_false(replication:IsRunning())
+        Deliver(snapshotCommand, oldReply, publisherName)
+        assert.is_nil(replication:RequestSnapshot(configId))
+        AssertUnchanged()
+
+        __WOW_Input('/cleo rm')
+        assert.is_true(replication:IsRunning())
+        Deliver(snapshotCommand, oldReply, publisherName)
+        AssertUnchanged()
+        Deliver(snapshotCommand, Reply(1), publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('matches the transport sender to the roster GUID and uses the full Forever name', function()
+        local reply = Reply(1)
+        reply.publisher = publisherName
+        Deliver(snapshotCommand, reply, otherName)
+        members[publisherName].guid = otherGuid
+        Deliver(snapshotCommand, reply, publisherName)
+        AssertUnchanged()
+        members[publisherName].guid = publisherGuid
+        local ambiguous = stub(guildStorage, 'GetMember', function() return members[publisherName] end)
+        Deliver(snapshotCommand, reply, otherName)
+        ambiguous:revert()
+        AssertUnchanged()
+        Deliver(snapshotCommand, reply, 'mira birch-Realm1')
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('requires a local binding and a current guild member before serving an exact-version request', function()
+        local request = StartRequest()
+        UseClient(publisher)
+        Deliver(requestCommand, request, followerName)
+        assert.is_nil(sent[snapshotCommand])
+        assert(replication:SetPublisher(configId, publisherName, generation))
+        Deliver(requestCommand, request, 'Outsider Smith')
+        Deliver(requestCommand, request, publisherName)
+        request.version = 2
+        Deliver(requestCommand, request, followerName)
+        assert.is_nil(sent[snapshotCommand])
+        request.version = 1
+        Deliver(requestCommand, request, followerName)
+        assert.equals(1, sent[snapshotCommand].payload.sequence)
+    end)
+
+    it('retains the accepted sequence after disabling and reenabling the module', function()
+        Deliver(snapshotCommand, Reply(3), publisherName)
+        replication:Stop()
+        follower.service = Service({lists, follower.configs}, {lists, follower.listRows}, follower.localDb)
+        replication:Start()
+        publisher.configs.raid.name = 'Stale publisher configuration'
+        local reply = Reply(2)
+        Deliver(snapshotCommand, reply, publisherName)
+        reply.sequence = 3
+        Deliver(snapshotCommand, reply, publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+
+        reply.sequence = 4
+        publisher.configs.raid.name = 'Latest publisher configuration'
+        reply.snapshot = assert(publisher.service:CaptureConfigurationSnapshot(configId))
+        Deliver(snapshotCommand, reply, publisherName)
+        assert.equals('Latest publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('changes the publisher only through a local newer generation and invalidates its pending reply', function()
+        local original = Reply(1)
+        assert.is_nil(replication:SetPublisher(configId, otherName, generation))
+        assert.is_nil(replication:SetPublisher(configId, otherName, generation - 1))
+        assert(replication:SetPublisher(configId, otherName, generation + 1))
+        Deliver(snapshotCommand, original, publisherName)
+        AssertUnchanged()
+        assert(replication:RequestSnapshot(configId))
+        assert.equals(otherName, sent[requestCommand].target)
+        local reply = sent[requestCommand].payload
+        reply.sequence, reply.snapshot = 1, original.snapshot
+        Deliver(snapshotCommand, reply, publisherName)
+        AssertUnchanged()
+        Deliver(snapshotCommand, reply, otherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('drops replies outside the request lifetime and requires the same current guild', function()
+        local reply = Reply(1)
+        guild = 'Another Guild'
+        Deliver(snapshotCommand, reply, publisherName)
+        assert.is_nil(replication:RequestSnapshot(configId))
+        AssertUnchanged()
+        guild = guildName
+        now = now + 120
+        Deliver(snapshotCommand, reply, publisherName)
+        AssertUnchanged()
+        Deliver(snapshotCommand, Reply(1), publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('discards pending replies when a party converts to a raid and resumes when the raid ends', function()
+        inParty = true
+        WoWAPI_FireEvent('GROUP_JOINED')
+        assert.is_true(replication:IsRunning())
+        local reply = Reply(1)
+
+        inRaid = true
+        -- The receive guard applies as soon as the client reports raid membership.
+        assert.is_nil(replication:RequestSnapshot(configId))
+        Deliver(snapshotCommand, reply, publisherName)
+        AssertUnchanged()
+        WoWAPI_FireEvent('GROUP_ROSTER_UPDATE')
+        assert.is_false(replication:IsRunning())
+
+        inRaid = false
+        WoWAPI_FireEvent('GROUP_ROSTER_UPDATE')
+        assert.is_true(replication:IsRunning())
+        Deliver(snapshotCommand, reply, publisherName)
+        AssertUnchanged()
+        Deliver(snapshotCommand, Reply(1), publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('protects an active loot configuration in a regular party', function()
+        inParty = true
+        WoWAPI_FireEvent('GROUP_JOINED')
+        local reply = Reply(1)
+        local activated = stub(lists, 'HasActiveConfiguration', function() return true end)
+        assert.is_nil(replication:RequestSnapshot(configId))
+        Deliver(snapshotCommand, reply, publisherName)
+        activated:revert()
+        AssertUnchanged()
+        Deliver(snapshotCommand, Reply(1), publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('preserves edits made during a request and advances the sequence only after applying', function()
+        local reply = Reply(1)
+        follower.service.List.db.armor.players[5] = '7-00000002'
+        Deliver(snapshotCommand, reply, publisherName)
+        AssertUnchanged()
+        assert.equals('7-00000002', follower.service.List.db.armor.players[5])
+        Deliver(snapshotCommand, Reply(1), publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
 end)

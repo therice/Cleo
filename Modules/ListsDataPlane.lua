@@ -15,8 +15,7 @@ local List = AddOn.Package('Models.List').List
 local ListsDP = AddOn:NewModule('ListsDataPlane', "AceEvent-3.0", "AceBucket-3.0", "AceTimer-3.0", "AceHook-3.0")
 --- @type Lists
 local Lists
---- @type Models.Replication.Replicate
-local Replicate = AddOn.RequireOnUse('Models.Replication.Replicate')
+local Replication = AddOn.RequireOnUse('Models.Replication.Engine')
 
 local Base = AddOn.Class('Lists.Base')
 --- @class Lists.Request
@@ -37,20 +36,16 @@ function ListsDP:OnEnable()
 	Logging:Debug("OnEnable(%s)", self:GetName())
 	self:SubscribeToComms()
 	self:RegisterMessage(C.Messages.ModeChanged, "OnModeChange")
-	self:ScheduleTimer(
-		function()
-			if not AddOn._IsTestContext() then
-				self:InitiateReplication()
-			end
-		end,
-		5
-	)
+	self:RegisterEvent("GROUP_ROSTER_UPDATE", "OnGroupEvent")
+	self:OnGroupEvent()
 end
 
 function ListsDP:OnDisable()
 	Logging:Debug("OnEnable(%s)", self:GetName())
 	self:UnsubscribeFromComms()
 	self:UnregisterMessage(C.Messages.ModeChanged)
+	self:UnregisterEvent("GROUP_ROSTER_UPDATE")
+	Replication():Stop()
 end
 
 function ListsDP:EnableOnStartup()
@@ -150,7 +145,7 @@ local function RequestSender(target)
 	return name and Util.Utf8.Utf8Lower(name)
 end
 
-local function SendResourceRequest(self, to, callback, request, replica)
+local function SendResourceRequest(self, to, callback, request)
 	local dao = request:IsValid() and ResourceDao(request.type)
 	local sender = RequestSender(to)
 	if not dao or not sender then return end
@@ -163,7 +158,6 @@ local function SendResourceRequest(self, to, callback, request, replica)
 		current = current,
 		revision = current and current.revision,
 		callback = callback,
-		replica = replica,
 	}
 	self:Send(to, C.Commands.ConfigResourceRequest, request)
 end
@@ -218,14 +212,6 @@ function ListsDP:SendResponse(to, ...)
 	end
 end
 
-local function IsCurrentReplicaReply(pending, revision)
-	local replica = pending.replica
-	local leader = replica.leader
-	return replica.running and leader and RequestSender(leader.id) == pending.sender
-		and revision >= leader:Term()
-		and (not pending.current or revision > (pending.revision or 0))
-end
-
 local function ApplyModifiedAt(resource, modifiedAt)
 	resource.modifiedAt = nil
 	if type(modifiedAt) == 'number' and modifiedAt >= 0 and modifiedAt % 1 == 0
@@ -251,8 +237,7 @@ function ListsDP:OnResourceResponse(sender, payload)
 
 	local dao = ResourceDao(pending.type)
 	local current = dao.db[pending.id]
-	if current ~= pending.current or (current and current.revision) ~= pending.revision
-		or (pending.replica and not IsCurrentReplicaReply(pending, revision)) then
+	if current ~= pending.current or (current and current.revision) ~= pending.revision then
 		self.requestsTemp[payload.cid] = nil
 		Logging:Warn("OnResourceResponse() : ignoring stale response for %s from %s", pending.id, tostring(sender))
 		return
@@ -385,10 +370,6 @@ function ListsDP:OnBroadcastReceived(payload)
 
 		Lists:Refresh()
 
-		-- we just received a broadcast of a configuration and the associated lists
-		-- could re-query peers for updated details, but easier to just restart replication
-		-- and let normal bootstrap process update them
-		self:RestartReplication()
 	end
 end
 
@@ -408,87 +389,24 @@ function ListsDP:OnBroadcastRemoveReceived(payload)
 
 		service.Configuration:Remove(config, false)
 		Lists:Refresh()
-		self:RestartReplication()
 	end
 end
 
---- @param replica Models.Replication.Replica the replica for which the leader has changed
-function ListsDP:OnReplicaLeaderChanged(replica)
-	Logging:Debug("OnReplicaLeaderChanged() : %s", tostring(replica))
-
-	local localMember, leader = replica:LocalMember(), replica.leader
-	-- if a leader was established then see if we need to request an update on data (not us and term is greater)
-	if leader and not Util.Objects.Equals(leader, localMember) then
-		local behind = localMember:IsBehind(leader)
-		Logging:Debug(
-			"OnReplicaLeaderChanged(%s - %s [LOCAL]) : %s [LEADER] BEHIND(%s)",
-			tostring(replica), tostring(localMember), tostring(leader), tostring(behind)
-		)
-
-		if behind then
-			local typeAndId = Util.Strings.Split(replica.id, ':')
-			SendResourceRequest(self, leader.id, function()
-				replica:LocalMemberUpdated(false)
-			end, self:CreateRequest(typeAndId[1], typeAndId[2]), replica)
-		end
-	end
+function ListsDP:GetReplicationPublisher(entity)
+	return Replication():GetPublisher(entity.configId or entity.id)
 end
 
-function ListsDP:GetReplicaLeader(entity)
-	if Replicate():IsRunning() then
-		return Replicate():GetLeader(entity)
-	else
-		return nil
-	end
-end
-
-function ListsDP:OnModeChange(_, _, flag, enabled)
-	-- if develop was toggled, we need to check if replication is running
-	-- as its functionality is dependent upon development mode
-	--
-	-- e.g. with development mode enabled, only considers inactive configurations
-	--  see Models/Replication/Engine.CreateReplicaDefinitions()
-	if flag == C.Modes.Develop then
-		if Replicate():IsRunning() then
-			self:RestartReplication()
-		end
-	elseif flag == C.Modes.Replication then
-		local running = Replicate():IsRunning()
-		if enabled and not running then
-			self:InitiateReplication()
-		elseif not enabled and running then
-			Replicate():Shutdown()
-		end
+function ListsDP:OnModeChange(_, _, flag)
+	if flag == C.Modes.Replication then
+		self:OnGroupEvent()
 	end
 end
 
 function ListsDP:OnGroupEvent()
-	if AddOn:ReplicationModeEnabled() then
-		local inGroup, replicationRunning = IsInGroup(), Replicate():IsRunning()
-		-- in a group and replication is running, stop it
-		if inGroup and replicationRunning then
-			Replicate():Shutdown()
-			-- not in a group and replication is not running, start it
-		elseif not inGroup and not replicationRunning then
-			self:InitiateReplication()
-		end
-	end
-end
-
-function ListsDP:RestartReplication()
-	if AddOn:ReplicationModeEnabled() and Replicate():IsRunning() then
-		Logging:Trace("RestartReplication()")
-		Replicate():Shutdown()
-		-- use a random delay between 2 and 5 seconds so replication election is somewhat
-		-- staggered between players
-		C_Timer.After(math.random(2, 5), function() self:InitiateReplication() end)
-	end
-end
-
-function ListsDP:InitiateReplication()
-	if AddOn:ReplicationModeEnabled() then
-		Logging:Trace("InitiateReplication()")
-		Replicate():Initialize(Comm(), function(...) self:OnReplicaLeaderChanged(...) end)
+	if self:IsEnabled() and AddOn:ReplicationModeEnabled() and not IsInRaid() then
+		Replication():Start()
+	else
+		Replication():Stop()
 	end
 end
 

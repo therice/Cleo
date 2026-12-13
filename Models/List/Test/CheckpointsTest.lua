@@ -11,7 +11,7 @@ describe("List checkpoints", function()
 
     teardown(function() After() end)
 
-    local configs, lists, checkpoints, service
+    local configs, lists, localDb, service
     before_each(function()
         configs = {
             raid = {
@@ -30,8 +30,8 @@ describe("List checkpoints", function()
             weapons = {configId = 'raid', name = 'Weapons', players = {}},
             other = {configId = 'other', name = 'Other', players = {}},
         }
-        checkpoints = {}
-        service = Service({listsModule, configs}, {listsModule, lists}, checkpoints)
+        localDb = {}
+        service = Service({listsModule, configs}, {listsModule, lists}, localDb)
     end)
 
     it("restores the exact saved priorities, configuration, and membership with an undo point", function()
@@ -66,10 +66,10 @@ describe("List checkpoints", function()
     end)
 
     it("restores a deleted configuration from persisted checkpoint history", function()
-        assert.equals(listsModule.db.factionrealm.checkpoints, listsModule:GetService().checkpoints)
+        assert.equals(listsModule.db.factionrealm.configurationState, listsModule:GetService().configurationState)
         local checkpoint = assert(service:CreateCheckpoint('raid'))
         configs.raid, lists.armor, lists.weapons = nil, nil, nil
-        service = Service({listsModule, configs}, {listsModule, lists}, checkpoints)
+        service = Service({listsModule, configs}, {listsModule, lists}, localDb)
         assert.equals(checkpoint, service:GetCheckpoints('raid')[1].id)
         assert(service:RestoreCheckpoint('raid', checkpoint))
         assert.equals('Raid', configs.raid.name)
@@ -77,9 +77,30 @@ describe("List checkpoints", function()
         assert.equals('raid', lists.weapons.configId)
     end)
 
+    it("loads legacy checkpoint and publisher state into the owning configuration", function()
+        local checkpoint = assert(service:CreateCheckpoint('raid'))
+        local history = localDb.configurationState.raid.checkpoints
+        local publisher = {guid = 'Player-7-00000001', name = 'Mira Birch', generation = 2, sequence = 3}
+        local saved = {
+            checkpoints = {raid = history},
+            replication = {Guild = {raid = publisher}},
+        }
+        configs.raid, lists.armor, lists.weapons = nil, nil, nil
+
+        service = Service({listsModule, configs}, {listsModule, lists}, saved)
+        assert.equals(checkpoint, service:GetCheckpoints('raid')[1].id)
+        assert.equals(publisher, saved.configurationState.raid.publishers.Guild)
+        assert.is_nil(saved.checkpoints)
+        assert.is_nil(saved.replication)
+        assert(service:RestoreCheckpoint('raid', checkpoint))
+        -- Restoring shared configuration data must preserve the local publisher binding.
+        assert.equals(publisher, service:GetConfigurationState('raid').publishers.Guild)
+    end)
+
     it("rejects a corrupted checkpoint before changing any saved rows", function()
         local checkpoint = assert(service:CreateCheckpoint('raid'))
-        checkpoints.raid[1].data = checkpoints.raid[1].data:sub(1, -3)
+        local record = localDb.configurationState.raid.checkpoints[1]
+        record.data = record.data:sub(1, -3)
         configs.raid.name = 'Edited Raid'
         lists.armor.players[4] = nil
 

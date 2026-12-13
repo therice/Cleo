@@ -32,6 +32,35 @@ local function SavedLists(service, configId)
     return lists
 end
 
+local function CheckpointHistory(service, configId, create)
+    local state = service:GetConfigurationState(configId, create)
+    if create then state.checkpoints = state.checkpoints or {} end
+    return state and state.checkpoints
+end
+
+local function InsertCheckpoint(history, position, checkpoint)
+    table.insert(history, position, checkpoint)
+    while #history > MaxCheckpoints do
+        table.remove(history)
+    end
+end
+
+function Service:ImportCheckpointHistory(legacy)
+    for configId, checkpoints in pairs(legacy) do
+        local history = CheckpointHistory(self, configId, true)
+        for _, checkpoint in ipairs(checkpoints) do
+            local duplicate = Util.Tables.FindFn(history, function(entry) return entry.id == checkpoint.id end)
+            if not duplicate then
+                local position = 1
+                while history[position] and history[position].timestamp >= checkpoint.timestamp do
+                    position = position + 1
+                end
+                InsertCheckpoint(history, position, checkpoint)
+            end
+        end
+    end
+end
+
 local function SaveCheckpoint(service, configId, configuration, lists)
     -- Serialize saved rows directly to retain sparse ranks and unresolved player GUIDs.
     local checkpoint = Encode(CheckpointVersion, configId, configuration, lists)
@@ -41,12 +70,7 @@ local function SaveCheckpoint(service, configId, configuration, lists)
 
     checkpoint.id = Util.UUID.UUID()
     checkpoint.timestamp = GetServerTime()
-    local history = service.checkpoints[configId] or {}
-    service.checkpoints[configId] = history
-    table.insert(history, 1, checkpoint)
-    while #history > MaxCheckpoints do
-        table.remove(history)
-    end
+    InsertCheckpoint(CheckpointHistory(service, configId, true), 1, checkpoint)
     return checkpoint.id
 end
 
@@ -65,14 +89,14 @@ end
 --- @return table[] checkpoints newest first
 function Service:GetCheckpoints(configId)
     local checkpoints = {}
-    for index, checkpoint in ipairs(self.checkpoints[configId] or {}) do
+    for index, checkpoint in ipairs(CheckpointHistory(self, configId) or {}) do
         checkpoints[index] = {id = checkpoint.id, timestamp = checkpoint.timestamp}
     end
     return checkpoints
 end
 
 local function LoadCheckpoint(service, configId, checkpointId)
-    for _, checkpoint in ipairs(service.checkpoints[configId] or {}) do
+    for _, checkpoint in ipairs(CheckpointHistory(service, configId) or {}) do
         if checkpoint.id == checkpointId then
             if not VerifyIntegrity(checkpoint) then
                 return nil, 'Configuration checkpoint failed integrity check'

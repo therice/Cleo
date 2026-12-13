@@ -40,7 +40,7 @@ Lists.defaults = {
 		lists = {
 
 		},
-		checkpoints = {},
+		configurationState = {},
 	}
 }
 
@@ -62,7 +62,7 @@ function Lists:InitializeService()
 	self.listsService = ListsService(
 		{self, self.db.factionrealm.configurations},
 		{self, self.db.factionrealm.lists},
-		self.db.factionrealm.checkpoints
+		self.db.factionrealm
 	)
 	--- @type Models.List.ActiveConfiguration
 	self.activeConfig = nil

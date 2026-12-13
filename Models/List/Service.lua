@@ -22,14 +22,41 @@ local ActiveConfiguration = AddOn.Package('Models.List'):Class('ActiveConfigurat
 
 --- @class Models.List.Service
 local Service = AddOn.Package('Models.List'):Class('Service')
-function Service:initialize(configDb, listDb, checkpoints)
+function Service:initialize(configDb, listDb, localDb)
 	assert(Util.Objects.IsTable(configDb) and #configDb == 2)
 	assert(Util.Objects.IsTable(listDb) and #listDb == 2)
 	--- @type Models.List.ConfigurationDao
 	self.Configuration = ConfigurationDao(configDb[1], configDb[2])
 	--- @type Models.List.ListDao
 	self.List = ListDao(listDb[1], listDb[2])
-	self.checkpoints = checkpoints or {}
+	localDb = localDb or {}
+	self.configurationState = localDb.configurationState or {}
+	localDb.configurationState = self.configurationState
+
+	if localDb.checkpoints then
+		self:ImportCheckpointHistory(localDb.checkpoints)
+		localDb.checkpoints = nil
+	end
+	-- Fold publisher bindings saved by the snapshot prototype into their configuration state.
+	if localDb.replication then
+		for guild, configurations in pairs(localDb.replication) do
+			for configId, publisher in pairs(configurations) do
+				local state = self:GetConfigurationState(configId, true)
+				state.publishers = state.publishers or {}
+				state.publishers[guild] = state.publishers[guild] or publisher
+			end
+		end
+		localDb.replication = nil
+	end
+end
+
+function Service:GetConfigurationState(configId, create)
+	local state = self.configurationState[configId]
+	if not state and create then
+		state = {}
+		self.configurationState[configId] = state
+	end
+	return state
 end
 
 local function Dao(self, class)
