@@ -351,6 +351,67 @@ describe('Guild replication protocol', function()
         assert.equals(1, #follower.service:GetCheckpoints(configId))
     end)
 
+    it('learns dates from matching copies before accepting later changes', function()
+        local timer = CaptureDiscoveryTimer()
+        local config, armor = follower.configs.raid, follower.listRows.armor
+        local relay = Client(otherGuid, otherName, config.name)
+        remote.configs.raid.name = config.name
+        config.revision, config.listSetModifiedAt = 20, 8
+        remote.configs.raid.revision, remote.configs.raid.modifiedAt, remote.configs.raid.listSetModifiedAt = 30, 5, 9
+        relay.configs.raid.modifiedAt, relay.configs.raid.listSetModifiedAt = 3, 7
+        remote.listRows.armor.revision, remote.listRows.armor.modifiedAt = 4, 4
+        relay.listRows.armor.revision, relay.listRows.armor.modifiedAt = 6, 6
+
+        local function Pull(...)
+            local applied, reason, current
+            assert(replication:PullFromGuild(configId, function(ok, message, same)
+                applied, reason, current = ok, message, same
+            end))
+            local first = #(transmissions[requestCommand] or {}) + 1
+            local requests = OfferCopies(timer, ...)
+            for index = first, #requests do
+                local request = requests[index]
+                local client = request.target == remoteName and remote or relay
+                Deliver(snapshotCommand, ServeCopy(client, request).payload, client.player.name)
+            end
+            assert.is_true(applied, reason)
+            return current
+        end
+
+        assert.is_true(Pull(remote, relay))
+        assert.equals(5, config.modifiedAt)
+        assert.equals(20, config.revision)
+        assert.equals(9, config.listSetModifiedAt)
+        assert.equals(6, armor.modifiedAt)
+        assert.equals(6, armor.revision)
+        assert.equals('7-00000003', armor.players[1])
+        assert.equals(config, follower.configs.raid)
+        assert.equals(armor, follower.listRows.armor)
+        assert.equals(0, #follower.service:GetCheckpoints(configId))
+
+        remote.listRows.armor.players[1] = '7-00000001'
+        remote.listRows.armor.revision, remote.listRows.armor.modifiedAt = 7, 7
+        assert.is_nil(Pull(remote))
+        assert.equals('7-00000001', follower.listRows.armor.players[1])
+        assert.equals(1, #follower.service:GetCheckpoints(configId))
+    end)
+
+    it('discards dates from a previously matching copy if local contents changed during the pull', function()
+        local timer = CaptureDiscoveryTimer()
+        remote.configs.raid.name = follower.configs.raid.name
+        remote.configs.raid.modifiedAt = 3
+        local message
+        assert(replication:PullFromGuild(configId, function(_, reason) message = reason end))
+        local requests = OfferCopies(timer, remote)
+        follower.listRows.armor.players[1] = '7-00000002'
+        Deliver(snapshotCommand, ServeCopy(remote, requests[1]).payload, remoteName)
+
+        assert.matches('changed after the snapshot request', message)
+        assert.is_nil(follower.configs.raid.modifiedAt)
+        assert.equals('7-00000002', follower.listRows.armor.players[1])
+        assert.equals(0, #follower.service:GetCheckpoints(configId))
+    end)
+
     it('tries another relay immediately when the requested copy is no longer available', function()
         local timer, cancelled = CaptureDiscoveryTimer()
         local relay = Client(otherGuid, otherName, remote.configs.raid.name)

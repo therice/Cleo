@@ -58,7 +58,7 @@ local function CancelRelayRetry(source)
     if timer then AddOn:CancelTimer(timer) end
 end
 
-local function CompleteGuildPull(self, pull, applied, result, current)
+local function CompleteGuildPull(self, pull, applied, result, unchanged, datesChanged)
     if self.guildPull ~= pull then return end
     self.guildPull = nil
     if pull.timer then AddOn:CancelTimer(pull.timer) end
@@ -70,8 +70,8 @@ local function CompleteGuildPull(self, pull, applied, result, current)
     if applied and not pull.automatic then
         pull.service:SetAutomaticPullPaused(pull.configId, pull.replacementGuid ~= nil)
     end
-    if applied and not current then AddOn:ListsModule():Refresh() end
-    pull.onResult(applied, result, current)
+    if applied and not unchanged then AddOn:ListsModule():Refresh() end
+    pull.onResult(applied, result, unchanged or datesChanged)
 end
 
 local function IsGuildPullCurrent(self, pull)
@@ -358,8 +358,8 @@ end
 
 local function ApplyGuildCopy(self, pull, snapshot, requireNewer)
     if AddOn:ListsModule():HasUnsavedEdits() then return CompleteGuildPull(self, pull, nil, UnsavedEdits) end
-    local applied, result = pull.service:ApplyConfigurationSnapshot(pull.configId, snapshot, pull.base, requireNewer)
-    CompleteGuildPull(self, pull, applied, result)
+    local applied, result, datesChanged = pull.service:ApplyConfigurationSnapshot(pull.configId, snapshot, pull.base, requireNewer)
+    CompleteGuildPull(self, pull, applied, result, nil, datesChanged)
 end
 
 function Replication:OnSnapshot(sender, reply)
