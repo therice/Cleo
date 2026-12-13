@@ -10,6 +10,7 @@ local Replication = AddOn.Instance('Models.Replication.Engine', function() retur
 
 local Prefix = C.CommPrefixes.Replication
 local ProtocolVersion, RequestLifetime = 2, 120
+local InitialGeneration = 1
 local RequestCommand, SnapshotCommand = C.Commands.ReplicationSnapshotRequest, C.Commands.ReplicationSnapshotResponse
 
 function Replication:IsRunning()
@@ -72,6 +73,78 @@ local function ExchangeContext(self)
     end
 end
 
+local function FindPublisher(service, guild, configId)
+    local state = service:GetConfigurationState(configId)
+    return state and state.publishers and state.publishers[guild]
+end
+
+local function BindPublisher(self, service, guild, configId, member, generation)
+    local state = service:GetConfigurationState(configId, true)
+    local publishers = state.publishers or {}
+    local current = publishers[guild]
+    local publisher = {
+        guid = member.guid, name = member.name, generation = generation, sequence = 0,
+        lastSnapshot = current and current.lastSnapshot,
+    }
+    publishers[guild] = publisher
+    state.publishers = publishers
+    self.pending[configId] = nil
+    return publisher
+end
+
+local function FindConfigurationOwner(service, configId)
+    if not service.Configuration.db[configId] then
+        return nil, 'Load a trusted copy or select a publisher by configuration ID'
+    end
+    local config = service.Configuration:Get(configId)
+    local guid = config:GetOwnerGuid()
+    guid = guid and Player.ParseGUID(guid)
+    if not guid or Player.IsPlayerGUID(guid) ~= guid then
+        return nil, 'The configuration lacks a unique owner'
+    end
+
+    local _, member = Util.Tables.FindFn(GuildStorage:GetMembers(), function(entry)
+        return AddOn.CanRead(entry.guid) and entry.guid == guid
+    end)
+    if not member or not AddOn.CanRead(member.name) or not Util.Strings.IsSet(member.name) then
+        return nil, 'The configuration owner is missing from the guild roster'
+    end
+    return member
+end
+
+local function OwnerCandidate(service, guild, configId)
+    if FindPublisher(service, guild, configId) then return nil, 'A publisher is already configured' end
+    local owner, message = FindConfigurationOwner(service, configId)
+    if not owner then return nil, message end
+    return {guild = guild, guid = owner.guid, name = owner.name, configId = configId}
+end
+
+--- Propose the local configuration owner for initial approval. Incoming messages never call this path.
+function Replication:GetOwnerCandidate(configId)
+    if not ValidConfigId(configId) then return nil, 'Invalid configuration ID' end
+    local guild, service = ExchangeContext(self)
+    if not guild then return nil, 'Replication is unavailable' end
+    return OwnerCandidate(service, guild, configId)
+end
+
+function Replication:ApproveOwner(candidate)
+    if type(candidate) ~= 'table' or not ValidConfigId(candidate.configId) then
+        return nil, 'Invalid configuration ID'
+    end
+    local guild, service = ExchangeContext(self)
+    if not guild then return nil, 'Replication is unavailable' end
+    if guild ~= candidate.guild then return nil, 'Your guild changed during publisher approval' end
+
+    local current, message = OwnerCandidate(service, guild, candidate.configId)
+    if not current then return nil, message end
+    if current.guid ~= candidate.guid then
+        return nil, 'The configuration owner changed during publisher approval'
+    end
+
+    BindPublisher(self, service, guild, current.configId, current, InitialGeneration)
+    return true, current.name
+end
+
 --- Bind a locally selected publisher. A new generation explicitly supersedes the previous binding.
 function Replication:SetPublisher(configId, name, generation)
     if not ValidConfigId(configId) or not PositiveInteger(generation) then
@@ -83,9 +156,7 @@ function Replication:SetPublisher(configId, name, generation)
     local member = GuildMember(name)
     if not member then return nil, 'Publisher is missing from the guild roster' end
 
-    local state = service:GetConfigurationState(configId, true)
-    local publishers = state.publishers or {}
-    local current = publishers[guild]
+    local current = FindPublisher(service, guild, configId)
     if current then
         if generation == current.generation and current.guid == member.guid then
             current.name = member.name
@@ -96,18 +167,8 @@ function Replication:SetPublisher(configId, name, generation)
         end
     end
 
-    publishers[guild] = {
-        guid = member.guid, name = member.name, generation = generation, sequence = 0,
-        lastSnapshot = current and current.lastSnapshot,
-    }
-    state.publishers = publishers
-    self.pending[configId] = nil
+    BindPublisher(self, service, guild, configId, member, generation)
     return true
-end
-
-local function FindPublisher(service, guild, configId)
-    local state = service:GetConfigurationState(configId)
-    return state and state.publishers and state.publishers[guild]
 end
 
 function Replication:GetPublisher(configId)
@@ -136,12 +197,19 @@ function Replication:PublishSnapshot(configId)
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
     local publisher = FindPublisher(service, guild, configId)
-    if not publisher or publisher.guid ~= AddOn.player.guid then
+    local owner, reason
+    if not publisher then
+        owner, reason = FindConfigurationOwner(service, configId)
+        if not owner then return nil, reason end
+    end
+    local authority = publisher or owner
+    if authority.guid ~= AddOn.player.guid then
         return nil, 'Only the configured publisher can publish this configuration'
     end
 
     local snapshot, message = service:CapturePublishableConfigurationSnapshot(configId)
     if not snapshot then return nil, message end
+    publisher = publisher or BindPublisher(self, service, guild, configId, owner, InitialGeneration)
     publisher.publishedSnapshot = snapshot
     return true
 end
@@ -169,7 +237,8 @@ function Replication:RequestSnapshot(configId, replaceLocal, onResult)
     local guild, service = ExchangeContext(self)
     if not guild then return nil, 'Replication is unavailable' end
     local publisher = FindPublisher(service, guild, configId)
-    local member = publisher and GuildMember(publisher.name)
+    if not publisher then return nil, 'Approve the configuration owner or select a publisher before pulling' end
+    local member = GuildMember(publisher.name)
     if not member or member.guid ~= publisher.guid or publisher.guid == AddOn.player.guid then
         return nil, 'No remote publisher is available for this configuration'
     end

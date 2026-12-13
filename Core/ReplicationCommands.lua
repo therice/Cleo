@@ -1,5 +1,7 @@
 --- @type AddOn
 local _, AddOn = ...
+local C = AddOn.Constants
+local Dialog = AddOn:GetLibrary('Dialog')
 local Util = AddOn:GetLibrary('Util')
 local Replication = AddOn.RequireOnUse('Models.Replication.Engine')
 
@@ -28,7 +30,7 @@ end
 local function ShowUsage(self)
     self:Print('Use /cleo rm to toggle guild replication.')
     self:Print('Use a configuration ID or put its full name in quotes.')
-    self:Print('/cleo replication status|publish|pull|replace|checkpoints <configuration>')
+    self:Print('/cleo replication status|owner|publish|pull|replace|checkpoints <configuration>')
     self:Print('/cleo replication publisher <configuration> <generation> "Full Character Name"')
     self:Print('/cleo replication restore <configuration> <checkpoint ID>')
     self:Print('Replace explicitly allows the next pull to overwrite local changes.')
@@ -47,7 +49,7 @@ local function ShowStatus(self, configId, name)
         if status.published then self:Print('A published snapshot is available on this character.') end
         if status.received then self:Print('A previously accepted snapshot is available for comparison.') end
     else
-        self:Print('No publisher has been selected for this configuration.')
+        self:Print('Use /cleo replication owner to approve the stored owner as publisher.')
     end
     self:Print(status.pending and 'Waiting for a snapshot reply.' or 'No snapshot request is pending.')
 end
@@ -68,7 +70,13 @@ local function RequestSnapshot(self, configId, name, replaceLocal)
     end
 end
 
-local ArgumentCounts = {status = 0, publisher = 2, publish = 0, pull = 0, replace = 0, checkpoints = 0, restore = 1}
+function AddOn:ConfirmReplicationOwner(candidate)
+    local approved, name = Replication():ApproveOwner(candidate)
+    if not approved then return self:PrintWarning(name) end
+    self:Print(format('Approved %s as publisher for %s.', name, candidate.configurationName))
+end
+
+local ArgumentCounts = {status = 0, owner = 0, publisher = 2, publish = 0, pull = 0, replace = 0, checkpoints = 0, restore = 1}
 
 function AddOn:HandleReplicationCommand(action, reference, ...)
     action = action and action:lower()
@@ -101,6 +109,11 @@ function AddOn:HandleReplicationCommand(action, reference, ...)
         if result then self:Print(format('Undo checkpoint %s', result)) end
     elseif not self:ReplicationModeEnabled() then
         self:PrintWarning('Replication is off. Use /cleo rm to enable it.')
+    elseif action == 'owner' then
+        local candidate, message = Replication():GetOwnerCandidate(configId)
+        if not candidate then return self:PrintWarning(message) end
+        candidate.configurationName = name
+        Dialog:Spawn(C.Popups.ConfirmReplicationOwner, candidate)
     elseif action == 'publisher' then
         local generation, publisher = ...
         local bound, message = Replication():SetPublisher(configId, publisher, tonumber(generation))

@@ -187,6 +187,25 @@ Dialog:Register(C.Popups.ConfirmReannounceItems, {
     show_while_dead = true,
 })
 
+Dialog:Register(C.Popups.ConfirmReplicationOwner, {
+    text = L["confirm_replication_owner"],
+    on_show = function(frame, candidate)
+        UIUtil.DecoratePopup(frame)
+        frame.text:SetText(format(L["confirm_replication_owner"], candidate.name, candidate.configurationName))
+    end,
+    buttons = {
+        {
+            text = _G.YES,
+            on_click = function(_, candidate) AddOn:ConfirmReplicationOwner(candidate) end,
+        },
+        {
+            text = _G.CANCEL,
+        },
+    },
+    hide_on_escape = true,
+    show_while_dead = true,
+})
+
 Dialog:Register(C.Popups.ConfirmSync, {
     text = format("%s : |cfffcd400%s|r", L['addon_name_colored'], L['incoming_sync_request']),
     on_show = AddOn:SyncModule().ConfirmSyncOnShow,

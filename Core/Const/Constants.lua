@@ -296,6 +296,7 @@ AddOn.Constants = {
         ConfirmDeleteListConfig =   name .. "_ConfirmDeleteListConfig",
         ConfirmDeleteListList   =   name .. "_ConfirmDeleteListList",
         ConfirmReannounceItems  =   name .. "_ConfirmReannounceItems",
+        ConfirmReplicationOwner =  name .. "_ConfirmReplicationOwner",
         ConfirmSync             =   name .. "_ConfirmSync",
         ConfirmTradeItems       =   name .. "_ConfirmTradeItems",
         ConfirmUsage            =   name .. "_ConfirmUsage",

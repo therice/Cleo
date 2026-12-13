@@ -133,6 +133,28 @@ describe('Guild replication publisher protocol', function()
         return function() return table.concat(messages, '\n') end
     end
 
+    local function SetOwners(client, ...)
+        local ownerFlag = AddOn.Package('Models.List').Configuration.Permissions.Owner
+        local permissions = {}
+        for _, owner in ipairs({...}) do
+            permissions[owner] = {bitfield = ownerFlag}
+        end
+        client.configs.raid.permissions = permissions
+    end
+
+    local function OpenOwnerApproval()
+        local dialog = AddOn:GetLibrary('Dialog')
+        __WOW_Input('/cleo replication owner raid')
+        local frame = assert(dialog:ActiveDialog(C.Popups.ConfirmReplicationOwner))
+        finally(function() dialog:Dismiss(C.Popups.ConfirmReplicationOwner) end)
+        return frame
+    end
+
+    local function ApproveOwner(frame)
+        local button = frame.buttons[1]
+        button:GetScript('OnClick')(button, 'LeftButton', false)
+    end
+
     it('pulls a full snapshot through the replication prefix and saves an undo checkpoint', function()
         UseClient(publisher)
         assert(replication:SetPublisher(configId, publisherName, generation))
@@ -564,5 +586,84 @@ describe('Guild replication publisher protocol', function()
         assert.matches('changed after the snapshot request', messages(), 1, true)
         assert.equals('A newer local edit', follower.configs.raid.name)
         assert.equals(0, #follower.service:GetCheckpoints(configId))
+    end)
+
+    it('lets the owner publish directly and the follower approve the owner without entering a generation', function()
+        local messages = CaptureMessages()
+        SetOwners(publisher, publisherGuid)
+        SetOwners(follower, publisherGuid)
+        UseClient(publisher)
+        assert.is_nil(replication:GetPublisher(configId))
+        __WOW_Input('/cleo replication publish raid')
+        local status = assert(replication:GetStatus(configId))
+        assert.equals(publisherName, status.publisher)
+        assert.equals(1, status.generation)
+        assert.is_true(status.published)
+
+        UseClient(follower)
+        local frame = OpenOwnerApproval()
+        assert.matches('Trust Mira Birch', frame.text:GetText(), 1, true)
+        assert.is_nil(replication:GetPublisher(configId))
+        ApproveOwner(frame)
+        assert.matches('Approved Mira Birch', messages(), 1, true)
+        __WOW_Input('/cleo replication replace raid')
+        assert.equals(1, sent[requestCommand].payload.generation)
+        assert.equals(publisherName, sent[requestCommand].target)
+        local request = sent[requestCommand].payload
+        UseClient(publisher)
+        Deliver(requestCommand, request, followerName)
+        UseClient(follower)
+        Deliver(snapshotCommand, sent[snapshotCommand].payload, publisherName)
+        assert.equals('Publisher configuration', follower.configs.raid.name)
+    end)
+
+    it('rejects an owner proposal if the saved owner changes before approval', function()
+        local messages = CaptureMessages()
+        SetOwners(follower, publisherGuid)
+        local frame = OpenOwnerApproval()
+        SetOwners(follower, otherGuid)
+        ApproveOwner(frame)
+        assert.matches('owner changed during publisher approval', messages(), 1, true)
+        assert.is_nil(replication:GetPublisher(configId))
+        assert.is_nil(sent[requestCommand])
+    end)
+
+    it('cannot derive a publisher from a missing, ambiguous, or out-of-guild owner', function()
+        local candidate, message = replication:GetOwnerCandidate(configId)
+        assert.is_nil(candidate)
+        assert.matches('lacks a unique owner', message)
+
+        SetOwners(follower, publisherGuid, 'Player-7-00000099')
+        candidate, message = replication:GetOwnerCandidate(configId)
+        assert.is_nil(candidate)
+        assert.matches('lacks a unique owner', message)
+
+        SetOwners(follower, 'Player-7-00000099')
+        candidate, message = replication:GetOwnerCandidate(configId)
+        assert.is_nil(candidate)
+        assert.matches('missing from the guild roster', message)
+
+        follower.configs.raid = nil
+        candidate, message = replication:GetOwnerCandidate(configId)
+        assert.is_nil(candidate)
+        assert.matches('Load a trusted copy or select a publisher', message)
+        assert.is_nil(replication:GetPublisher(configId))
+    end)
+
+    it('keeps an explicit publisher and never establishes authority from an incoming request', function()
+        UseClient(publisher)
+        SetOwners(publisher, publisherGuid)
+        local request = {
+            version = protocolVersion, configId = configId, generation = 1,
+            cid = '12345678-1234-1234-1234-123456789ABC',
+        }
+        Deliver(requestCommand, request, followerName)
+        assert.is_nil(sent[snapshotCommand])
+        assert.is_nil(replication:GetPublisher(configId))
+
+        assert(replication:SetPublisher(configId, otherName, generation))
+        assert.is_nil(replication:PublishSnapshot(configId))
+        assert.is_nil(replication:GetOwnerCandidate(configId))
+        assert.equals(otherName, replication:GetPublisher(configId))
     end)
 end)
