@@ -128,7 +128,6 @@ function Loot:Stop()
 	Logging:Debug("Stop()")
 	self:Hide()
 	self.EntryManager:RecycleAll()
-	if self.frame then self.frame.responseList.ScrollBar:SetTo(0) end
 	self.items = {}
 	self:CancelAllTimers()
 end

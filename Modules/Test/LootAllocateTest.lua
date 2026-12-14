@@ -332,7 +332,7 @@ describe("LootAllocate", function()
 			assert.same({}, AddOn.lootTable)
 		end)
 
-		it("serializes a shared response deadline for both windows and gives additions their own deadline", function()
+		it("shares the batch deadline and shows queued loot in the next available slot", function()
 			local ml = AddOn:MasterLooterModule()
 			local oldTimeout, oldRunning, oldTable = ml.db.profile.timeout, ml.running, ml.lootTable
 			local comm, sent = AddOn.Require('Core.Comm').private, {}
@@ -371,10 +371,14 @@ describe("LootAllocate", function()
 			for index, item in ipairs(loot.items) do
 				assert.same(expected, batch[index].responseTimer)
 				assert.equals(1030, item.responseDeadline)
-				assert.equals(_G.CLOSES_IN .. ": 25", loot.EntryManager.entries[item].timeoutBar.text:GetText())
 			end
-			assert.equals(7, loot.EntryManager.numEntries)
-			assert.is_true(loot.frame.responseList.ScrollBar:IsShown())
+			for index, entry in ipairs(loot.EntryManager.entries) do
+				assert.equals(loot.items[index], entry.item)
+				assert.equals(_G.CLOSES_IN .. ": 25", entry.timeoutBar.text:GetText())
+			end
+			assert.equals(6, loot.EntryManager.numEntries)
+			assert.is_nil(loot.EntryManager.entries[loot.items[7]])
+			assert.is_nil(loot.frame.responseList)
 			assert.equals(format(AddOn.Locale.loot_response_time_remaining, 25), la.frame.responseTimerText:GetText())
 
 			now = 1010
@@ -387,19 +391,33 @@ describe("LootAllocate", function()
 			la:SwitchSession(8)
 			assert.equals(format(AddOn.Locale.loot_response_time_remaining, 30), la.frame.responseTimerText:GetText())
 
-			now = 1030
-			la:SwitchSession(1)
-			assert.equals(AddOn.Locale.loot_responses_pending, la.frame.responseTimerText:GetText())
+			assert.is_nil(loot.EntryManager.entries[loot.items[8]])
 			local first = loot.EntryManager.entries[loot.items[1]]
-			first.timer:GetScript("OnUpdate")(first.timer, 0)
+			loot:SendItemResponse(first, C.Responses.Pass)
 			Deliver(C.Commands.Response)
-			assert.equals(C.Responses.Timeout, la:GetCandidateResponse(1, AddOn.player:GetName()).response)
+			local seventh = loot.EntryManager.entries[6]
+			assert.equals(loot.items[7], seventh.item)
+			assert.equals(1040, seventh.item.responseDeadline)
+			assert.equals(_G.CLOSES_IN .. ": 30", seventh.timeoutBar.text:GetText())
+			assert.is_nil(loot.EntryManager.entries[loot.items[8]])
+
+			now = 1041
+			la:SwitchSession(2)
+			local second = loot.EntryManager.entries[loot.items[2]]
+			second.timer:GetScript("OnUpdate")(second.timer, 0)
+			Deliver(C.Commands.Response)
+			assert.equals(C.Responses.Timeout, la:GetCandidateResponse(2, AddOn.player:GetName()).response)
+			local eighth = loot.EntryManager.entries[6]
+			assert.equals(loot.items[8], eighth.item)
+			assert.equals(1071, eighth.item.responseDeadline)
+			assert.equals(_G.CLOSES_IN .. ": 30", eighth.timeoutBar.text:GetText())
+			la:SwitchSession(8)
 			assert.equals(AddOn.Locale.loot_responses_pending, la.frame.responseTimerText:GetText())
-			for name in pairs(la:GetEntry(1).candidates) do
-				la:SetCandidateData(1, name, "response", C.Responses.Timeout)
-			end
-			la:Update(true)
-			assert.equals(AddOn.Locale.loot_responses_closed, la.frame.responseTimerText:GetText())
+
+			now = 1045
+			loot:Update()
+			assert.equals(1071, eighth.item.responseDeadline)
+			assert.equals(6, loot.EntryManager.numEntries)
 		end)
 	end)
 end)

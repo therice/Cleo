@@ -306,14 +306,14 @@ end
 
 function EntryManager:CreateEntry(item)
 	local entry = Entry()
-	entry:Create(self.numEntries + 1, Loot.frame.responseList.content)
+	entry:Create(self.numEntries + 1, Loot.frame.content)
 	entry:Update(item)
 	return entry
 end
 
 function EntryManager:CreateRollEntry(item)
 	local entry = Entry('roll')
-	entry:Create(self.numEntries + 1, Loot.frame.responseList.content)
+	entry:Create(self.numEntries + 1, Loot.frame.content)
 	entry.UpdateButtons = function(entry)
 		local b = entry.buttons
 		if not b[1] then
@@ -363,30 +363,17 @@ function EntryManager:CreateRollEntry(item)
 end
 
 function EntryManager:Update()
-	local frame = Loot.frame
-	local scroll = frame.responseList
 	local max = 0
 	for i, entry in ipairs(self.entries) do
 		if entry.width > max then max = entry.width end
 		if i == 1 then
-			entry.frame:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", ENTRY_INSET, -ENTRY_GAP)
+			entry.frame:SetPoint("TOPLEFT", Loot.frame.content, "TOPLEFT", ENTRY_INSET, -ENTRY_GAP)
 		else
 			entry.frame:SetPoint("TOPLEFT", self.entries[i-1].frame, "BOTTOMLEFT", 0, -ENTRY_GAP)
 		end
 		entry.position = i
 	end
-	local count = #self.entries
-	local visible = math.min(count, MAX_ENTRIES)
-	local overflow = count > visible
-	local contentWidth = max + 2 * ENTRY_INSET
-	local width = contentWidth + (overflow and 20 or 0)
-	local height = visible * (ENTRY_HEIGHT + ENTRY_GAP) + ENTRY_GAP
-	frame:SetSize(width, height)
-	scroll:Size(width, height)
-	scroll.content:SetWidth(contentWidth)
-	scroll:Height(count * (ENTRY_HEIGHT + ENTRY_GAP) + ENTRY_GAP)
-	scroll.ScrollBar:SetShown(overflow)
-	if not overflow then scroll.ScrollBar:SetTo(0) end
+	Loot.frame:SetWidth(max + 2 * ENTRY_INSET)
 
 	for _, entry in ipairs(self.entries) do
 		entry:SetWidth(max)
@@ -442,10 +429,6 @@ function Loot:GetFrame()
 		f.itemTooltip = UIUtil.CreateGameTooltip(self:GetName(), f.content)
 		f.close:Hide()
 		f.scale:Hide()
-		f.responseList = UI:New('ScrollFrame', f.content)
-			:Point("TOPLEFT", f.content, "TOPLEFT")
-			:MouseWheelRange(ENTRY_HEIGHT + ENTRY_GAP)
-		f.responseList:LayerBorder(0)
 
 		self.frame = f
 	end
@@ -468,20 +451,27 @@ end
 function Loot:Update()
 	Logging:Trace("Update()")
 
-	local synchronized = Util.Tables.FindFn(self.items, function(item) return item.responseDeadline ~= nil end)
 	local numEntries = 0
-	for _, item in pairs(self.items) do
-		-- All cards in a timed batch must be reachable before their shared deadline.
-		if not synchronized and numEntries >= MAX_ENTRIES then break end
+	for _, item in ipairs(self.items) do
 		if not item.rolled then
-			numEntries = numEntries + 1
-			self.EntryManager:GetEntry(item)
+			if numEntries < MAX_ENTRIES then
+				if item.queuedForResponse then
+					-- The player had no way to respond while this card was waiting for a slot.
+					item.responseDeadline = GetServerTime() + math.ceil(item.timeLeft)
+					item.queuedForResponse = nil
+				end
+				numEntries = numEntries + 1
+				self.EntryManager:GetEntry(item)
+			elseif item.responseDeadline then
+				item.queuedForResponse = true
+			end
 		end
 	end
 
 	if numEntries == 0 then return self:Disable() end
 
 	self.EntryManager:Update()
+	self.frame:SetHeight(numEntries * ENTRY_HEIGHT + (numEntries + 1) * ENTRY_GAP)
 
 	-- this pins an item tooltip to the left of the 1st item with a link to the 1st item
 	local first, alwaysShowTooltip = self.EntryManager.entries[1], AddOn:ModuleSettings(self:GetName()).alwaysShowTooltip
@@ -489,7 +479,7 @@ function Loot:Update()
 		self.frame.itemTooltip:SetOwner(self.frame.content, "ANCHOR_NONE")
 		self.frame.itemTooltip:SetHyperlink(first.item.link)
 		self.frame.itemTooltip:Show()
-		self.frame.itemTooltip:SetPoint("TOPRIGHT", self.frame.responseList, "TOPLEFT", ENTRY_INSET, -ENTRY_GAP)
+		self.frame.itemTooltip:SetPoint("TOPRIGHT", first.frame, "TOPLEFT", 0, 0)
 	else
 		self.frame.itemTooltip:Hide()
 	end
