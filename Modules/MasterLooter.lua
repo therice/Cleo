@@ -1472,7 +1472,8 @@ function ML:ShouldAddItem(item, quality)
 	-- item is not BOE or auto-adding of BOE is enabled
 	if item then
 		if self.db.profile.autoAdd and
-			(C_Item.IsEquippableItem(item) or self.db.profile.autoAddNonEquipable) and
+			(self.db.profile.autoAddNonEquipable or C_Item.IsEquippableItem(item)
+				or ItemUtil.TierTokens[ItemUtil:ItemLinkToId(item)]) and
 			(quality and quality >= GetLootThreshold()) then
 			addItem = self.db.profile.autoAddBoe or not AddOn.IsItemBoe(item)
 		end
@@ -2041,7 +2042,7 @@ function ML:ShouldAutoAward(item, quality)
 			return false
 		end
 
-		local isEquippable = C_Item.IsEquippableItem(item)
+		local isEquippable = C_Item.IsEquippableItem(item) or ItemUtil.TierTokens[itemId] ~= nil
 		Logging:Trace(
 			"IsEligibleItem(%d) : isEquippable=%s, autoAwardType=%s",
 			itemId, tostring(isEquippable), tostring(db.autoAwardType)

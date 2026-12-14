@@ -79,7 +79,7 @@ local function ItemQuery(item, callback)
 			local id = link and ItemUtil:ItemLinkToId(link)
 			-- check to see if a custom item has been setup for the id
 			-- which overrides anything provided by API
-			local customItem = ItemUtil:GetCustomItem(tonumber(id))
+			local customItem = ItemUtil:GetCustomItem(id) or ItemUtil.TierTokens[id]
 			-- Logging:Debug("CustomItem = %s, %s", Util.Objects.ToString(customItem), tostring(not customItem and subType or nil))
 			if Util.Objects.IsSet(customItem) then
 				rarity = customItem.rarity
@@ -186,7 +186,7 @@ end
 
 --- @return string
 function Item:GetLevelText()
-	if ItemUtil:IsTokenBasedItem(self.id) then
+	if not ItemUtil.TierTokens[self.id] and ItemUtil:IsTokenBasedItem(self.id) then
 		local items = ItemUtil:GetTokenItems(self.id)
 		if items and #items > 0 then
 			-- they will all have the same item level, just grab the 1st one

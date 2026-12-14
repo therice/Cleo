@@ -18,6 +18,12 @@
 |cffffffff|Hitem:2592::::::::::::::::::|h[Wool Cloth]|h|r
 --]]
 local Items = {
+    [279031] = {
+        "Corrupted Helm of the Warden",
+        "|cffa335ee|Hitem:279031:::::::::::::::::|h[Corrupted Helm of the Warden]|h|r",
+        4, 65, 60, "Miscellaneous", "Junk", 1, "", 0, 0,
+        Enum.ItemClass.Miscellaneous, Enum.ItemMiscellaneousSubclass.Junk, Enum.ItemBind.OnAcquire,
+    },
     -- https://classic.wowhead.com/item=18832/brutality-blade
     [18832] = {
         'Brutality Blade',

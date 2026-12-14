@@ -1,5 +1,5 @@
 local MAJOR_VERSION = "LibItemUtil-1.2"
-local MINOR_VERSION = 40401
+local MINOR_VERSION = 40402
 
 --- @class LibItemUtil
 local lib, _ = LibStub:NewLibrary(MAJOR_VERSION, MINOR_VERSION)
@@ -39,6 +39,8 @@ lib.TokenEquipmentLocations = {
 -- for items which are obained via tokens
 lib.TokenItems = {
 }
+
+lib.TierTokens = lib.TierTokens or {}
 
 local ItemClass, ArmorSubclass, WeaponSubclass = Enum.ItemClass, Enum.ItemArmorSubclass, Enum.ItemWeaponSubclass
 
@@ -585,6 +587,8 @@ lib.DisambiguateIfHeroicItem = Util.Memoize.Memoize(
 -- 0b100,000,000,010 indicates the item works for Paladin(classID 2) and DemonHunter(class ID 12)
 function lib:GetItemClassesAllowedFlag(itemLink)
     if type(itemLink) == "string" and itemLink:trim() == "" then return 0 end
+    local token = self.TierTokens[self:ItemLinkToId(itemLink)]
+    if token then return token.classes end
     tooltip:SetOwner(UIParent, "ANCHOR_NONE")
     tooltip:SetHyperlink(itemLink)
 
@@ -676,8 +680,10 @@ function lib:GetTokenBasedItemLocations(itemId)
     return lib.TokenEquipmentLocations[itemId]
 end
 
-function lib:GetTokenItems(itemId)
-    return lib.TokenItems[itemId]
+function lib:GetTokenItems(itemId, class)
+    local token = self.TierTokens[itemId]
+    if class and token then return token.rewardsByClass[class] end
+    return self.TokenItems[itemId]
 end
 
 function lib:IsReputationItem(itemId)

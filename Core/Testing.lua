@@ -304,43 +304,11 @@ local Testing = {
 	LootSource     = TestLootSource("Testing-0"),
 }
 
---- Picks items from the bundled dungeon loot catalog and any installed journals.
+--- Picks items from the bundled Tier 1 raid loot table.
 function Testing.SampleItems(count)
-	local pool, seen = {}, {}
-	local function AddLoot(loot)
-		for _, entry in ipairs(loot or {}) do
-			local id = type(entry) == "table" and entry[1] or entry
-			if type(id) == "number" and id > 0 and not seen[id] then
-				seen[id] = true
-				if C_Item.DoesItemExistByID(id) then
-					pool[#pool + 1] = id
-				end
-			end
-		end
-	end
-
-	AddLoot(AddOn.TestItems)
-
-	local fojji = _G.FojjiCoreNS and _G.FojjiCoreNS.DJ
-	for _, dungeon in ipairs(fojji and fojji.Dungeons or {}) do
-		local maxLevel = tonumber(dungeon.range and dungeon.range[2]) or 0
-		if maxLevel >= 55 then
-			AddLoot(dungeon.trash)
-			for _, boss in ipairs(dungeon.bosses or {}) do AddLoot(boss.loot) end
-		end
-	end
-
-	local journal = _G.ForeverDungeonJournal_NS
-	for name, dungeon in pairs(journal and journal.DB or {}) do
-		local maxLevel = tonumber(tostring(dungeon.level):match("(%d+)%D*$")) or 0
-		if maxLevel >= 55 then
-			for _, boss in ipairs(dungeon.bosses or {}) do
-				AddLoot(boss.loot)
-				if journal.GetBossSharedLoot then
-					AddLoot(journal.GetBossSharedLoot(name, boss))
-				end
-			end
-		end
+	local pool = {}
+	for _, id in ipairs(AddOn.TestItems) do
+		if C_Item.DoesItemExistByID(id) then pool[#pool + 1] = id end
 	end
 
 	if #pool == 0 then return pool end

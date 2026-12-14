@@ -1,6 +1,6 @@
 describe("Test loot", function()
     local AddOnName, AddOn
-    local originalItemCheck, originalFojji, originalJournal, originalItems
+    local originalItemCheck, originalItems
     local createdConfig, createdList
 
     setup(function()
@@ -13,9 +13,7 @@ describe("Test loot", function()
     end)
 
     before_each(function()
-        originalItemCheck, originalFojji, originalJournal, originalItems =
-            C_Item.DoesItemExistByID, _G.FojjiCoreNS, _G.ForeverDungeonJournal_NS, AddOn.TestItems
-        _G.FojjiCoreNS, _G.ForeverDungeonJournal_NS = nil, nil
+        originalItemCheck, originalItems = C_Item.DoesItemExistByID, AddOn.TestItems
     end)
 
     after_each(function()
@@ -25,7 +23,6 @@ describe("Test loot", function()
         createdConfig, createdList = nil, nil
         C_Item.DoesItemExistByID = originalItemCheck
         AddOn.TestItems = originalItems
-        _G.FojjiCoreNS, _G.ForeverDungeonJournal_NS = originalFojji, originalJournal
     end)
 
     local function CreateConfiguration(withList)
@@ -42,7 +39,7 @@ describe("Test loot", function()
         return config
     end
 
-    it("draws without repeats from the bundled high-level drops without the journals", function()
+    it("draws from the bundled Tier 1 raids without repeats until the pool is exhausted", function()
         local fallback = AddOn:GetLibrary("Util").Tables.Copy(AddOn.TestItems)
         local items = AddOn.Testing.SampleItems(#fallback + 1)
         assert.equals(items[1], table.remove(items))
@@ -50,33 +47,15 @@ describe("Test loot", function()
         table.sort(items)
         assert.same(fallback, items)
         local contains = AddOn:GetLibrary("Util").Tables.ContainsValue
-        assert.is_true(contains(items, 13167)) -- Lower Blackrock Spire
-        assert.is_true(contains(items, 12939)) -- Upper Blackrock Spire
-        assert.is_true(contains(items, 13335)) -- Deathcharger's Reins
-        assert.is_true(contains(items, 287032)) -- Blackmaw Hold trash
-        assert.is_false(contains(items, 5193)) -- The Deadmines
+        assert.is_true(contains(items, 278662)) -- Garb of Endless Gleam
+        assert.is_true(contains(items, 278214)) -- Rootbreaker Boots
+        assert.is_true(contains(items, 279031)) -- Corrupted Helm of the Warden
+        assert.is_false(contains(items, 12939)) -- Upper Blackrock Spire
     end)
 
-    it("merges the bundled catalog with boss, trash, and shared loot from both journals", function()
-        AddOn.TestItems = {101, 110}
-        C_Item.DoesItemExistByID = function(id) return id ~= 108 end
-        _G.FojjiCoreNS = {
-            DJ = { Dungeons = {
-                {key = "brd", range = {52, 60}, bosses = {{lv = 52, loot = {103, 108}}}, trash = {106, 110}},
-                {key = "lbrs", range = {55, 60}, bosses = {{loot = {102}}}},
-                {key = "deadmines", range = {17, 26}, bosses = {{loot = {104}}}},
-            }},
-        }
-        _G.ForeverDungeonJournal_NS = {
-            DB = {
-                ["Upper Blackrock Spire"] = {level = "59-60", bosses = {{loot = {{101}}}}},
-                ["Lower Blackrock Spire"] = {level = "55-60", bosses = {{loot = {{102}}}, {trash = true, loot = {{109}}}}},
-                ["The Deadmines"] = {level = "17-26", bosses = {{loot = {{105}}}}},
-            },
-            GetBossSharedLoot = function(dungeon)
-                if dungeon == "Upper Blackrock Spire" then return {{107}} end
-            end,
-        }
+    it("checks the available raid item IDs when starting a test session", function()
+        AddOn.TestItems = {278662, 278214, 279031, 279042}
+        C_Item.DoesItemExistByID = function(id) return id ~= 279042 end
         local config = CreateConfiguration(true)
         local masterLooter = AddOn:MasterLooterModule()
         local preference = masterLooter.db.profile.lcSelectionMethod
@@ -85,9 +64,9 @@ describe("Test loot", function()
         local enable = stub(AddOn.Testing, "EnableAndBecomeMasterLooter").returns(true)
         local loot = stub(AddOn:MasterLooterModule(), "Test", function(_, items)
             table.sort(items)
-            assert.same({101, 102, 103, 106, 107, 109, 110}, items)
+            assert.same({278214, 278662, 279031}, items)
         end)
-        __WOW_Input("/cleo test 7")
+        __WOW_Input("/cleo test 3")
         assert.stub(enable).was_called_with(AddOn.Testing, config.id)
         assert.stub(loot).was_called(1)
         loot:revert()

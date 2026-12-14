@@ -18,13 +18,9 @@ CustomItems.defaults = {
 		enabled = true,
 	},
 	factionrealm = {
-		custom_items = {
-
-		},
+		custom_items = {},
 		-- default items which were subsequently removed by user
-		ignored_default_items = {
-
-		}
+		ignored_default_items = {},
 	}
 }
 
@@ -97,11 +93,12 @@ end
 function CustomItems:RemoveItem(item)
 	Logging:Debug("RemoveItem() : %s", Util.Objects.ToString(item))
 	item = tostring(item)
-	local existingItem = self.db.factionrealm.custom_items[item]
+	local config = self.db.factionrealm
+	local existingItem = config.custom_items[item]
 	if existingItem and existingItem.default then
-		self.db.profile.ignored_default_items[item] = true
+		config.ignored_default_items[item] = true
 	end
-	self:SetDbValue(self.db.factionrealm, { 'custom_items.'..item }, nil)
+	self:SetDbValue(config, { 'custom_items.'..item }, nil)
 	Item.ClearCache(item)
 end
 
@@ -112,7 +109,7 @@ function CustomItems:AddDefaultCustomItems()
 		config.custom_items = { }
 	end
 	local custom_items = config.custom_items
-	local ignored_default_items = self.db.profile.ignored_default_items
+	local ignored_default_items = config.ignored_default_items
 
 	local faction = UnitFactionGroup("player")
 	local defaultCustomItems = AddOn.DefaultCustomItems

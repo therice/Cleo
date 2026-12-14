@@ -823,7 +823,8 @@ function AddOn:SendLootAck(lt, skip)
             hasData = true
             --- @type Models.Item.Item
             local item = entry:GetItem()
-            if ItemUtil:IsTokenBasedItem(item.id) then
+            -- Tier 1 tokens already carry the slot and item level of their rewards.
+            if item and not ItemUtil.TierTokens[item.id] and ItemUtil:IsTokenBasedItem(item.id) then
                 local tokenItems = ItemUtil:GetTokenItems(item.id)
                 if tokenItems and #tokenItems > 0 then
                     item = Item.Get(tokenItems[1])
