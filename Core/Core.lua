@@ -394,8 +394,13 @@ function AddOn:NewMasterLooterCheck()
     local isML = self:IsMasterLooter()
     Logging:Debug("NewMasterLooterCheck() : isML=%s", tostring(isML))
 
-    -- old ML is us, but no longer ML
-    if self.UnitIsUnit(oldMl, "player") and not isML then
+    local wasMasterLooter = self.UnitIsUnit(oldMl, self.player)
+    local awaitingOwnSessionEnd = wasMasterLooter and not self.handleLoot and not self.masterLooter
+    if oldMl and not awaitingOwnSessionEnd and not self.UnitIsUnit(oldMl, self.masterLooter) then
+        self:ClearLootSession(true)
+    end
+
+    if wasMasterLooter and not isML then
         self:StopHandleLoot()
     end
 
@@ -908,7 +913,6 @@ function AddOn:OnLootTableReceived(lt)
     -- these references may be augmented with additional attributes as needed
     -- but nothing else, by default, except the item reference
     self.lootTable = processed
-    self.lootSessionMasterLooter = self.masterLooter
 
     -- received LootTable without having received MasterLooterDb, well we should ask them for it...
     if not self:HaveMasterLooterDb() then
@@ -978,13 +982,16 @@ function AddOn:OnLootTableAddReceived(lt)
     self:SendMessage(C.Messages.LootTableAddition, processed)
 end
 
+function AddOn:ClearLootSession(hideAllocation)
+    self:LootModule():Disable()
+    self:LootAllocateModule():EndSession(hideAllocation)
+    self.lootTable = {}
+end
+
 function AddOn:OnLootSessionEnd(sender, aborted)
     if not self.enabled then return end
     self:Print(format(L["player_ended_session"], self.Ambiguate(sender)))
-    self:LootModule():Disable()
-    self:LootAllocateModule():EndSession(aborted == true)
-    self.lootTable = {}
-    self.lootSessionMasterLooter = nil
+    self:ClearLootSession(aborted == true)
 end
 
 function AddOn:OnReRollReceived(sender, lt)
@@ -1006,7 +1013,6 @@ function AddOn:OnReRollReceived(sender, lt)
     self:DoAutoPass(processed)
     self:SendLootAck(processed)
 
-    self.lootSessionMasterLooter = self.masterLooter
     self:CallModule("Loot")
     self:LootModule():ReRoll(processed)
 end

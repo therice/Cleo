@@ -639,7 +639,7 @@ end
 function ML:NewResponseTimer()
 	local duration = self:GetDbValue('timeout.duration')
 	if self:GetDbValue('timeout.enabled') and type(duration) == 'number' and duration >= 0 and duration < math.huge then
-		return {deadline = GetServerTime() + math.ceil(duration), duration = duration}
+		return {id = Util.UUID.UUID(), deadline = GetServerTime() + math.ceil(duration), duration = duration}
 	end
 	return false
 end

@@ -116,6 +116,7 @@ AddOn.Constants = {
         LootAuditAdd            =   "laa",
         LootAck                 =   "la",
         LootedToBags            =   "ltb",
+        LootResponseWindow      =   "lrw",     -- a responder queued or opened a timed loot card
         LootSessionEnd          =   "lse",
         LootTable               =   "lt",
         LootTableAdd            =   "lta",

@@ -289,9 +289,12 @@ describe("LootAllocate", function()
 			assert.is_true(loot.frame:IsShown())
 			WoWAPI_FireUpdate(GetTime() + 10)
 
-			local masterLooter, group, raid = AddOn.masterLooter, _G.IsInGroupVal, _G.IsInRaidVal
+			local masterLooter, lootMethod, handleLoot = AddOn.masterLooter, AddOn.lootMethod, AddOn.handleLoot
+			local group, raid = _G.IsInGroupVal, _G.IsInRaidVal
 			_G.IsInGroupVal, _G.IsInRaidVal = true, false
 			local compare = stub(_G, 'UnitIsUnit', function(first, second) return first == second end)
+			local getMaster = stub(AddOn, "GetMasterLooter").returns(false, nil)
+			local stopHandling = stub(AddOn, "StopHandleLoot", function(addon) addon.handleLoot = false end)
 			local transport = C_ChatInfo.SendAddonMessage
 			local comm = AddOn.Require('Core.Comm').private
 			local prefix, message, channel
@@ -306,7 +309,9 @@ describe("LootAllocate", function()
 			finally(function()
 				send:revert()
 				compare:revert()
-				AddOn.masterLooter = masterLooter
+				getMaster:revert()
+				stopHandling:revert()
+				AddOn.masterLooter, AddOn.lootMethod, AddOn.handleLoot = masterLooter, lootMethod, handleLoot
 				_G.IsInGroupVal, _G.IsInRaidVal = group, raid
 			end)
 
@@ -322,7 +327,11 @@ describe("LootAllocate", function()
 			assert.is_true(la.frame:IsShown())
 			assert.is_true(loot.frame:IsShown())
 
-			AddOn.masterLooter = nil
+			AddOn:StopHandleLoot()
+			AddOn:NewMasterLooterCheck()
+			assert.is_nil(AddOn.masterLooter)
+			assert.is_true(la.frame:IsShown())
+			assert.is_true(loot.frame:IsShown())
 			WoWAPI_FireEvent('CHAT_MSG_ADDON', prefix, message, channel, 'Unrelated-Realm1')
 			assert.is_true(loot.frame:IsShown())
 			WoWAPI_FireEvent('CHAT_MSG_ADDON', prefix, message, channel, masterLooter:GetName())
@@ -332,7 +341,7 @@ describe("LootAllocate", function()
 			assert.same({}, AddOn.lootTable)
 		end)
 
-		it("shares the batch deadline and shows queued loot in the next available slot", function()
+		it("tracks each responder's window for queued loot", function()
 			local ml = AddOn:MasterLooterModule()
 			local oldTimeout, oldRunning, oldTable = ml.db.profile.timeout, ml.running, ml.lootTable
 			local comm, sent = AddOn.Require('Core.Comm').private, {}
@@ -358,16 +367,18 @@ describe("LootAllocate", function()
 			ml:ClearLootTable()
 			for id = 18832, 18838 do ml:AddLootTableItem(id, AddOn.Testing.LootSource) end
 			ml:StartSession()
-			local function Deliver(command)
+			local function Deliver(command, sender)
 				local packet = assert(sent[command])
-				comm:ReceiveComm(packet.prefix, packet.message, packet.channel, AddOn.player:GetName())
+				comm:ReceiveComm(packet.prefix, packet.message, packet.channel, sender or AddOn.player:GetName())
 				return packet.args[1]
 			end
 
 			now = 1005
 			local batch = Deliver(C.Commands.LootTable)
 			local loot = AddOn:LootModule()
-			local expected = {deadline = 1030, duration = 30}
+			local id = batch[1].responseTimer.id
+			assert.is_string(id)
+			local expected = {id = id, deadline = 1030, duration = 30}
 			for index, item in ipairs(loot.items) do
 				assert.same(expected, batch[index].responseTimer)
 				assert.equals(1030, item.responseDeadline)
@@ -380,16 +391,38 @@ describe("LootAllocate", function()
 			assert.is_nil(loot.EntryManager.entries[loot.items[7]])
 			assert.is_nil(loot.frame.responseList)
 			assert.equals(format(AddOn.Locale.loot_response_time_remaining, 25), la.frame.responseTimerText:GetText())
+			local windowCommand = C.Commands.LootResponseWindow
+			assert.equals(C.Channels.Whisper, sent[windowCommand].channel)
+			local function AutoPassOtherCandidates(session)
+				for name, candidate in pairs(la:GetEntry(session).candidates) do
+					if name ~= AddOn.player:GetName() then candidate.response = C.Responses.AutoPass end
+				end
+			end
+			AutoPassOtherCandidates(7)
+			local raider = Player("Player-12345-00000002", "Mira Birch", "WARRIOR", "")
+			la:GetEntry(7):AddCandidate(raider)
+			assert.same({[7] = {id = id, deadline = false}}, Deliver(windowCommand))
+			la:SwitchSession(7)
+			local countdown = AddOn.Locale.loot_response_time_remaining
+			local pending = AddOn.Locale.loot_responses_pending
+			local withQueue = AddOn.Locale.loot_responses_with_queue
+			assert.equals(format(withQueue, format(countdown, 25), 1), la.frame.responseTimerText:GetText())
+			Deliver(windowCommand, raider:GetName())
+			assert.equals(format(withQueue, pending, 2), la.frame.responseTimerText:GetText())
 
 			now = 1010
 			ml:AddLootTableItem(12952, AddOn.Testing.LootSource)
 			ml:StartSession()
 			local addition = Deliver(C.Commands.LootTableAdd)
-			assert.same({deadline = 1040, duration = 30}, addition[8].responseTimer)
+			local additionTimer = addition[8].responseTimer
+			assert.not_equals(id, additionTimer.id)
+			assert.same({id = additionTimer.id, deadline = 1040, duration = 30}, additionTimer)
 			assert.equals(1030, ml:GetLootTableForTransmit(true)[1].responseTimer.deadline)
 			assert.equals(1040, loot.items[8].responseDeadline)
+			AutoPassOtherCandidates(8)
 			la:SwitchSession(8)
-			assert.equals(format(AddOn.Locale.loot_response_time_remaining, 30), la.frame.responseTimerText:GetText())
+			assert.same({[8] = {id = additionTimer.id, deadline = false}}, Deliver(windowCommand))
+			assert.equals(format(withQueue, pending, 1), la.frame.responseTimerText:GetText())
 
 			assert.is_nil(loot.EntryManager.entries[loot.items[8]])
 			local first = loot.EntryManager.entries[loot.items[1]]
@@ -399,7 +432,31 @@ describe("LootAllocate", function()
 			assert.equals(loot.items[7], seventh.item)
 			assert.equals(1040, seventh.item.responseDeadline)
 			assert.equals(_G.CLOSES_IN .. ": 30", seventh.timeoutBar.text:GetText())
+			assert.same({[7] = {id = id, deadline = 1040}}, Deliver(windowCommand))
+			la:SwitchSession(7)
+			assert.equals(format(withQueue, format(countdown, 30), 1), la.frame.responseTimerText:GetText())
 			assert.is_nil(loot.EntryManager.entries[loot.items[8]])
+
+			now = 1015
+			la:Update()
+			comm:ReceiveComm(C.CommPrefixes.Main, comm:PrepareForSend(windowCommand, {
+				[7] = {id = "old request", deadline = 1045},
+			}), C.Channels.Whisper, raider:GetName())
+			assert.equals(format(withQueue, format(countdown, 25), 1), la.frame.responseTimerText:GetText())
+
+			local laterWindow = comm:PrepareForSend(windowCommand, {[7] = {id = id, deadline = 1045}})
+			comm:ReceiveComm(C.CommPrefixes.Main, laterWindow, C.Channels.Whisper, "Unrelated-Realm1")
+			assert.equals(format(withQueue, format(countdown, 25), 1), la.frame.responseTimerText:GetText())
+			comm:ReceiveComm(C.CommPrefixes.Main, laterWindow, C.Channels.Whisper, raider:GetName())
+			assert.equals(format(countdown, 30), la.frame.responseTimerText:GetText())
+			comm:ReceiveComm(C.CommPrefixes.Main, comm:PrepareForSend(windowCommand, {
+				[7] = {id = id, deadline = false},
+			}), C.Channels.Whisper, raider:GetName())
+			assert.equals(format(countdown, 30), la.frame.responseTimerText:GetText())
+
+			local response = comm:PrepareForSend(C.Commands.Response, 7, raider:GetName(), {response = 1})
+			comm:ReceiveComm(C.CommPrefixes.Main, response, C.Channels.Raid, raider:GetName())
+			assert.equals(format(countdown, 25), la.frame.responseTimerText:GetText())
 
 			now = 1041
 			la:SwitchSession(2)
@@ -412,12 +469,65 @@ describe("LootAllocate", function()
 			assert.equals(1071, eighth.item.responseDeadline)
 			assert.equals(_G.CLOSES_IN .. ": 30", eighth.timeoutBar.text:GetText())
 			la:SwitchSession(8)
-			assert.equals(AddOn.Locale.loot_responses_pending, la.frame.responseTimerText:GetText())
+			assert.equals(format(withQueue, pending, 1), la.frame.responseTimerText:GetText())
+			assert.same({[8] = {id = additionTimer.id, deadline = 1071}}, Deliver(windowCommand))
+			assert.equals(format(countdown, 30), la.frame.responseTimerText:GetText())
 
 			now = 1045
 			loot:Update()
 			assert.equals(1071, eighth.item.responseDeadline)
 			assert.equals(6, loot.EntryManager.numEntries)
+
+			now = 1046
+			la:SwitchSession(7)
+			la:SolicitResponse(raider:GetName(), 7, false, false)
+			local reroll = assert(sent[C.Commands.ReRoll]).args[1][1].responseTimer
+			local candidate = la:GetCandidateResponse(7, raider:GetName())
+			assert.same(reroll, candidate.responseTimer)
+			assert.is_nil(candidate.responseDeadline)
+			la:OnChangeResponseReceived(7, raider:GetName(), C.Responses.Wait)
+			assert.equals(format(countdown, 30), la.frame.responseTimerText:GetText())
+			comm:ReceiveComm(C.CommPrefixes.Main, laterWindow, C.Channels.Whisper, raider:GetName())
+			assert.is_nil(candidate.responseDeadline)
+		end)
+
+		it("clears the old response window when the group changes master looter", function()
+			local oldMaster, oldMethod = AddOn.masterLooter, AddOn.lootMethod
+			local previous = Player("Player-12345-00000003", "Mira Alder", "WARRIOR", "Realm1")
+			local successor = Player("Player-12345-00000004", "Mira Fir", "WARRIOR", "Realm1")
+			local getMaster = stub(AddOn, "GetMasterLooter").returns(false, successor)
+			local compare = stub(_G, "UnitIsUnit", function(first, second) return first == second end)
+			local send = stub(AddOn, "Send")
+			finally(function()
+				compare:revert()
+				getMaster:revert()
+				send:revert()
+				AddOn.masterLooter, AddOn.lootMethod = oldMaster, oldMethod
+				AddOn:ClearLootSession(true)
+			end)
+
+			local comm = AddOn.Require('Core.Comm').private
+			local function Deliver(sender, command, ...)
+				local message = comm:PrepareForSend(command, ...)
+				comm:ReceiveComm(C.CommPrefixes.Main, message, C.Channels.Raid, sender:GetName())
+			end
+
+			AddOn.masterLooter = previous
+			local lootTable = {{ref = ItemRef('item:18832'):ForTransmit()}}
+			Deliver(previous, C.Commands.LootTable, lootTable)
+			local loot = AddOn:LootModule()
+			assert.is_true(loot.frame:IsShown())
+
+			WoWAPI_FireEvent(C.Events.PartyLootMethodChanged)
+			assert.equals(successor, AddOn.masterLooter)
+			assert.is_false(loot.frame:IsShown())
+			assert.same({}, AddOn.lootTable)
+
+			Deliver(successor, C.Commands.LootTable, lootTable)
+			Deliver(previous, C.Commands.LootSessionEnd, true)
+			assert.is_true(loot.frame:IsShown())
+			Deliver(successor, C.Commands.LootSessionEnd, true)
+			assert.is_false(loot.frame:IsShown())
 		end)
 	end)
 end)

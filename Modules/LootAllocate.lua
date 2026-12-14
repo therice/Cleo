@@ -344,18 +344,17 @@ function LA:SolicitResponse(namePredicate, sessionPredicate, isRoll, noAutoPass)
 			reroll.responseTimer = responseTimer
 			Util.Tables.Push(reRollTable, reroll)
 
-			for name, _ in pairs(entry.candidates) do
+			for name, candidate in pairs(entry.candidates) do
 				if namePredicate == true or
 					(Util.Objects.IsString(namePredicate) and name == namePredicate) or
 					(Util.Objects.IsFunction(namePredicate) and namePredicate(name)) then
-					if not isRoll then
+					if isRoll then
+						candidate.rollTimer, candidate.rollDeadline = responseTimer, nil
+					else
+						candidate.responseTimer, candidate.responseDeadline = responseTimer, nil
 						AddOn:Send(C.group, C.Commands.ChangeResponse, session, name, C.Responses.Wait)
 					end
 					rolls[name] = ""
-					-- A targeted request can extend the time another candidate already has.
-					if responseTimer and (not entry.responseTimer or responseTimer.deadline > entry.responseTimer.deadline) then
-						entry.responseTimer = responseTimer
-					end
 				end
 			end
 		end
@@ -443,6 +442,37 @@ function LA:OnResponseReceived(session, candidate, data)
 
 	-- Announce the response, this is relevant when run via Master Looter
 	self:AnnounceResponse(session, candidate)
+end
+
+function LA:OnLootResponseWindowReceived(sender, windows)
+	if type(windows) ~= "table" then return end
+
+	local now, refresh = GetServerTime(), false
+	for session, window in pairs(windows) do
+		local entry = self.lootTable[session]
+		local candidate = entry and not entry.awarded and entry.candidates[sender]
+		if candidate and type(window) == "table" and type(window.id) == "string" then
+			local timer, field = candidate.responseTimer, "responseDeadline"
+			if timer == nil then timer = entry.responseTimer end
+			if candidate.rollTimer and candidate.rollTimer.id == window.id then
+				timer, field = candidate.rollTimer, "rollDeadline"
+			end
+
+			if timer and timer.id == window.id then
+				local deadline, current = window.deadline, candidate[field]
+				-- A queued update cannot replace a deadline that already started.
+				local queued = deadline == false and current == nil
+				local started = type(deadline) == "number" and deadline >= timer.deadline - 1
+					and deadline <= now + math.ceil(timer.duration) + 1
+					and deadline == math.floor(deadline) and deadline > (current or 0)
+				if queued or started then
+					candidate[field] = deadline
+					refresh = refresh or self.session == session
+				end
+			end
+		end
+	end
+	if refresh then self:Update() end
 end
 
 function LA:OnChangeResponseReceived(session, candidate, response)
@@ -553,6 +583,8 @@ end
 function LA:OnRollReceived(candidate, roll, sessions)
 	for _, session in ipairs(sessions) do
 		self:SetCandidateData(session, candidate, LAA.Roll, roll)
+		self:SetCandidateData(session, candidate, "rollTimer", nil)
+		self:SetCandidateData(session, candidate, "rollDeadline", nil)
 		self:UpdateIfSession(session)
 	end
 end
@@ -570,6 +602,9 @@ function LA:SubscribeToComms()
 		[C.Commands.Response] = function(data, sender)
 			Logging:Debug("Response received from %s", tostring(sender))
 			self:OnResponseReceived(unpack(data))
+		end,
+		[C.Commands.LootResponseWindow] = function(data, sender)
+			self:OnLootResponseWindowReceived(sender, data[1])
 		end,
 		[C.Commands.ChangeResponse] = function(data, sender)
 			Logging:Debug("ChangeResponse received from %s", tostring(sender))

@@ -577,23 +577,44 @@ function LA:UpdateIfSession(session)
 	end
 end
 
+local function ResponseDeadline(timer, deadline)
+	if timer then
+		if deadline == nil then return timer.deadline end
+		return deadline
+	end
+end
+
 function LA:UpdateResponseTimer(entry)
 	local text = self.frame.responseTimerText
-	local timer = entry and entry.responseTimer
-	if not self:IsEnabled() or not AddOn:IsMasterLooter() or not timer or entry.awarded then
+	if not self:IsEnabled() or not AddOn:IsMasterLooter() or not entry or entry.awarded then
 		text:Hide()
 		return
 	end
 
-	local remaining = timer.deadline - GetServerTime()
-	if remaining > 0 then
-		text:SetText(format(L["loot_response_time_remaining"], remaining))
-	else
-		local _, pending = Util.Tables.FindFn(entry.candidates, function(candidate)
-			return candidate.response == C.Responses.Announced or candidate.response == C.Responses.Wait
-		end)
-		text:SetText(L[pending and "loot_responses_pending" or "loot_responses_closed"])
+	local latest, queued, pending, timed = 0, 0, false, entry.responseTimer
+	for _, candidate in pairs(entry.candidates) do
+		local timer = candidate.responseTimer
+		if timer == nil then timer = entry.responseTimer end
+		local awaitingResponse = candidate.response == C.Responses.Announced or candidate.response == C.Responses.Wait
+		local deadline = awaitingResponse and ResponseDeadline(timer, candidate.responseDeadline)
+		local rollDeadline = ResponseDeadline(candidate.rollTimer, candidate.rollDeadline)
+		timed = timed or timer or candidate.rollTimer
+		pending = pending or awaitingResponse or candidate.rollTimer
+		if (awaitingResponse and deadline == false) or rollDeadline == false then queued = queued + 1 end
+		latest = math.max(latest, deadline or 0, rollDeadline or 0)
 	end
+	if not timed then
+		text:Hide()
+		return
+	end
+
+	local remaining = latest - GetServerTime()
+	local status = remaining > 0 and format(L["loot_response_time_remaining"], remaining)
+		or L[pending and "loot_responses_pending" or "loot_responses_closed"]
+	if queued > 0 then
+		status = format(L["loot_responses_with_queue"], status, queued)
+	end
+	text:SetText(status)
 	text:Show()
 end
 

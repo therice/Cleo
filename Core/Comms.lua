@@ -71,10 +71,9 @@ function AddOn:SubscribeToComms()
         end,
         [C.Commands.LootSessionEnd] = function(data, sender)
             Logging:Debug("LootSessionEnd from %s", tostring(sender))
-            -- A test session can release the master looter before its end message arrives.
-            local sessionMasterLooter = self.lootSessionMasterLooter
-            if (sessionMasterLooter and self.UnitIsUnit(sender, sessionMasterLooter)) or
-                (not sessionMasterLooter and self:IsMasterLooter(sender)) then
+            -- A solo test can resign before its own end message is delivered.
+            local ownSessionEnd = not self.masterLooter and self.UnitIsUnit(sender, self.player)
+            if self:IsMasterLooter(sender) or ownSessionEnd then
                 self:OnLootSessionEnd(sender, data[1])
             end
         end,

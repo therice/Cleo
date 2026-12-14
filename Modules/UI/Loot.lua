@@ -448,10 +448,18 @@ function Loot:Hide()
 	end
 end
 
+local function RecordResponseWindow(updates, item, deadline)
+	local timer = item.responseTimer
+	if not timer or not timer.id then return end
+	for _, session in ipairs(item.sessions) do
+		updates[session] = {id = timer.id, deadline = deadline}
+	end
+end
+
 function Loot:Update()
 	Logging:Trace("Update()")
 
-	local numEntries = 0
+	local numEntries, responseWindows = 0, {}
 	for _, item in ipairs(self.items) do
 		if not item.rolled then
 			if numEntries < MAX_ENTRIES then
@@ -459,13 +467,19 @@ function Loot:Update()
 					-- The player had no way to respond while this card was waiting for a slot.
 					item.responseDeadline = GetServerTime() + math.ceil(item.timeLeft)
 					item.queuedForResponse = nil
+					RecordResponseWindow(responseWindows, item, item.responseDeadline)
 				end
 				numEntries = numEntries + 1
 				self.EntryManager:GetEntry(item)
-			elseif item.responseDeadline then
+			elseif item.responseDeadline and not item.queuedForResponse then
 				item.queuedForResponse = true
+				RecordResponseWindow(responseWindows, item, false)
 			end
 		end
+	end
+
+	if AddOn.masterLooter and next(responseWindows) then
+		AddOn:Send(AddOn.masterLooter, C.Commands.LootResponseWindow, responseWindows)
 	end
 
 	if numEntries == 0 then return self:Disable() end
