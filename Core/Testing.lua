@@ -304,12 +304,18 @@ local Testing = {
 	LootSource     = TestLootSource("Testing-0"),
 }
 
---- Picks items from the bundled Tier 1 raid loot table.
-function Testing.SampleItems(count)
-	local pool = {}
-	for _, id in ipairs(AddOn.TestItems) do
-		if C_Item.DoesItemExistByID(id) then pool[#pool + 1] = id end
+--- Picks items from the bundled Tier 1 raid loot table and any supplied Custom Items.
+function Testing.SampleItems(count, customItems)
+	local pool, seen = {}, {}
+	local function AddItem(id)
+		if id and id > 0 and id % 1 == 0 and not seen[id] then
+			seen[id] = true
+			if C_Item.DoesItemExistByID(id) then pool[#pool + 1] = id end
+		end
 	end
+
+	for _, id in ipairs(AddOn.TestItems) do AddItem(id) end
+	for id in pairs(customItems or {}) do AddItem(tonumber(id)) end
 
 	if #pool == 0 then return pool end
 	Util.Tables.Shuffle(pool)

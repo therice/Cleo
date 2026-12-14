@@ -53,9 +53,25 @@ describe("Test loot", function()
         assert.is_false(contains(items, 12939)) -- Upper Blackrock Spire
     end)
 
-    it("checks the available raid item IDs when starting a test session", function()
-        AddOn.TestItems = {278662, 278214, 279031, 279042}
-        C_Item.DoesItemExistByID = function(id) return id ~= 279042 end
+    it("starts a test session with unique, available raid and custom items", function()
+        AddOn.TestItems = {278662, 279031, 279042}
+        C_Item.DoesItemExistByID = function(id) return id ~= 279042 and id ~= 999999 end
+        local customItems = AddOn:CustomItemsModule()
+        local saved = customItems.db.factionrealm
+        local originalCustomItems = saved.custom_items
+        local itemModel = AddOn.Package("Models.Item").Item
+        saved.custom_items = {
+            ["279031"] = originalCustomItems["279031"],
+            ["279034"] = originalCustomItems["279034"],
+        }
+        finally(function()
+            saved.custom_items = originalCustomItems
+            C_Item.DoesItemExistByID = originalItemCheck
+            customItems:ConfigureItemUtil()
+            itemModel.ClearCache(18832)
+        end)
+        customItems:AddItem({id = 18832, rarity = 4, item_level = 66, equip_location = "INVTYPE_SELF"})
+        customItems:AddItem({id = 999999, rarity = 4, item_level = 65, equip_location = "INVTYPE_HEAD"})
         local config = CreateConfiguration(true)
         local masterLooter = AddOn:MasterLooterModule()
         local preference = masterLooter.db.profile.lcSelectionMethod
@@ -63,14 +79,23 @@ describe("Test loot", function()
         finally(function() masterLooter.db.profile.lcSelectionMethod = preference end)
         local enable = stub(AddOn.Testing, "EnableAndBecomeMasterLooter").returns(true)
         local loot = stub(AddOn:MasterLooterModule(), "Test", function(_, items)
+            assert.equals(8, #items)
+            for index = 8, 5, -1 do
+                assert.equals(items[index - 4], table.remove(items))
+            end
             table.sort(items)
-            assert.same({278214, 278662, 279031}, items)
+            assert.same({18832, 278662, 279031, 279034}, items)
+            local item = itemModel.Get(18832)
+            assert.equals(66, item.ilvl)
+            assert.equals("18832", item:GetEquipmentLocation())
         end)
-        __WOW_Input("/cleo test 3")
+        finally(function()
+            loot:revert()
+            enable:revert()
+        end)
+        __WOW_Input("/cleo test 8")
         assert.stub(enable).was_called_with(AddOn.Testing, config.id)
         assert.stub(loot).was_called(1)
-        loot:revert()
-        enable:revert()
     end)
 
     describe("configuration selection", function()

@@ -212,7 +212,9 @@ function AddOn:Test(itemCount, playerCount)
     playerCount = Util.Objects.IsSet(playerCount) and tonumber(playerCount) or nil
     Logging:Debug("Test(%d, %d)", itemCount, playerCount or -1)
 
-    local items = self.Testing.SampleItems(itemCount)
+    local customItems = self:CustomItemsModule()
+    local itemOverrides = customItems:IsEnabled() and customItems.db.factionrealm.custom_items
+    local items = self.Testing.SampleItems(itemCount, itemOverrides)
     if #items == 0 then return end
 
     local players = {}
@@ -244,6 +246,8 @@ function AddOn:Test(itemCount, playerCount)
 
     self.Testing:SelectConfiguration(function(configId)
         if self.Testing:EnableAndBecomeMasterLooter(configId) then
+            -- Use saved overrides even if a recent edit is still waiting on the config bucket.
+            if customItems:IsEnabled() then customItems:ConfigureItemUtil() end
             self:MasterLooterModule():Test(items, next(players) and players or nil)
         end
     end)

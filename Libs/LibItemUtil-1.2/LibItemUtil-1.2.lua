@@ -1,5 +1,5 @@
 local MAJOR_VERSION = "LibItemUtil-1.2"
-local MINOR_VERSION = 40402
+local MINOR_VERSION = 40403
 
 --- @class LibItemUtil
 local lib, _ = LibStub:NewLibrary(MAJOR_VERSION, MINOR_VERSION)
@@ -388,11 +388,12 @@ end
 
 function lib:SetCustomItems(data)
     CustomItems = {}
-    for k, v in pairs(data) do
-        CustomItems[tonumber(k)] = v
-        -- we're going to need the information eventually, so fire it off now
-        self.QueryItem(tonumber(k), function(i) end)
-
+    for id, item in pairs(data) do
+        local itemId = tonumber(id)
+        if itemId and itemId > 0 and itemId % 1 == 0 and C_Item.DoesItemExistByID(itemId) then
+            CustomItems[itemId] = item
+            self.QueryItem(itemId, function() end)
+        end
     end
 end
 
