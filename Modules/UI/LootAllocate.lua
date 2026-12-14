@@ -202,6 +202,13 @@ function LA:GetFrame()
 		footer:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -1, 1)
 		footer:SetHeight(42)
 
+		local timerText = f.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		Theme.SetFont(timerText, 13)
+		timerText:SetPoint("LEFT", footer, "LEFT", 12, 0)
+		timerText:SetTextColor(unpack(Theme.Accent))
+		timerText:Hide()
+		f.responseTimerText = timerText
+
 		-- abort button
 		local abort = UI:New('Button', f.content)
 		abort:SetText(_G.CLOSE)
@@ -570,6 +577,26 @@ function LA:UpdateIfSession(session)
 	end
 end
 
+function LA:UpdateResponseTimer(entry)
+	local text = self.frame.responseTimerText
+	local timer = entry and entry.responseTimer
+	if not self:IsEnabled() or not AddOn:IsMasterLooter() or not timer or entry.awarded then
+		text:Hide()
+		return
+	end
+
+	local remaining = timer.deadline - GetServerTime()
+	if remaining > 0 then
+		text:SetText(format(L["loot_response_time_remaining"], remaining))
+	else
+		local _, pending = Util.Tables.FindFn(entry.candidates, function(candidate)
+			return candidate.response == C.Responses.Announced or candidate.response == C.Responses.Wait
+		end)
+		text:SetText(L[pending and "loot_responses_pending" or "loot_responses_closed"])
+	end
+	text:Show()
+end
+
 function LA:Update(forceUpdate)
 	local elapsed = self.sw:Elapsed()
 	forceUpdate = Util.Objects.Default(forceUpdate, false)
@@ -577,7 +604,9 @@ function LA:Update(forceUpdate)
 
 	if not self.frame then return end
 
-	if not self:CurrentEntry() then
+	local entry = self:CurrentEntry()
+	self:UpdateResponseTimer(entry)
+	if not entry then
 		Logging:Warn("Update() : No Loot Table entry for session %d", self.session)
 		return
 	end
@@ -596,8 +625,7 @@ function LA:Update(forceUpdate)
 	st:DoFilter()
 	st:Refresh()
 
-	local entry = self:CurrentEntry()
-	if entry and entry.awarded then
+	if entry.awarded then
 		local cr = entry:GetCandidateResponse(entry.awarded)
 		self.frame.awardString:SetText(L["item_awarded_to"])
 		self.frame.awardString:Show()

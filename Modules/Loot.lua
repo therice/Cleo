@@ -128,6 +128,7 @@ function Loot:Stop()
 	Logging:Debug("Stop()")
 	self:Hide()
 	self.EntryManager:RecycleAll()
+	if self.frame then self.frame.responseList.ScrollBar:SetTo(0) end
 	self.items = {}
 	self:CancelAllTimers()
 end
@@ -137,7 +138,15 @@ end
 --- @param itemRef Models.Item.ItemRef
 function Loot:AddItem(offset, session, itemRef)
 	--Logging:Debug("AddItem(offset=%d, session=%d) : %s", offset, session, itemRef.item)
-	local lootEntry = LootEntry.FromItemRef(itemRef, session, AddOn:MasterLooterDbValue('timeout.duration'))
+	local timer = itemRef.responseTimer
+	local synchronized = type(timer) == 'table' and type(timer.deadline) == 'number'
+		and type(timer.duration) == 'number' and timer.duration >= 0
+	local duration = synchronized and timer.duration
+	if timer == nil and AddOn:MasterLooterDbValue('timeout.enabled') then
+		duration = AddOn:MasterLooterDbValue('timeout.duration') or AddOn:MasterLooterModule():GetDbValue('timeout.duration')
+	end
+	local lootEntry = LootEntry.FromItemRef(itemRef, session, duration)
+	if synchronized then lootEntry.responseDeadline = timer.deadline end
 	Logging:Debug("AddItem(offset=%d, session=%d) : %s", offset, session, Util.Objects.ToString(lootEntry:toTable()))
 	self.items[offset + session] = lootEntry
 end
@@ -162,7 +171,8 @@ function Loot:CheckDuplicates(size, offset)
 	for k = offset + 1, offset + size do
 		if not self.items[k].rolled then
 			for j = offset + 1, offset + size do
-				if j ~= k and AddOn.ItemIsItem(self.items[k].link, self.items[j].link) and not self.items[j].rolled then
+				if j ~= k and not self.items[j].rolled and self.items[k].responseDeadline == self.items[j].responseDeadline
+					and AddOn.ItemIsItem(self.items[k].link, self.items[j].link) then
 					Logging:Warn(
 							"CheckDuplicates() : %s is a duplicate of %s",
 							Util.Objects.ToString(self.items[k].link),

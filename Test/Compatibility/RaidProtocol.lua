@@ -67,6 +67,14 @@ local function OpenSession()
     master:AddLootTableItem(firstItem, AddOn.Testing.LootSource)
     master:StartSession()
     Deliver(sent[C.Commands.LootTable])
+    if master.NewResponseTimer then
+        local ok, _, args = comm:ProcessReceived(sent[C.Commands.LootTable].message)
+        assert.is_true(ok)
+        local timer = args[1][1].responseTimer
+        assert.is_number(timer.deadline)
+        assert.equals(AddOn:MasterLooterDbValue('timeout.duration'), timer.duration)
+        assert.equals(timer.deadline, AddOn:LootModule().items[1].responseDeadline)
+    end
     master:AddLootTableItem(addedItem, AddOn.Testing.LootSource)
     master:StartSession()
     Deliver(sent[C.Commands.LootTableAdd])
@@ -99,7 +107,17 @@ local function EnterSession(transcript)
     transcript.ack = sent[commands.LootAck]
     Deliver(transcript.addition)
     assert.equals(addedItem, AddOn.lootTable[2]:GetItem().id)
-    assert.is_true(AddOn:LootModule():IsEnabled())
+    local loot = AddOn:LootModule()
+    assert.is_true(loot:IsEnabled())
+    for index, item in ipairs(loot.items) do
+        local timer = AddOn.lootTable[index].responseTimer
+        if master.NewResponseTimer and timer then
+            assert.equals(timer.deadline, item.responseDeadline)
+        else
+            assert.is_nil(item.responseDeadline)
+            assert.is_number(item.timeLeft)
+        end
+    end
 end
 
 local function RequestFullConfiguration(transcript)

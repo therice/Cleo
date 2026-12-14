@@ -114,6 +114,10 @@ describe("LootAllocate", function()
 
 			assert(cr1.response == C.Responses.Nothing)
 			assert(cr2.response == C.Responses.Nothing)
+
+			la:OnLootAckReceived(AddOn.player:GetName(), 0, {response = {[1] = false}})
+			assert.equals(C.Responses.Wait, cr1.response)
+			assert.equals(C.Responses.Nothing, cr2.response)
 		end)
 
 		it("does all random rolls", function()
@@ -326,6 +330,76 @@ describe("LootAllocate", function()
 			assert.is_false(loot.frame:IsShown())
 			assert.is_false(loot:IsEnabled())
 			assert.same({}, AddOn.lootTable)
+		end)
+
+		it("serializes a shared response deadline for both windows and gives additions their own deadline", function()
+			local ml = AddOn:MasterLooterModule()
+			local oldTimeout, oldRunning, oldTable = ml.db.profile.timeout, ml.running, ml.lootTable
+			local comm, sent = AddOn.Require('Core.Comm').private, {}
+			local now = 1000
+			local clock = stub(_G, 'GetServerTime', function() return now end)
+			local autopass = stub(AddOn, 'DoAutoPass', function() end)
+			local transport = stub(comm.AceComm, 'SendCommMessage', function(_, prefix, message, channel, _, _, callback, arg)
+				local ok, command, args = comm:ProcessReceived(message)
+				assert.is_true(ok)
+				sent[command] = {prefix = prefix, message = message, channel = channel, args = args}
+				if callback then callback(arg, #message, #message, true) end
+			end)
+			finally(function()
+				transport:revert()
+				autopass:revert()
+				clock:revert()
+				ml.db.profile.timeout, ml.running, ml.lootTable = oldTimeout, oldRunning, oldTable
+				AddOn:YieldModule("Loot")
+			end)
+
+			ml.db.profile.timeout = {enabled = true, duration = 30}
+			ml.running = false
+			ml:ClearLootTable()
+			for id = 18832, 18838 do ml:AddLootTableItem(id, AddOn.Testing.LootSource) end
+			ml:StartSession()
+			local function Deliver(command)
+				local packet = assert(sent[command])
+				comm:ReceiveComm(packet.prefix, packet.message, packet.channel, AddOn.player:GetName())
+				return packet.args[1]
+			end
+
+			now = 1005
+			local batch = Deliver(C.Commands.LootTable)
+			local loot = AddOn:LootModule()
+			local expected = {deadline = 1030, duration = 30}
+			for index, item in ipairs(loot.items) do
+				assert.same(expected, batch[index].responseTimer)
+				assert.equals(1030, item.responseDeadline)
+				assert.equals(_G.CLOSES_IN .. ": 25", loot.EntryManager.entries[item].timeoutBar.text:GetText())
+			end
+			assert.equals(7, loot.EntryManager.numEntries)
+			assert.is_true(loot.frame.responseList.ScrollBar:IsShown())
+			assert.equals(format(AddOn.Locale.loot_response_time_remaining, 25), la.frame.responseTimerText:GetText())
+
+			now = 1010
+			ml:AddLootTableItem(12952, AddOn.Testing.LootSource)
+			ml:StartSession()
+			local addition = Deliver(C.Commands.LootTableAdd)
+			assert.same({deadline = 1040, duration = 30}, addition[8].responseTimer)
+			assert.equals(1030, ml:GetLootTableForTransmit(true)[1].responseTimer.deadline)
+			assert.equals(1040, loot.items[8].responseDeadline)
+			la:SwitchSession(8)
+			assert.equals(format(AddOn.Locale.loot_response_time_remaining, 30), la.frame.responseTimerText:GetText())
+
+			now = 1030
+			la:SwitchSession(1)
+			assert.equals(AddOn.Locale.loot_responses_pending, la.frame.responseTimerText:GetText())
+			local first = loot.EntryManager.entries[loot.items[1]]
+			first.timer:GetScript("OnUpdate")(first.timer, 0)
+			Deliver(C.Commands.Response)
+			assert.equals(C.Responses.Timeout, la:GetCandidateResponse(1, AddOn.player:GetName()).response)
+			assert.equals(AddOn.Locale.loot_responses_pending, la.frame.responseTimerText:GetText())
+			for name in pairs(la:GetEntry(1).candidates) do
+				la:SetCandidateData(1, name, "response", C.Responses.Timeout)
+			end
+			la:Update(true)
+			assert.equals(AddOn.Locale.loot_responses_closed, la.frame.responseTimerText:GetText())
 		end)
 	end)
 end)

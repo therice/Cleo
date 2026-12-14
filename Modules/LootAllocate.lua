@@ -87,6 +87,7 @@ function LA:OnDisable()
 	-- as the UI may still be visible and doing so will make it unusable
 	-- wipe(self.lootTable)
 	self.alarm:Disable()
+	if self.frame then self.frame.responseTimerText:Hide() end
 	self:UnregisterAllMessages()
 	self:UnregisterAllBuckets()
 	self:UnsubscribeFromComms()
@@ -326,6 +327,8 @@ end
 --- @param isRoll boolean determines whether we are requesting rolls. true will request rolls and clear the current rolls.
 --- @param noAutoPass boolean determines whether we force no auto-pass
 function LA:SolicitResponse(namePredicate, sessionPredicate, isRoll, noAutoPass)
+	local master = AddOn:MasterLooterModule()
+	local responseTimer = master:NewResponseTimer()
 	--- @type table<number, table<string, any>>
 	local reRollTable = {}
 
@@ -337,7 +340,9 @@ function LA:SolicitResponse(namePredicate, sessionPredicate, isRoll, noAutoPass)
 
 			Logging:Trace("SolicitResponse() : %s", Util.Objects.ToString(entry:toTable()))
 
-			Util.Tables.Push(reRollTable, entry:GetReRollData(isRoll, noAutoPass))
+			local reroll = entry:GetReRollData(isRoll, noAutoPass)
+			reroll.responseTimer = responseTimer
+			Util.Tables.Push(reRollTable, reroll)
 
 			for name, _ in pairs(entry.candidates) do
 				if namePredicate == true or
@@ -347,6 +352,10 @@ function LA:SolicitResponse(namePredicate, sessionPredicate, isRoll, noAutoPass)
 						AddOn:Send(C.group, C.Commands.ChangeResponse, session, name, C.Responses.Wait)
 					end
 					rolls[name] = ""
+					-- A targeted request can extend the time another candidate already has.
+					if responseTimer and (not entry.responseTimer or responseTimer.deadline > entry.responseTimer.deadline) then
+						entry.responseTimer = responseTimer
+					end
 				end
 			end
 		end
@@ -357,7 +366,7 @@ function LA:SolicitResponse(namePredicate, sessionPredicate, isRoll, noAutoPass)
 	end
 
 	if #reRollTable > 0 then
-		AddOn:MasterLooterModule():AnnounceItems(reRollTable)
+		master:AnnounceItems(reRollTable)
 
 		if namePredicate == true then
 			AddOn:Send(C.group, C.Commands.ReRoll, reRollTable)
@@ -411,7 +420,8 @@ function LA:OnLootAckReceived(candidate, ilvl, sessionData)
 		if not sessionResponse then
 			-- grab previous response (if present)
 			local response = self:GetCandidateData(session, candidate, LAA.Response)
-			if Util.Strings.Equal(response, C.Responses.Announced) then
+			if response == C.Responses.Announced
+				or (response == C.Responses.Nothing and sessionResponse == false) then
 				self:SetCandidateData(session, candidate, LAA.Response, C.Responses.Wait)
 			end
 		-- this is an auto-pass

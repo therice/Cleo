@@ -227,11 +227,12 @@ end
 
 -- trims down the entry to minimal amount of needed information
 -- in order to keep data transmission small
---- @return table<string, string>
+--- @return table<string, any>
 function LootTableEntry:ForTransmit()
 	return {
 		ref = ItemRef.ForTransmit(self),
-		owner = self.source:GetName()
+		owner = self.source:GetName(),
+		responseTimer = self.responseTimer,
 	}
 end
 

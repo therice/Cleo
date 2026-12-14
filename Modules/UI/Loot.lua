@@ -111,16 +111,18 @@ function Entry:Create(id, parent)
 	self.timer:SetScript(
 		"OnUpdate",
 		function(_, elapsed)
-			if self.item.responsePending or self.item.responseFailed then return end
+			local item = self.item
+			if item.responsePending or item.responseFailed or type(item.timeLeft) ~= "number" then return end
+			if item.responseDeadline then item.timeLeft = item.responseDeadline - GetServerTime() end
 			local bar = self.timeoutBar
-			if self.item.timeLeft <= 0 then
+			if item.timeLeft <= 0 then
 				bar.text:SetText(L["timeout"])
 				bar:SetValue(0)
 				return Loot:OnRoll(self, C.Responses.Timeout)
 			end
-			self.item.timeLeft = self.item.timeLeft - elapsed
-			bar.text:SetText(_G.CLOSES_IN .. ": " .. ceil(self.item.timeLeft))
-			bar:SetValue(self.item.timeLeft)
+			if not item.responseDeadline then item.timeLeft = item.timeLeft - elapsed end
+			bar.text:SetText(_G.CLOSES_IN .. ": " .. ceil(item.timeLeft))
+			bar:SetValue(item.timeLeft)
 		end
 	)
 
@@ -163,11 +165,13 @@ function Entry:Update(item)
 	Loot.UpdateItemText(self)
 	Loot.UpdateListAndPriority(self)
 
-	if AddOn:MasterLooterDbValue('timeout.enabled') then
-		self.timeoutBar:SetMinMaxValues(
-			0,
-			AddOn:MasterLooterDbValue('timeout.duration') or AddOn:MasterLooterModule():GetDbValue('timeout.duration')
-		)
+	if type(item.timeLeft) == "number" then
+		self.timeoutBar:SetMinMaxValues(0, math.max(1, item.timeLeft))
+		if item.responseDeadline then
+			item.timeLeft = math.max(0, item.responseDeadline - GetServerTime())
+			self.timeoutBar:SetValue(item.timeLeft)
+			self.timeoutBar.text:SetText(_G.CLOSES_IN .. ": " .. item.timeLeft)
+		end
 		self.timer:Show()
 	else
 		self.timer:Hide()
@@ -302,14 +306,14 @@ end
 
 function EntryManager:CreateEntry(item)
 	local entry = Entry()
-	entry:Create(self.numEntries + 1, Loot.frame.content)
+	entry:Create(self.numEntries + 1, Loot.frame.responseList.content)
 	entry:Update(item)
 	return entry
 end
 
 function EntryManager:CreateRollEntry(item)
 	local entry = Entry('roll')
-	entry:Create(self.numEntries + 1, Loot.frame.content)
+	entry:Create(self.numEntries + 1, Loot.frame.responseList.content)
 	entry.UpdateButtons = function(entry)
 		local b = entry.buttons
 		if not b[1] then
@@ -359,17 +363,31 @@ function EntryManager:CreateRollEntry(item)
 end
 
 function EntryManager:Update()
+	local frame = Loot.frame
+	local scroll = frame.responseList
 	local max = 0
 	for i, entry in ipairs(self.entries) do
 		if entry.width > max then max = entry.width end
 		if i == 1 then
-			entry.frame:SetPoint("TOPLEFT", Loot.frame.content, "TOPLEFT", ENTRY_INSET, -ENTRY_GAP)
+			entry.frame:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", ENTRY_INSET, -ENTRY_GAP)
 		else
 			entry.frame:SetPoint("TOPLEFT", self.entries[i-1].frame, "BOTTOMLEFT", 0, -ENTRY_GAP)
 		end
 		entry.position = i
 	end
-	Loot.frame:SetWidth(max + 2 * ENTRY_INSET)
+	local count = #self.entries
+	local visible = math.min(count, MAX_ENTRIES)
+	local overflow = count > visible
+	local contentWidth = max + 2 * ENTRY_INSET
+	local width = contentWidth + (overflow and 20 or 0)
+	local height = visible * (ENTRY_HEIGHT + ENTRY_GAP) + ENTRY_GAP
+	frame:SetSize(width, height)
+	scroll:Size(width, height)
+	scroll.content:SetWidth(contentWidth)
+	scroll:Height(count * (ENTRY_HEIGHT + ENTRY_GAP) + ENTRY_GAP)
+	scroll.ScrollBar:SetShown(overflow)
+	if not overflow then scroll.ScrollBar:SetTo(0) end
+
 	for _, entry in ipairs(self.entries) do
 		entry:SetWidth(max)
 	end
@@ -424,6 +442,10 @@ function Loot:GetFrame()
 		f.itemTooltip = UIUtil.CreateGameTooltip(self:GetName(), f.content)
 		f.close:Hide()
 		f.scale:Hide()
+		f.responseList = UI:New('ScrollFrame', f.content)
+			:Point("TOPLEFT", f.content, "TOPLEFT")
+			:MouseWheelRange(ENTRY_HEIGHT + ENTRY_GAP)
+		f.responseList:LayerBorder(0)
 
 		self.frame = f
 	end
@@ -446,9 +468,11 @@ end
 function Loot:Update()
 	Logging:Trace("Update()")
 
+	local synchronized = Util.Tables.FindFn(self.items, function(item) return item.responseDeadline ~= nil end)
 	local numEntries = 0
 	for _, item in pairs(self.items) do
-		if numEntries >= MAX_ENTRIES then break end
+		-- All cards in a timed batch must be reachable before their shared deadline.
+		if not synchronized and numEntries >= MAX_ENTRIES then break end
 		if not item.rolled then
 			numEntries = numEntries + 1
 			self.EntryManager:GetEntry(item)
@@ -458,7 +482,6 @@ function Loot:Update()
 	if numEntries == 0 then return self:Disable() end
 
 	self.EntryManager:Update()
-	self.frame:SetHeight(numEntries * ENTRY_HEIGHT + (numEntries + 1) * ENTRY_GAP)
 
 	-- this pins an item tooltip to the left of the 1st item with a link to the 1st item
 	local first, alwaysShowTooltip = self.EntryManager.entries[1], AddOn:ModuleSettings(self:GetName()).alwaysShowTooltip
@@ -466,7 +489,7 @@ function Loot:Update()
 		self.frame.itemTooltip:SetOwner(self.frame.content, "ANCHOR_NONE")
 		self.frame.itemTooltip:SetHyperlink(first.item.link)
 		self.frame.itemTooltip:Show()
-		self.frame.itemTooltip:SetPoint("TOPRIGHT", first.frame, "TOPLEFT", 0, 0)
+		self.frame.itemTooltip:SetPoint("TOPRIGHT", self.frame.responseList, "TOPLEFT", ENTRY_INSET, -ENTRY_GAP)
 	else
 		self.frame.itemTooltip:Hide()
 	end

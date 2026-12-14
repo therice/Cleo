@@ -636,6 +636,14 @@ function ML:NewMasterLooter(ml)
 	end
 end
 
+function ML:NewResponseTimer()
+	local duration = self:GetDbValue('timeout.duration')
+	if self:GetDbValue('timeout.enabled') and type(duration) == 'number' and duration >= 0 and duration < math.huge then
+		return {deadline = GetServerTime() + math.ceil(duration), duration = duration}
+	end
+	return false
+end
+
 function ML:StartSession()
 	Logging:Debug("StartSession(%s)", tostring(self.running))
 
@@ -643,6 +651,12 @@ function ML:StartSession()
 
 	local forTransmit = self:GetLootTableForTransmit()
 	if not next(forTransmit) then return end
+
+	local responseTimer = self:NewResponseTimer()
+	for session, data in pairs(forTransmit) do
+		data.responseTimer = responseTimer
+		self.lootTable[session].responseTimer = responseTimer
+	end
 
 	local lootCount = #self.lootTable
 	local sessionUI = AddOn:LootSessionModule()
