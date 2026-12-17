@@ -2,6 +2,23 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.2.0 (2026-12-17)
+* loot: expand automatic awards and explain priority changes (4cc2a86)
+  - Choose any combination of Equipment, Materials and Other Items for automatic awards.
+  - Apply quality limits on each corpse and skip Bind on Pickup items or items with unknown binding.
+  - Restore Alt-click to add loot from multiple corpses in the Forever and ElvUI loot windows.
+  - Retain individual creature names when available and prevent duplicate loot entries.
+  - Restore list assignments for relics and thrown weapons and correct ranged slot comparisons.
+  - Keep consecutive priority changes separate and link each award to its Traffic History entry.
+  - Show raid and overall priority changes separately for new awards, including awards to alts.
+  - Summarize player movements and recover older changes when both list hashes match.
+  - Align Details panels, support scrolling through long priority changes and hold Shift for version details.
+  - Handle restricted chat values and delayed roster updates after leaving a group.
+  - Expand the Tier 1 test loot pool from 345 to 411 items.
+  - Include commit details in GitHub release notes and the in-game changelog.
+  - Extend automated tests for raid loot, mixed-version clients, audit history and release notes.
+* ui: prevent overlapping changelog entries when text wraps (3b03c89)
+
 2027.1.0 (2026-12-14)
 * lists: add local checkpoints for configuration recovery (dbc975a)
 * lists: apply whole-configuration snapshots with recovery (8c46fc2)
