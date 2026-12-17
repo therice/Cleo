@@ -32,6 +32,43 @@ describe("Item Model", function()
 	end)
 
 	describe("CreatureLootSource", function()
+		it("uses the loot GUID for unfamiliar creatures without a unit token", function()
+			local guid = "Creature-0-1234-9876-1065-999998-00076A3954"
+			local lookup = stub(_G, "UnitNameFromGUID", AddOn.Locale.unknown_creature)
+			finally(function() lookup:revert() end)
+			local entry = LootTableEntry(18832, CreatureLootSource(guid, 1))
+			assert.stub(lookup).was.called_with(guid)
+			lookup.returns("New raid boss", "")
+			assert.equal("New raid boss", entry:ForTransmit().owner)
+			lookup.returns(nil)
+			assert.equal("New raid boss", entry:ForTransmit().owner)
+		end)
+
+		it("transmits the original creature name after switching targets", function()
+			local guid = "Creature-0-4379-3052-1065-259902-00076A3954"
+			WoWAPI_SetUnitName("target", "Localized Khalith", nil, guid)
+			finally(function() WoWAPI_SetUnitName("target", nil) end)
+			local entry = LootTableEntry(18832, CreatureLootSource(guid, 1))
+			WoWAPI_SetUnitName("target", nil)
+			assert.equal("Localized Khalith", entry:ForTransmit().owner)
+		end)
+
+		it("ignores restricted names and does not infer a boss from unrelated loot", function()
+			local guid = "Creature-0-4379-409-1065-12118-00076A3954"
+			local lookup = stub(_G, "UnitNameFromGUID", "Restricted")
+			local original = _G.issecretvalue
+			_G.issecretvalue = function(value) return value == "Restricted" end
+			WoWAPI_SetUnitName("target", "Restricted", nil, guid)
+			finally(function()
+				lookup:revert()
+				_G.issecretvalue = original
+				WoWAPI_SetUnitName("target", nil)
+			end)
+			assert.equal("Lucifron", CreatureLootSource(guid, 1):GetName())
+			local trash = CreatureLootSource("Creature-0-4379-409-1065-999999-00076A3955", 1)
+			assert.equal(AddOn.Locale.unknown_creature, trash:GetName())
+		end)
+
 		it("supports equality", function()
 			local ls1 = CreatureLootSource("Creature-0-4379-34-1065-46382-00076A3954", 1)
 			local ls2 = CreatureLootSource("Creature-0-4379-34-1065-46382-00076A3954", 1)

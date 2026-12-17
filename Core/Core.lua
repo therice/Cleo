@@ -493,7 +493,7 @@ function AddOn:StartHandleLoot(...)
 
     local ML, lootThreshold = self:MasterLooterModule(), GetLootThreshold()
     local autoAwardLowerThreshold = ML:GetDbValue('autoAwardLowerThreshold')
-    if ML:GetDbValue('autoAward') and lootThreshold ~= 2 and lootThreshold > autoAwardLowerThreshold then
+    if ML:AutoAwardsEnabled() and lootThreshold ~= 2 and lootThreshold > autoAwardLowerThreshold then
         self:Print(L["changing_loot_threshold_auto_awards"])
         SetLootThreshold(autoAwardLowerThreshold >= 2 and autoAwardLowerThreshold or 2)
     end

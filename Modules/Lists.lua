@@ -48,10 +48,6 @@ Lists.defaults = {
 function Lists:OnInitialize()
 	Logging:Debug("OnInitialize(%s)", self:GetName())
 	self.db = AddOn.Libs.AceDB:New(AddOn:Qualify('Lists'), self.defaults)
-	-- this is used for holding on to loot audit records temporarily
-	-- so they can be associated with a traffic record that was a result of
-	-- a loot allocation
-	self.laTemp = {}
 	self:InitializeService()
 	ListsDp = AddOn:ListsDataPlaneModule()
 end
@@ -210,7 +206,8 @@ end
 local function EventsQueue()
 	return {
 		timer = nil,
-		events = {}
+		events = {},
+		priorities = {}
 	}
 end
 
@@ -245,7 +242,17 @@ function Lists:_EnqueueEvent(queue, event, eventDetail)
 			Util.Objects.Equals(event, Dao.Events.EntityCreated) and Dao.Events.EntityDeleted or Dao.Events.EntityCreated
 		)
 		Util.Tables.Set(queue.events, path, nil)
-	-- any updates for the same attribute supplant previous ones
+	elseif event == Dao.Events.EntityUpdated and eventDetail.attr == 'players' then
+		-- Freeze the references and award at edit time. Two drops on the same list
+		-- in one batch must retain both transitions even if the list object is reused.
+		local list, extra = eventDetail.entity, eventDetail.extra[1]
+		local record = TrafficRecord.For(self:GetService().Configuration:Get(list.configId), list)
+		record:SetAction(TrafficRecord.ActionType.Modify)
+		record:SetReference(eventDetail.ref)
+		record:SetModification('players', eventDetail.diff, eventDetail.previous, list:GetPlayerCount())
+		if extra then record:SetLootRecord(extra.lootRecord, extra.awardPriority) end
+		table.insert(queue.priorities, {record = record, configId = list.configId, extra = extra})
+	-- Other updates for the same attribute supplant previous ones.
 	elseif Util.Strings.Equal(event, Dao.Events.EntityUpdated) then
 		-- [id][event][attr] = {} [detail]
 		Util.Tables.Push(path, eventDetail.attr)
@@ -277,8 +284,8 @@ function Lists:_ProcessEvents(queue)
 	Logging:Trace("_ProcessEvents(%d)", Util.Tables.Count(queue.events))
 
 	-- copy the event queue and set it back to empty for future ones
-	local process = Util.Tables.Copy(queue.events)
-	queue.events = {}
+	local process, priorities = Util.Tables.Copy(queue.events), queue.priorities
+	queue.events, queue.priorities = {}, {}
 	queue.timer = nil
 
 	-- capture some state which instructs us as to whether
@@ -332,19 +339,15 @@ function Lists:_ProcessEvents(queue)
 		if Util.Objects.Equals(event, Dao.Events.EntityUpdated) then
 			record:SetReference(detail.ref)
 			record:SetModification(detail.attr, detail.diff)
-			-- if it's a list record and associated with priority change
-			-- attach any available loot audit record
-			if Util.Objects.IsInstanceOf(entity, List) and Util.Objects.In(detail.attr, 'players') then
-				local lootRecord = self.laTemp[entity.id]
-				if lootRecord then
-					record:SetLootRecord(lootRecord)
-					self.laTemp[entity.id] = nil
-				end
-			end
 		end
 
 		-- Logging:Trace("ProcessEvent(%s)[%s] : %s", id, tostring(detail.entity.clazz.name), Util.Objects.ToString(record:toTable()))
 		AddOn:TrafficAuditModule():Broadcast(record)
+	end
+
+	for _, change in ipairs(priorities) do
+		CheckReactivation(change.configId, change.extra)
+		AddOn:TrafficAuditModule():Broadcast(change.record)
 	end
 
 	-- string, table (of events)
@@ -753,6 +756,7 @@ function Lists:OnAwardItem(itemAward)
 	-- the exceptional case should never occur as this is only invoked by Master Looter who implicitly needs
 	-- an active configuration to do an award
 	if self:HasActiveConfiguration() then
+		local audit = LootRecord.FromItemAward(itemAward)
 		-- only apply if the associated award reason dictate a suicide occur
 		local reason, list = AddOn:MasterLooterModule().AwardReasons[itemAward.awardReason], nil
 		-- it's possible the award reason wasn't one which we display to the user
@@ -779,7 +783,8 @@ function Lists:OnAwardItem(itemAward)
 				self:GetActiveConfiguration():OnLootEvent(
 						itemAward.winner,
 						itemAward.equipLoc,
-						suicideAmt
+						suicideAmt,
+						audit
 				)
 			list = self:GetActiveConfiguration():GetActiveList(lid)
 
@@ -802,21 +807,9 @@ function Lists:OnAwardItem(itemAward)
 			_, list = self:GetActiveConfiguration():GetActiveListByEquipment(itemAward.equipLoc)
 		end
 
-		local audit = LootRecord.FromItemAward(itemAward)
-		Util.Functions.try(
-			function()
-				audit.configuration = self:GetActiveConfiguration().config.name
-				audit.list = list and list.name or L['unknown']
-				AddOn:LootAuditModule():Broadcast(audit)
-			end
-		).finally(
-			-- track the loot audit record for association with traffic record
-			function()
-				if list and list.id then
-					self.laTemp[list.id] = audit
-				end
-			end
-		)
+		audit.configuration = self:GetActiveConfiguration().config.name
+		audit.list = list and list.name or L['unknown']
+		AddOn:LootAuditModule():Broadcast(audit)
 	else
 		Logging:Error("OnAwardItem() : No active configuration, cannot handle item award")
 		-- error out here, we don't want this to go unnoticed

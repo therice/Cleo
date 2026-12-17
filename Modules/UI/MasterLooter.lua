@@ -265,21 +265,54 @@ function ML:LayoutAnnouncementsTab(tab)
 	self.announcementsTab = tab
 end
 
-local AutoAwardTypeList = {
-	[ML.AutoAwardType.All]          = L['all'],
-	[ML.AutoAwardType.Equipable]    = L['equipable'],
-	[ML.AutoAwardType.NotEquipable] = L['equipable_not'],
+local AutoAwardLabels = {
+	[ML.AutoAwardType.None]              = L["none"],
+	[ML.AutoAwardType.Equipable]         = L["auto_award_equipment_only"],
+	[ML.AutoAwardType.NotEquipable]      = L["auto_award_except_equipment"],
+	[ML.AutoAwardType.MaterialsAndGear]  = L["auto_award_equipment_materials"],
+	[ML.AutoAwardType.Materials]         = L["auto_award_materials_only"],
+	[ML.AutoAwardType.Other]             = L["auto_award_other_only"],
+	[ML.AutoAwardType.EquipmentAndOther] = L["auto_award_equipment_other"],
+	[ML.AutoAwardType.All]               = L["auto_award_all"],
 }
 
--- mapping from sort index to key
-local AutoAwardTypeListSort = {}
+local function SetAutoAwardTooltip(control, title, description)
+	control:SetTooltip(function(tooltip)
+		tooltip:SetText(title)
+		tooltip:AddLine(description, 1, 1, 1, true)
+		tooltip:AddLine(L["auto_award_binding_desc"], Theme.Muted[1], Theme.Muted[2], Theme.Muted[3], true)
+	end)
+end
 
-do
-	local index = 1
-	for _, v in Util.Tables.OrderedPairs(Util.Tables.Flip(AutoAwardTypeList)) do
-		AutoAwardTypeListSort[index] = v
-		index = index + 1
+local function CreateAutoAwardDropdown(module, parent, width)
+	local dropdown = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
+	dropdown:SetSize(width, 20)
+	Theme.StyleNativeDropdown(dropdown)
+	SetAutoAwardTooltip(dropdown, L["auto_award_type"], L["auto_award_type_desc"])
+
+	local function Refresh()
+		dropdown:OverrideText(AutoAwardLabels[module.db.profile.autoAwardType] or L["none"])
 	end
+	local function IsSelected(category)
+		return module:AutoAwardsInclude(category)
+	end
+	local function Toggle(category)
+		module:ToggleAutoAwardCategory(category)
+		Refresh()
+	end
+	dropdown:SetupMenu(function(_, root)
+		local function AddCategory(category, label, description)
+			local entry = root:CreateCheckbox(label, IsSelected, Toggle, category)
+			Theme.StyleMenuText(entry)
+			SetAutoAwardTooltip(entry, label, description)
+		end
+		AddCategory(ML.AutoAwardCategory.Equipment, L["equipment"], L["auto_award_equipment_desc"])
+		AddCategory(ML.AutoAwardCategory.Materials, L["auto_award_materials"], L["auto_award_materials_desc"])
+		AddCategory(ML.AutoAwardCategory.Other, L["auto_award_other"], L["auto_award_other_desc"])
+	end)
+	dropdown:HookScript("OnShow", Refresh)
+	Refresh()
+	return dropdown
 end
 
 function ML:LayoutAutoAwardsTab(tab)
@@ -307,22 +340,14 @@ function ML:LayoutAutoAwardsTab(tab)
 	tab.itemsAATypeLabel =
 		UI:New('Text', content, L["auto_award_type"])
 		  :Point("TOPLEFT", tab.itemsAutoAward, "BOTTOMLEFT", 0, -10)
-	tab.itemsAAType =
-		UI:New('Dropdown', content, nil, tab.itemsGroup:GetWidth() / 4, 3)
-		  :Tooltip(L["auto_award_type_desc"])
-		  :Point("TOPLEFT", tab.itemsAATypeLabel, "BOTTOMLEFT", 0, -5)
-		  :SetList(AutoAwardTypeList, AutoAwardTypeListSort)
-		  :Datasource(
-				module,
-				module.db.profile,
-				'autoAwardType'
-		)
+	tab.itemsAAType = CreateAutoAwardDropdown(module, content, tab.itemsGroup:GetWidth() / 4)
+	tab.itemsAAType:SetPoint("TOPLEFT", tab.itemsAATypeLabel, "BOTTOMLEFT", 0, -5)
 	tab.itemsAALowerThresholdLabel =
 		UI:New('Text', content, L["lower_quality_limit"])
 			:Point("LEFT", tab.itemsAATypeLabel, "RIGHT", tab.itemsAAType:GetWidth() - 35, 0)
 	tab.itemsAALowerThreshold =
 		UI:New('Dropdown', content, nil, tab.itemsGroup:GetWidth() / 4, 6)
-		  :Tooltip(L["lower_quality_limit_desc"])
+		  :Tooltip(L["lower_quality_limit"], {L["lower_quality_limit_desc"], 1, 1, 1, true})
 		  :Point("TOPLEFT", tab.itemsAALowerThresholdLabel, "BOTTOMLEFT", 0, -5)
 		  :SetList(Util.Tables.Copy(C.ItemQualityColoredDescriptions))
 		  :Datasource(
@@ -330,13 +355,13 @@ function ML:LayoutAutoAwardsTab(tab)
 				module.db.profile,
 				'autoAwardLowerThreshold'
 		)
-	tab.itemsAALowerThresholdLabel =
+	tab.itemsAAUpperThresholdLabel =
 		UI:New('Text', content, L["upper_quality_limit"])
 		  :Point("LEFT", tab.itemsAALowerThresholdLabel, "RIGHT", tab.itemsAALowerThreshold:GetWidth() - 70, 0)
-	tab.itemsAALowerThreshold =
+	tab.itemsAAUpperThreshold =
 		UI:New('Dropdown', content, nil, tab.itemsGroup:GetWidth() / 4, 6)
-		  :Tooltip(L["upper_quality_limit_desc"])
-		  :Point("TOPLEFT", tab.itemsAALowerThresholdLabel, "BOTTOMLEFT", 0, -5)
+		  :Tooltip(L["upper_quality_limit"], {L["upper_quality_limit_desc"], 1, 1, 1, true})
+		  :Point("TOPLEFT", tab.itemsAAUpperThresholdLabel, "BOTTOMLEFT", 0, -5)
 		  :SetList(Util.Tables.Copy(C.ItemQualityColoredDescriptions))
 		  :Datasource(
 				module,
@@ -349,7 +374,7 @@ function ML:LayoutAutoAwardsTab(tab)
 		  :Point("TOPLEFT", tab.itemsAAType, "BOTTOMLEFT", 0, -10)
 	tab.itemsAAAwardTo =
 		UI:New('Dropdown', tab, nil, tab.itemsGroup:GetWidth() / 3, 20)
-			:Tooltip(L["auto_award_to_desc"])
+			:Tooltip(L["award_to"], {L["auto_award_to_desc"], 1, 1, 1, true})
 			:Point("TOPLEFT", tab.itemsAAAwardToLabel, "BOTTOMLEFT", 0, -5)
 			:SetTextDecorator(
 				function(item)
@@ -373,7 +398,7 @@ function ML:LayoutAutoAwardsTab(tab)
 			:Point("LEFT", tab.itemsAAAwardToLabel, "RIGHT", tab.itemsAAAwardTo:GetWidth() - 25, 0)
 	tab.itemsAAAwardReason =
 		UI:New('Dropdown', tab, nil, tab.itemsGroup:GetWidth() / 4, 15)
-			:Tooltip(L["auto_award_reason_desc"])
+			:Tooltip(L["reason"], {L["auto_award_reason_desc"], 1, 1, 1, true})
 			:Point("TOPLEFT", tab.itemsAAAwardReasonLabel, "BOTTOMLEFT", 0, -5)
 			:SetList(module.NonVisibleAwardReasons)
 			:Datasource(
@@ -564,7 +589,7 @@ function ML:LayoutGeneralTab(tab)
 			)
 	tab.autoAddItems:SetSize(14, 14)
 	tab.autoAddNonEquipable =
-		UI:New('Checkbox', content, format(L["auto_add_x_items"], L["equipable_not"]), false)
+		UI:New('Checkbox', content, L["auto_add_non_equipable"], false)
 			:Point("TOPLEFT", tab.autoAddItems, "TOPRIGHT", 150, 0)
 		    :TextSize(12)
 		    :Tooltip(L["auto_add_non_equipable_desc"])

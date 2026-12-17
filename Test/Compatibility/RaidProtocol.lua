@@ -225,6 +225,14 @@ describe('Mixed-version raid protocol', function()
             -- Model a successful game award at the point where Cleo publishes it.
             master:RegisterAndAnnounceAward(allocation:GetItemAward(1, raiderName))
             transcript.award = assert(sent[commands.Awarded])
+            transcript.traffic = assert(sent[commands.TrafficAuditAdd])
+            if AddOn.Package('Models.Audit').TrafficRecord.GetPriorityChanges then
+                local ok, _, args = comm:ProcessReceived(transcript.traffic.message)
+                assert.is_true(ok)
+                assert.equals(2, args[1].priorities.size)
+                assert.same({raidBefore = 1, raidAfter = 2, overallBefore = 1, overallAfter = 2}, args[1].priorities.award)
+            end
+            transcript.lootAudit = assert(sent[commands.LootAuditAdd])
             Deliver(transcript.award)
             assert.equals(raiderName, allocation:GetEntry(1).awarded)
             assert.equals(raiderName, master:GetLootTableEntry(1).awarded)
@@ -249,6 +257,12 @@ describe('Mixed-version raid protocol', function()
             assert.equals(receivedList:hash(), service.List:Get(listId):hash())
 
             local extraId, _, retry = RequestFullConfiguration(transcript)
+            if dataPlane.broadcastRequest then
+                -- Restore the full request's correlation ID across the process boundary too.
+                local valid, _, fullArgs = comm:ProcessReceived(transcript.fullRequest.message)
+                assert.is_true(valid)
+                dataPlane.broadcastRequest.cid = assert(fullArgs[2])
+            end
             Deliver(transcript.fullReply)
             assert.is_nil(service.List:Get(extraId))
             if retry then
@@ -263,6 +277,21 @@ describe('Mixed-version raid protocol', function()
             assert.equals(1, args[1])
             assert.equals(raiderName, args[2])
             Deliver(transcript.award)
+            Deliver(transcript.lootAudit)
+            Deliver(transcript.traffic)
+            -- Both clients must still be able to parse the original per-slot patch.
+            local history = AddOn:TrafficAuditModule():GetHistory()
+            local record = AddOn.Package('Models.Audit').TrafficRecord:reconstitute(history:get(1))
+            local positions = {}
+            record:ParseModification(function(slot, player) positions[slot] = player:GetName() end)
+            assert.same({masterName, raiderName}, positions)
+            if record.priorities then
+                assert.equals(2, record.priorities.size)
+                local _, awardId = record:GetLootRecord()
+                assert.equals(AddOn:LootAuditModule():GetHistory():get(raiderName)[1].id, awardId)
+            elseif record.GetPriorityChanges then
+                assert.is_nil(record:GetPriorityChanges(nil))
+            end
             Deliver(transcript.close)
             assert.same({}, AddOn.lootTable)
             assert.is_false(AddOn:LootModule():IsEnabled())

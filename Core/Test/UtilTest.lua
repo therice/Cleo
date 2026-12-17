@@ -16,6 +16,24 @@ describe("Util", function()
     end)
 
     describe("functions", function()
+        it("assigns relics together and compares ranged items with the ranged slot", function()
+            for _, subtype in ipairs({"Totem", "Idol", "Libram"}) do
+                assert.equal("INVTYPE_RELIC", AddOn.NormalizeEquipmentLocation("INVTYPE_RELIC", subtype))
+            end
+            assert.equal("INVTYPE_RELIC", AddOn.GetEquipmentLocation("Relic"))
+            local slot = stub(C_PaperDollInfo, "GetInventorySlotInfo", function(name)
+                assert.equal("RangedSlot", name)
+                return INVSLOT_RANGED
+            end)
+            finally(function() slot:revert() end)
+            local gear = {[16] = "main", [17] = "off", [18] = "ranged"}
+            for _, location in ipairs({"INVTYPE_RELIC", "INVTYPE_THROWN", "INVTYPE_RANGED", "INVTYPE_RANGEDRIGHT", "INVTYPE_WAND"}) do
+                local first, second = AddOn:GetPlayersGear("item:18832", location, gear)
+                assert.equal("ranged", first)
+                assert.is_nil(second)
+            end
+        end)
+
         it("Qualify", function()
             assert(AddOn:Qualify("Test") == format("%s_%s", AddOn.Constants.name, "Test"))
             assert(AddOn:Qualify("Test", "Another") == format("%s_%s_%s", AddOn.Constants.name, "Test", "Another"))

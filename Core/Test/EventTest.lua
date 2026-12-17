@@ -47,6 +47,20 @@ describe("Event", function()
     end)
     describe("functional", function()
 
+        it("dispatches system chat without formatting restricted arguments", function()
+            local secret = {toString = function() error("formatted secret chat argument") end}
+            local received
+            local subscription = Event:Subscribe("CHAT_MSG_SYSTEM", function(_, message, sender)
+                received = {message, sender}
+            end)
+            finally(function() subscription:unsubscribe() end)
+            WoWAPI_FireEvent("CHAT_MSG_SYSTEM", secret, "sender")
+            assert.equal(secret, received[1])
+            WoWAPI_FireEvent("CHAT_MSG_SYSTEM", "roll", secret)
+            assert.equal("roll", received[1])
+            assert.equal(secret, received[2])
+        end)
+
         local match = require "luassert.match"
         describe("receive", function()
             local _ = match._

@@ -83,11 +83,10 @@ function Lists:LayoutInterface(container)
 		container.tabs.tabs[index]:Tooltip(Tabs[key])
 	end
 
+	self.interfaceFrame = container
 	self:LayoutConfigurationTab(container.tabs:Get(1))
 	self:LayoutListTab(container.tabs:Get(2))
 	container:ShowPersistenceWarningIfNeeded()
-
-	self.interfaceFrame = container
 end
 
 -- this is invoked as result of a ModeChanged message
@@ -2173,9 +2172,8 @@ end
 
 function Lists:UpdateMoreInfo(tab, entity)
 	Logging:Debug("UpdateMoreInfo(%s)", tab:GetName())
-	local tip = tab.moreInfo
 	if entity then
-		tip:SetOwner(tab.moreInfoBtn, "ANCHOR_RIGHT")
+		local tip = MI.BeginDetails(tab, self.interfaceFrame)
 		tip:ClearLines()
 		tip:AddLine(entity.name)
 		tip:AddLine(" ")
@@ -2192,9 +2190,8 @@ function Lists:UpdateMoreInfo(tab, entity)
 		end
 
 		tip:Show()
-		tip:SetAnchorType("ANCHOR_RIGHT", 0, -tip:GetHeight())
 	else
-		tip:Hide()
+		tab.moreInfo:Hide()
 	end
 end
 

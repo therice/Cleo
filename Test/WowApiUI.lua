@@ -190,7 +190,12 @@ function FrameClass:GetName()
 end
 
 function FrameClass:SetOwner(owner, anchor)
+    self.tooltipOwner = owner
+    self:SetAnchorType(anchor)
+end
 
+function FrameClass:GetOwner()
+    return self.tooltipOwner
 end
 
 function FrameClass:NumLines()
@@ -245,7 +250,9 @@ end
 
 function FrameClass:SetFormattedText() end
 
-function FrameClass:SetAnchorType() end
+function FrameClass:SetAnchorType(anchor, x, y)
+    self.anchorType, self.anchorX, self.anchorY = anchor, x, y
+end
 
 function FrameClass:SetNormalFontObject(font)
 
@@ -441,6 +448,7 @@ local function CreateMenuDescription()
         local entry = CreateMenuDescription()
         entry.text, entry.isSelected, entry.callback, entry.data = text, selected, callback, data
         entry.AddInitializer = function(self, initializer) self.initializer = initializer end
+        entry.SetTooltip = function(self, tooltip) self.tooltipFunc = tooltip end
         entry.SetEnabled = function(self, enabled) self.enabled = enabled end
         entry.IsEnabled = function(self) return self.enabled ~= false end
         tinsert(entries, entry)

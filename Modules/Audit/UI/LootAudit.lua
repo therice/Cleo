@@ -514,8 +514,7 @@ end
 function LootAudit:UpdateMoreInfo(f, data, row)
 	local proceed, entry = MI.Context(f, data, row, 'entry')
 	if proceed then
-		local tip = f.moreInfo
-		tip:SetOwner(f, "ANCHOR_RIGHT")
+		local tip = MI.BeginDetails(f)
 		local color = UIUtil.GetClassColor(entry.class)
 		tip:AddLine(AddOn.Ambiguate(entry.owner), color.r, color.g, color.b)
 		tip:AddLine(" ")
@@ -553,6 +552,5 @@ function LootAudit:UpdateMoreInfo(f, data, row)
 		end
 
 		tip:Show()
-		tip:SetAnchorType("ANCHOR_RIGHT", 0, -tip:GetHeight())
 	end
 end

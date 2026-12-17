@@ -110,7 +110,9 @@ jobs:
           npm install --save-dev --legacy-peer-deps @semantic-release/exec
           pip3 install mistune==2.0.0rc1
       - name: Test Changelog Generation
-        run: python3 -m unittest discover -s .tools
+        run: |
+          node --test .tools/test_changelog.mjs
+          python3 -m unittest discover -s .tools
       - name: Package and Publish
         run: npx -y semantic-release --debug
         env:

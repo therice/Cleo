@@ -8,13 +8,31 @@ import mistune
 
 
 VERSION_HEADING = r"\d+\.\d+\.\d+(?:-[\w.-]+)?(?: \(\d{4}-\d{2}-\d{2}\))?"
-LUA_HEADER = "AddOn.Changelog = [=[\n"
+LUA_HEADER = re.compile(r"^AddOn\.Changelog = \[(=+)\[\n", re.MULTILINE)
 
 
 def plain_text(node):
     if "children" in node:
         return "".join(plain_text(child) for child in node["children"])
     return node.get("text", " " if node["type"] in ("linebreak", "softbreak") else "")
+
+
+def list_entries(block, breaking=False, depth=0):
+    prefix = "  " * depth + ("- " if depth else "* ")
+    if breaking and not depth:
+        prefix += "Breaking change — "
+    for item in block["children"]:
+        paragraphs = (
+            plain_text(child)
+            for child in item["children"]
+            if child["type"] in ("block_text", "paragraph")
+        )
+        entry = " ".join(" ".join(paragraphs).split())
+        if entry:
+            yield prefix + entry
+        for child in item["children"]:
+            if child["type"] == "list":
+                yield from list_entries(child, depth=depth + 1)
 
 
 def render_release(markdown):
@@ -29,15 +47,7 @@ def render_release(markdown):
                 heading = title
             breaking = title.upper().endswith(("BREAKING CHANGE", "BREAKING CHANGES"))
         elif heading and block["type"] == "list":
-            for item in block["children"]:
-                paragraphs = (
-                    plain_text(child)
-                    for child in item["children"]
-                    if child["type"] in ("block_text", "paragraph")
-                )
-                entry = " ".join(" ".join(paragraphs).split())
-                if entry:
-                    entries.append(f"* Breaking change — {entry}" if breaking else f"* {entry}")
+            entries.extend(list_entries(block, breaking))
 
     if not heading or not entries:
         raise ValueError("The latest release has no changelog entries")
@@ -46,9 +56,13 @@ def render_release(markdown):
 
 def process(input_file, output_file):
     version, release = render_release(input_file.read_text(encoding="utf-8"))
-    header, separator, changelog = output_file.read_text(encoding="utf-8").partition(LUA_HEADER)
-    history, terminator, suffix = changelog.rpartition("]=]")
-    if not separator or not terminator:
+    source = output_file.read_text(encoding="utf-8")
+    header = LUA_HEADER.search(source)
+    if not header:
+        raise ValueError(f"Could not find the changelog in {output_file}")
+    delimiter = header.group(1)
+    history, terminator, suffix = source[header.end():].rpartition(f"]{delimiter}]")
+    if not terminator:
         raise ValueError(f"Could not find the changelog in {output_file}")
 
     # A retry may start from a release commit written before its tag reached GitHub.
@@ -56,7 +70,14 @@ def process(input_file, output_file):
     other_releases = "".join(
         section for section in sections if not section.startswith((f"{version} ", f"{version}\n"))
     )
-    output_file.write_text(header + separator + release + other_releases + terminator + suffix, encoding="utf-8")
+    # A commit may itself mention a Lua long-string delimiter.
+    content = release + other_releases
+    while f"]{delimiter}]" in content:
+        delimiter += "="
+    output_file.write_text(
+        source[:header.start()] + f"AddOn.Changelog = [{delimiter}[\n{content}]{delimiter}]" + suffix,
+        encoding="utf-8",
+    )
 
 
 def main():

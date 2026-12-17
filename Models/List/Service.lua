@@ -694,8 +694,9 @@ end
 --- @param player string|Models.Player the player receiving the loot
 --- @param equipment string the equipment slot for loot (e.g. INVTYPE_HEAD)
 --- @param count number|nil the number of slots to drop the player on list as result of receiving item
+--- @param lootRecord Models.Audit.LootRecord|nil the award responsible for this priority change
 --- @return string, number, number, number, number : list id, active prio (before), active prio (after), original prio (before), orginal prio (after)
-function ActiveConfiguration:OnLootEvent(player, equipment, count)
+function ActiveConfiguration:OnLootEvent(player, equipment, count, lootRecord)
 	Logging:Debug("OnLootEvent(%s, %s, %s)", tostring(player), tostring(equipment), tostring(count))
 	-- resolve player through configuration as it has potential to be an ALT
 	-- if that is the case, all priorities will be tied to the main with which it is associated
@@ -743,7 +744,13 @@ function ActiveConfiguration:OnLootEvent(player, equipment, count)
 					-- there is no need to reactivate it as the messages will originate from us (as ML)
 					-- still need to dispatch to other raid members via comms
 					-- see Lists:_ProcessEvents()
-					{appliedToAc = true, via = 'OnLootEvent'}
+					{
+						appliedToAc = true, via = 'OnLootEvent', lootRecord = lootRecord,
+						-- Save the ranks announced for this award before the active roster changes.
+						awardPriority = lootRecord and apb and apa and opb and opa and {
+							raidBefore = apb, raidAfter = apa, overallBefore = opb, overallAfter = opa,
+						},
+					}
 				)
 			end
 		)

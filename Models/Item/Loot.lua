@@ -57,6 +57,8 @@ function CreatureLootSource:initialize(id, slot)
 	assert(Util.Objects.IsNumber(slot), format("%s is not a valid loot slot", tostring(slot)))
 	LootSource.initialize(self, id)
 	self.slot = slot
+	-- The unit token may be gone by the time the master looter starts the session.
+	self.name = AddOn:GetCreatureName(id)
 end
 
 --- @return string the type of the source
@@ -66,7 +68,8 @@ end
 
 --- @return string the name of the creature
 function CreatureLootSource:GetName()
-	return AddOn:GetCreatureName(self.id) or L['unknown_creature']
+	self.name = self.name or AddOn:GetCreatureName(self.id)
+	return self.name or L['unknown_creature']
 end
 
 --- @return number

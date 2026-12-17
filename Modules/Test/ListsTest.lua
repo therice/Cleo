@@ -159,7 +159,9 @@ describe("Lists", function()
 		it("provides unassigned equipment", function()
 			local _, ua = lists:GetService():UnassignedEquipmentLocations("614A4F87-AF52-34B4-E983-B9E8929D44AF")
 			assert.same(
-				{'INVTYPE_2HWEAPON', 'INVTYPE_CLOAK', 'INVTYPE_FEET', 'INVTYPE_FINGER', 'INVTYPE_HAND', 'INVTYPE_HOLDABLE', 'INVTYPE_NECK', 'INVTYPE_RANGED',  'INVTYPE_SHIELD',  'INVTYPE_TRINKET', 'INVTYPE_WAIST', 'INVTYPE_WAND', 'INVTYPE_WEAPON', 'INVTYPE_WEAPONMAINHAND', 'INVTYPE_WEAPONOFFHAND', 'INVTYPE_WRIST'},
+				{'INVTYPE_2HWEAPON', 'INVTYPE_CLOAK', 'INVTYPE_FEET', 'INVTYPE_FINGER', 'INVTYPE_HAND', 'INVTYPE_HOLDABLE',
+				 'INVTYPE_NECK', 'INVTYPE_RANGED', 'INVTYPE_RELIC', 'INVTYPE_SHIELD', 'INVTYPE_THROWN', 'INVTYPE_TRINKET',
+				 'INVTYPE_WAIST', 'INVTYPE_WAND', 'INVTYPE_WEAPON', 'INVTYPE_WEAPONMAINHAND', 'INVTYPE_WEAPONOFFHAND', 'INVTYPE_WRIST'},
 				ua
 			)
 		end)
@@ -295,6 +297,92 @@ describe("Lists", function()
 			assert.equals(formatter:format(latest.timestamp), labels[locale.latest_checkpoint])
 			assert.equals(locale.replication_off, labels[locale.replication_status])
 			assert.equals(locale.replication_paused_after_recovery, labels[locale.automatic_guild_pulls])
+		end)
+
+		it("anchors both configuration and list Details to the Lists page", function()
+			AddOn:PrepareForLaunch()
+			local config = Configuration.CreateInstance()
+			local function check(tab, entity)
+				local tip = tab.moreInfo
+				lists:UpdateMoreInfo(tab, entity)
+				assert.is_true(tip:GetOwner() == lists.interfaceFrame)
+				assert.equals("ANCHOR_RIGHT", tip.anchorType)
+				lists:UpdateMoreInfo(tab, nil)
+				assert.is_false(tip:IsShown())
+			end
+			check(lists.configTab, config)
+			check(lists.listTab, List.CreateInstance(config.id))
+		end)
+
+		it("preserves consecutive awards to the same list and a manual edit in one traffic batch", function()
+			local service, records, loot = lists:GetService(), {}, {}
+			local config = Configuration.CreateInstance()
+			local list = List.CreateInstance(config.id)
+			list:AddEquipment("INVTYPE_HEAD")
+			local players = {}
+			for i = 1, 18 do players[i] = GetRaidRosterInfo(i) end
+			list:SetPlayers(unpack(players))
+			config:SetAlternates(players[4], "Player2")
+			service.Configuration:Add(config, false)
+			service.List:Add(list, false)
+			local active = service:Activate(config)
+			local raid = active.listsActive[list.id]
+			for _, slot in ipairs({1, 4, 6, 7, 13, 14, 15, 16, 17, 18}) do
+				raid:AddPlayer(players[slot], slot)
+			end
+
+			local old, process = lists.activeConfig, lists._ProcessEvents
+			local ml = stub(AddOn, "IsMasterLooter", true)
+			local reactivate = stub(AddOn:MasterLooterModule(), "ReactivateConfiguration")
+			local announce = stub(AddOn, "SendAnnouncement")
+			local audit = stub(AddOn:TrafficAuditModule(), "Broadcast", function(_, r) table.insert(records, r) end)
+			local items = stub(AddOn:LootAuditModule(), "Broadcast", function(_, r) table.insert(loot, r) end)
+			finally(function()
+				lists.activeConfig, lists._ProcessEvents = old, process
+				ml:revert()
+				reactivate:revert()
+				announce:revert()
+				audit:revert()
+				items:revert()
+			end)
+			lists.activeConfig, lists._ProcessEvents = active, function() end
+			local function award(player, reason)
+				lists:OnAwardItem({
+					winner = player, awardReason = reason, equipLoc = "INVTYPE_HEAD", link = "item:1234",
+					NormalizedReason = function() return {text = reason, id = 1} end,
+					toTable = function() return {} end,
+				})
+			end
+			award(players[1], "minor_upgrade")
+			award("Player2", "ms_need") -- the alt of the new first player
+			award(players[6], "bank")
+			local original = active:GetOriginalList(list.id)
+			original:AddPlayer("Player3")
+			service.List:Update(original, "players")
+			assert.equals(0, #records)
+			process(lists, lists:GetListEvents())
+			assert.equals(3, #records)
+			assert.equals(3, #loot)
+			local history = AddOn.Package("Models").CompressedDb({})
+			local function checkAward(i, raidAfter, overallAfter, unchanged)
+				history:insert(records[i]:toTable())
+				local record = AddOn.Package("Models.Audit").TrafficRecord:reconstitute(history:get(i))
+				local guid, id = record:GetLootRecord()
+				assert.equals(loot[i].id, id)
+				assert.equals(Player:Get(loot[i].owner):ForTransmit(), guid)
+				local changes = record:GetPriorityChanges()
+				assert.same({before = 1, after = raidAfter}, changes.raid)
+				assert.same({guid = guid, before = 1, after = overallAfter}, changes.winner)
+				assert.equals(record.list.hash, records[i+1].ref.hash)
+				assert.is_nil(record.priorities.before[3])
+				assert.equals(unchanged, changes.unchanged)
+			end
+			checkAward(1, 6, 14, 12)
+			checkAward(2, 10, 18, 8)
+			assert.is_nil(records[3]:GetLootRecord())
+			assert.is_nil(records[3]:GetPriorityChanges().raid)
+			assert.equals(1, records[3]:GetPriorityChanges().added)
+			assert.stub(reactivate).was.called(1)
 		end)
 
 		it("handles dao events", function()

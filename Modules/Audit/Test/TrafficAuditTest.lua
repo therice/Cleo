@@ -9,6 +9,16 @@ local function NewTrafficAuditDb(ta, data)
 	ta.history = CDB(db.factionrealm)
 end
 
+-- A spy on each tooltip line would deep-copy the whole launchpad for every row.
+local function CaptureDetails(tip)
+	local addLine, addRow = tip.AddLine, tip.AddDoubleLine
+	local headings, rows = {}, {}
+	tip.AddLine = function(_, label, ...) headings[label] = {...} end
+	tip.AddDoubleLine = function(_, label, ...) rows[label] = {...} end
+	finally(function() tip.AddLine, tip.AddDoubleLine = addLine, addRow end)
+	return headings, rows
+end
+
 --- @type Models.List.Configuration
 local Configuration
 --- @type Models.List.List
@@ -131,6 +141,153 @@ describe("Traffic Audit", function()
 			assert.equals(2, #frame.st.filtered)
 		end)
 
+		it("shows the linked award with separate raid and overall priority changes", function()
+			local config = Configuration.CreateInstance()
+			local list = List.CreateInstance(config.id)
+			local winner = AddOn.player
+			local other = AddOn.Package('Models').Player:Get("Player2")
+			local a, b = winner:ForTransmit(), other:ForTransmit()
+			local record = TrafficRecord.For(config, list)
+			record:SetAction(TrafficRecord.ActionType.Modify)
+			record:SetModification("players", {[1] = {v = b}, [4] = {v = a}}, {[1] = a, [4] = b}, 4)
+			record:SetLootRecord({owner = winner, id = "award"}, {
+				raidBefore = 1, raidAfter = 2, overallBefore = 1, overallAfter = 4,
+			})
+			local history = AddOn:LootAuditModule():GetHistory()
+			local lookup = stub(history, "get", function(_, name)
+				if name == winner:GetName() then
+					return {
+						{id = "other", item = "Wrong item"},
+						{id = "award", item = "Gloves", response = "Major Upgrade", encounterName = "Boss"},
+					}
+				end
+			end)
+			AddOn:PrepareForLaunch()
+			local frame = ta.interfaceFrame
+			local data = {{entry = record, resources = {config, list}}}
+			local headings, rows = CaptureDetails(frame.moreInfo)
+			local shift = stub(_G, "IsShiftKeyDown", false)
+			finally(function()
+				shift:revert()
+				lookup:revert()
+			end)
+			ta:UpdateMoreInfo(frame, data, 1)
+			assert.equals("Gloves", rows["Loot won"][1])
+			assert.equals(AddOn.Ambiguate(winner), rows["Winner"][1])
+			assert.equals("#1 to #2  (-1)", rows["Priority (Raid)"][1])
+			assert.equals("#1 to #4  (-3)", rows["Priority (Overall)"][1])
+			assert.equals("Boss", rows["Dropped By"][1])
+			assert.equals("Major Upgrade", rows["Reason"][1])
+			assert.is_not_nil(headings["1 promoted  ·  1 demoted  ·  2 unchanged"])
+			assert.equals("#1 to #4  (-3)", rows[AddOn.Ambiguate(winner)][1])
+			assert.equals("#4 to #1  (+3)", rows[AddOn.Ambiguate(other)][1])
+			local cell = frame.st.rows[1].cols[9]
+			ta.SetCellResourceAttributeValue(nil, cell, data, nil, nil, 1)
+			assert.equals(AddOn.Ambiguate(winner) .. " (#1 to #4)", cell.text:GetText())
+
+			-- An unverifiable legacy record still shows the known positions.
+			local legacy = TrafficRecord:reconstitute(record:toTable())
+			legacy.priorities = nil
+			data = {{entry = legacy, resources = {config, list}}}
+			wipe(rows)
+			wipe(headings)
+			ta:UpdateMoreInfo(frame, data, 1)
+			assert.equals(AddOn.Ambiguate(winner), rows["Priority #4"][1])
+			assert.is_nil(headings["Overall priority changes"])
+			ta.SetCellResourceAttributeValue(nil, cell, data, nil, nil, 1)
+			assert.equals("New positions", cell.text:GetText())
+		end)
+
+		it("shares verified legacy movements between Value and Details until the next history refresh", function()
+			NewTrafficAuditDb(ta, {})
+			local service = AddOn:ListsModule():GetService()
+			local config = Configuration.CreateInstance()
+			local list = List.CreateInstance(config.id)
+			list:SetPlayers("Player1", "Player2", "Player3")
+			local winner = list:GetPlayer(1)
+			local function swap(first, second)
+				local ref, before = list:ToRef(false), list:GetPlayers(true)
+				list.players[first], list.players[second] = list.players[second], list.players[first]
+				list:NewRevision()
+				local entry = TrafficRecord.For(config, list)
+				entry:SetAction(TrafficRecord.ActionType.Modify)
+				entry:SetReference(ref)
+				entry:SetModification("players", Util.Patch.diff(before, list:GetPlayers(true)))
+				return entry
+			end
+			local older = swap(1, 2)
+			older:SetLootRecord({owner = winner, id = "older"})
+			local newer = swap(1, 3)
+			service.Configuration:Add(config, false)
+			service.List:Add(list, false)
+			ta:GetHistory():insert(older:toTable())
+			ta:GetHistory():insert(newer:toTable())
+
+			AddOn:PrepareForLaunch()
+			local frame = ta.interfaceFrame
+			ta:BuildData(frame)
+			local cell, data = frame.st.rows[1].cols[9], frame.st.data
+			ta.SetCellResourceAttributeValue(nil, cell, data, nil, nil, 1)
+			local expected = AddOn.Ambiguate(winner) .. " (#1 to #2)"
+			assert.equals(expected, cell.text:GetText())
+			local _, rows = CaptureDetails(frame.moreInfo)
+			local shift = stub(_G, "IsShiftKeyDown", false)
+			finally(function() shift:revert() end)
+			local cached = data[1].changes
+			ta:UpdateMoreInfo(frame, data, 1)
+			assert.is_true(rawequal(cached, data[1].changes))
+			assert.equals(AddOn.Ambiguate(winner), rows["Winner"][1])
+			assert.is_nil(rows["Priority (Raid)"])
+			assert.equals("#1 to #2  (-1)", rows["Priority (Overall)"][1])
+			assert.equals("#1 to #2  (-1)", rows[AddOn.Ambiguate(winner)][1])
+			assert.same(older:toTable(), ta:GetHistory():get(1))
+
+			ta:GetHistory():del(2)
+			ta:BuildData(frame)
+			ta.SetCellResourceAttributeValue(nil, cell, frame.st.data, nil, nil, 1)
+			assert.equals("New positions", cell.text:GetText())
+		end)
+
+		it("scrolls long priority edits in Details and keeps the offset within the changed rows", function()
+			AddOn:PrepareForLaunch()
+			local frame = ta.interfaceFrame
+			local config = Configuration.CreateInstance()
+			local list = List.CreateInstance(config.id)
+			local record = TrafficRecord.For(config, list)
+			local ids = {}
+			for i = 1, 27 do ids[i] = format("1-%08d", i) end
+			record:SetAction(TrafficRecord.ActionType.Modify)
+			record:SetModification("players", Util.Patch.diff(ids, {}), ids, 0)
+			local data = {{entry = record, resources = {config, list}}}
+			local settings = AddOn:ModuleSettings(ta:GetName())
+			local prev = settings.moreInfo
+			local getRow = frame.st.GetRow
+			frame.st.GetRow = function() return data[1] end
+			local shift = stub(_G, "IsShiftKeyDown", false)
+			local values, addRow = {}, frame.moreInfo.AddDoubleLine
+			frame.moreInfo.AddDoubleLine = function(_, _, value) values[value] = true end
+			finally(function()
+				settings.moreInfo = prev
+				frame.st.GetRow = getRow
+				shift:revert()
+				frame.moreInfo.AddDoubleLine = addRow
+				frame.moreInfo:Hide()
+			end)
+			settings.moreInfo = true
+			ta:UpdateMoreInfo(frame, data, 1)
+			assert.is_true(values["Removed from #1"])
+			assert.is_nil(values["Removed from #27"])
+			local wheel = frame.moreInfo:GetScript("OnMouseWheel")
+			values = {}
+			wheel(frame.moreInfo, -1)
+			assert.is_nil(values["Removed from #1"])
+			assert.is_true(values["Removed from #25"])
+			wheel(frame.moreInfo, -1)
+			assert.is_true(values["Removed from #27"])
+			wheel(frame.moreInfo, 2)
+			assert.is_true(values["Removed from #1"])
+		end)
+
 		it("refreshes a filtered open history after a list priority edit", function()
 			NewTrafficAuditDb(ta, {})
 			local service = AddOn:ListsModule():GetService()
@@ -156,22 +313,31 @@ describe("Traffic Audit", function()
 			assert.equals('players', frame.st.data[2].entry:GetModifiedAttribute())
 
 			local theme, locale = AddOn.Require('UI.Theme'), AddOn.Locale
-			local headings, rows = {}, {}
-			local line = stub(frame.moreInfo, "AddLine", function(_, label, ...) headings[label] = {...} end)
-			local row = stub(frame.moreInfo, "AddDoubleLine", function(_, label, ...) rows[label] = {...} end)
-			finally(function()
-				line:revert()
-				row:revert()
-			end)
+			local headings, rows = CaptureDetails(frame.moreInfo)
+			local held = false
+			local shift = stub(_G, "IsShiftKeyDown", function() return held end)
+			finally(function() shift:revert() end)
 			ta:UpdateMoreInfo(frame, frame.st.data, 2)
+			assert.is_true(frame.moreInfo:GetOwner() == frame)
+			assert.equals("ANCHOR_RIGHT", frame.moreInfo.anchorType)
 			local accent = {unpack(theme.Accent, 1, 3)}
-			assert.same(accent, headings[locale["version"]])
-			assert.same(accent, headings[locale["changes"]])
-			local classColor = AddOn.Require('UI.Util').GetPlayerClassColor(AddOn.player:GetShortName())
+			assert.is_nil(headings[locale["version"]])
+			assert.same(accent, headings[locale["priority_changes"]])
+			local classColor = AddOn.Require('UI.Util').GetClassColor(AddOn.player.class)
+			local promoted = AddOn.Constants.Colors.MonkGreen
 			assert.same({
-				AddOn.Ambiguate(AddOn.player),
-				theme.Muted[1], theme.Muted[2], theme.Muted[3], classColor.r, classColor.g, classColor.b
-			}, rows[locale["priority"] .. " #1"])
+				"Added at #1", classColor.r, classColor.g, classColor.b, promoted:GetRGB()
+			}, rows[AddOn.Ambiguate(AddOn.player)])
+			local cell = frame.st.rows[1].cols[9]
+			ta.SetCellResourceAttributeValue(nil, cell, frame.st.data, nil, nil, 2)
+			assert.equals("1 player changed", cell.text:GetText())
+
+			held = true
+			frame.st:SetSelection(2)
+			ta:UpdateMoreInfo(frame)
+			assert.same(accent, headings[locale["version"]])
+			assert.is_not_nil(rows["Hash (Before)"])
+			assert.is_not_nil(rows["Hash (After)"])
 
 			local remove = frame.st.rows[1].cols[10].deleteButton
 			local click = remove:GetScript('OnClick')

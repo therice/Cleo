@@ -113,7 +113,9 @@ describe("Raid Audit", function()
 			local heading
 			local details = stub(frame.moreInfo, "AddDoubleLine", function(_, ...) heading = {...} end)
 			finally(function() details:revert() end)
-			ra.raidTab:UpdateMoreInfo(frame, frame.st.data, 1, ra.interfaceFrame)
+			ra.raidTab:UpdateMoreInfo(frame, frame.st.data, 1)
+			assert.is_true(frame.moreInfo:GetOwner() == ra.interfaceFrame)
+			assert.equals("ANCHOR_RIGHT", frame.moreInfo.anchorType)
 			assert.same({
 				AddOn.Locale["members"], 1,
 				theme.Accent[1], theme.Accent[2], theme.Accent[3], unpack(theme.Text, 1, 3)

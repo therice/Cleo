@@ -24,21 +24,7 @@
 			}
 		}],
 		["@semantic-release/release-notes-generator", {
-			"preset": "conventionalcommits",
-			"presetConfig": {
-				"types": [
-					{ "type": "docs", "scope": "release", "hidden": true },
-					{ "type": "feat", "section": "Features" },
-					{ "type": "fix", "section": "Bug Fixes" },
-					{ "type": "breaking", "section": "Breaking Changes" },
-					{ "type": "perf", "section": "Performance Improvements" },
-					{ "type": "revert", "section": "Reverts" },
-					{ "type": "refactor", "section": "Refactoring" },
-					{ "type": "style", "section": "Styles" },
-					{ "type": "docs", "section": "Documentation" },
-					{ "type": "chore", "section": "Maintenance" }
-				]
-			}
+			"config": "./.tools/changelog.cjs"
 		}],
 		["@semantic-release/changelog", {
 			"changelogFile": "CHANGELOG.md"

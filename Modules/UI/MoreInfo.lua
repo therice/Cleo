@@ -53,6 +53,8 @@ local function CreateDetailsTooltip(parent)
         end
         show(self)
         if self.NineSlice then self.NineSlice:Hide() end
+        -- Anchor the top of the panel after the tooltip has measured its rows.
+        self:SetAnchorType("ANCHOR_RIGHT", 0, -self:GetHeight())
     end
     return tip
 end
@@ -101,6 +103,13 @@ function MI.EmbedWidgets(module, frame, fn)
     frame.moreInfo = mi
 end
 
+-- A tab owns its tooltip's visibility, but the whole page determines its position.
+function MI.BeginDetails(frame, page)
+    local tip = frame.moreInfo
+    tip:SetOwner(page or frame, "ANCHOR_RIGHT")
+    return tip
+end
+
 function MI.AddDetailsRow(tip, label, value, valueColor, labelColor)
     local left, right = labelColor or Theme.Muted, valueColor or Theme.Text
     tip:AddDoubleLine(label, value, left[1], left[2], left[3], right[1], right[2], right[3])
@@ -146,8 +155,7 @@ function MI.UpdateMoreInfoWithLootStats(frame, data, row)
     if proceed then
         local class = AddOn:UnitClass(name)
         local c = UIUtil.GetClassColor(class)
-        local tip = frame.moreInfo
-        tip:SetOwner(frame, "ANCHOR_RIGHT")
+        local tip = MI.BeginDetails(frame)
         tip:AddLine(AddOn.Ambiguate(name), c.r, c.g, c.b)
 
         local stats = AddOn:LootAuditModule():GetStatistics()
@@ -174,7 +182,6 @@ function MI.UpdateMoreInfoWithLootStats(frame, data, row)
         end
 
         tip:Show()
-        tip:SetAnchorType("ANCHOR_RIGHT", 0, -tip:GetHeight())
     else
         Logging:Warn("UpdateMoreInfoWithLootStats() : could not get context for update")
     end

@@ -42,10 +42,44 @@ local ContainerItem = AddOn.Package('Models.Item').ContainerItem
 local ML = AddOn:NewModule("MasterLooter", "AceEvent-3.0", "AceBucket-3.0", "AceTimer-3.0", "AceHook-3.0")
 
 ML.AutoAwardType = {
-	Equipable    = 1,
-	NotEquipable = 2,
-	All          = 99,
+	None              = 0,
+	Equipable         = 1,
+	NotEquipable      = 2,
+	MaterialsAndGear  = 3,
+	Materials         = 4,
+	Other             = 5,
+	EquipmentAndOther = 6,
+	All               = 99,
 }
+
+-- Keep the saved profile IDs independent of the three checkbox flags.
+local Category = {Equipment = 1, Materials = 2, Other = 4}
+ML.AutoAwardCategory = Category
+local CategoriesByType = {
+	[ML.AutoAwardType.None]              = 0,
+	[ML.AutoAwardType.Equipable]         = Category.Equipment,
+	[ML.AutoAwardType.NotEquipable]      = bit.bor(Category.Materials, Category.Other),
+	[ML.AutoAwardType.MaterialsAndGear]  = bit.bor(Category.Equipment, Category.Materials),
+	[ML.AutoAwardType.Materials]         = Category.Materials,
+	[ML.AutoAwardType.Other]             = Category.Other,
+	[ML.AutoAwardType.EquipmentAndOther] = bit.bor(Category.Equipment, Category.Other),
+	[ML.AutoAwardType.All]               = bit.bor(Category.Equipment, Category.Materials, Category.Other),
+}
+local TypeByCategories = Util.Tables.Flip(CategoriesByType)
+
+function ML:AutoAwardsEnabled()
+	local db = self.db.profile
+	return db.autoAward and (CategoriesByType[db.autoAwardType] or 0) ~= 0
+end
+
+function ML:AutoAwardsInclude(category)
+	return bit.band(CategoriesByType[self.db.profile.autoAwardType] or 0, category) ~= 0
+end
+
+function ML:ToggleAutoAwardCategory(category)
+	local selected = CategoriesByType[self.db.profile.autoAwardType] or 0
+	self:SetDbValue("autoAwardType", TypeByCategories[bit.bxor(selected, category)])
+end
 
 ML.AutoAwardRepItemsMode = {
 	Person     = 1,
@@ -190,8 +224,7 @@ ML.defaults = {
 		autoAward = false,
 		-- where auto awards are announced, channel + message
 		autoAwardText = { channel = "group", text = "&p was auto awarded &i for &r"},
-		-- what types of items should be auto-awarded, supports
-		-- equipable, non-equipable, and all currently
+		-- ML.AutoAwardType, always excludes bind-on-pickup items
 		autoAwardType = ML.AutoAwardType.Equipable,
 		-- the lower threshold for item quality for auto-award
 		autoAwardLowerThreshold = 2,
@@ -321,6 +354,10 @@ function ML:OnDisable()
 	self:UnsubscribeFromEvents()
 	self:UnregisterAllBuckets()
 	self:UnregisterAllMessages()
+	if self.lootScrollBox then
+		self.lootScrollBox:UnregisterCallback(_G.ScrollBoxListMixin.Event.OnInitializedFrame, self)
+		self.lootScrollBox = nil
+	end
 	self:UnhookAll()
 	self:UnsubscribeFromComms()
 end
@@ -437,6 +474,8 @@ function ML:OnPlayerEvent(event, player)
 	if self:IsHandled() then
 		Logging:Trace("OnPlayerEvent(%s) : %s", tostring(event), tostring(player))
 		local ac = AddOn:ListsModule():GetActiveConfiguration()
+		-- GROUP_LEFT can deactivate the configuration before the last roster update.
+		if not ac then return end
 		ac:OnPlayerEvent(player, Util.Strings.Equal(event, C.Messages.PlayerJoinedGroup))
 		if Util.Strings.Equal(event, C.Messages.PlayerJoinedGroup) then
 			-- send a request for player info upon joining, as the group can change after
@@ -839,7 +878,7 @@ function ML:AnnounceAward(winner, link, response, roll, session, changeAward, is
 	end
 
 	isAuto = Util.Objects.Default(isAuto, false)
-	Logging:Trace("AnnounceAward(%d) : winner=%s, item=%s", session, winner, tostring(link))
+	Logging:Trace("AnnounceAward(%s) : winner=%s, item=%s", tostring(session), winner, tostring(link))
 
 	local channel, announcement
 	if isAuto then
@@ -1109,6 +1148,7 @@ function ML:OnLootOpened()
 	if not self:IsHandled() then return end
 	self:CancelLootOpenRetry()
 	self.lootOpen = true
+	self:HookLootButtons()
 	self:ReadOpenedLoot(1)
 end
 
@@ -1198,13 +1238,27 @@ function ML:GetLootSlot(slot)
 	return self.lootSlots and self.lootSlots[slot] or nil
 end
 
+-- Slot numbers and even item links can be identical across two corpses.
+local function IsCurrentLootSlot(slot, info)
+	local link, guid = GetLootSlotLink(slot), GetLootSourceInfo(slot)
+	return AddOn.CanRead(guid) and guid == info.source.id
+		and AddOn.CanRead(link) and AddOn.ItemIsItem(link, info.item)
+end
+
+function ML:MatchesAutoAwardQuality(quality)
+	local db = self.db.profile
+	return self:AutoAwardsEnabled() and quality >= db.autoAwardLowerThreshold and quality <= db.autoAwardUpperThreshold
+end
+
 function ML:ProcessLootSlots()
 	local complete = true
 	for slot = 1, GetNumLootItems() do
 		local slotInfo = self:GetLootSlot(slot)
 		local hasItem = LootSlotHasItem(slot)
-		local link = GetLootSlotLink(slot)
-		if slotInfo and (not AddOn.CanRead(link) or not link or not AddOn.ItemIsItem(slotInfo:GetItemLink(), link)) then
+		if not AddOn.CanRead(hasItem) then
+			hasItem, complete = false, false
+		end
+		if slotInfo and (not hasItem or not IsCurrentLootSlot(slot, slotInfo)) then
 			self.lootSlots[slot] = nil
 			slotInfo = nil
 		end
@@ -1212,12 +1266,19 @@ function ML:ProcessLootSlots()
 		if not slotInfo and hasItem and not self:AddLootSlot(slot) then
 			complete = false
 		end
+
+		-- Use the existing loot-open retries while the client caches binding data.
+		local info = self:GetLootSlot(slot)
+		if info and not info.looted and self:MatchesAutoAwardQuality(info.quality)
+			and AddOn.GetItemBindType(info.item) == nil then
+			complete = false
+		end
 	end
 	return complete
 end
 
 --- @param slot number the loot slot index
---- @return boolean indicating if loot slot was handled (not necessarily added to loot slots, i.e. currency or blacklisted)
+--- @return boolean indicating if loot slot was handled (currency is skipped)
 function ML:AddLootSlot(slot)
 	local texture, name, quantity, currencyId, quality = GetLootSlotInfo(slot)
 	if not AddOn.CanRead(texture) or not texture or not AddOn.CanRead(currencyId) then return false end
@@ -1229,11 +1290,9 @@ function ML:AddLootSlot(slot)
 		return false
 	end
 
-	if not AddOn:IsItemBlacklisted(link) then
-		local guid = GetLootSourceInfo(slot)
-		if not AddOn:IsCreatureGUID(guid) then return false end
-		self.lootSlots[slot] = LootSlotInfo(slot, name, link, quantity, quality)
-	end
+	local guid = GetLootSourceInfo(slot)
+	if not AddOn:IsCreatureGUID(guid) then return false end
+	self.lootSlots[slot] = LootSlotInfo(slot, name, link, quantity, quality)
 	return true
 end
 
@@ -1283,46 +1342,47 @@ function ML:RemoveLootTableEntry(session)
 	Util.Tables.Remove(self.lootTable, session)
 end
 
+function ML:HasLootTableSlot(slot, source)
+	for _, entry in ipairs(self.lootTable) do
+		if entry:IsFromSource(source) and entry:GetSlot():orElse(nil) == slot then return true end
+	end
+	return false
+end
+
 function ML:BuildLootTable()
 	local numItems = GetNumLootItems()
 	Logging:Debug("BuildLootTable(%d, %s)", numItems, tostring(self.running))
+	if numItems == 0 then return end
 
-	if numItems > 0 then
-		local LS = AddOn:LootSessionModule()
-		if self.running or LS:IsRunning() then
-			self:UpdateLootSlots()
-		else
-			for slot = 1, numItems do
-				local lootSlotInfo = self:GetLootSlot(slot)
-				if lootSlotInfo then
-					self:ScheduleTimer("HookLootButton", 0.5, slot)
+	local LS = AddOn:LootSessionModule()
+	local existing = self.running or LS:IsRunning()
+	if existing then
+		self:UpdateLootSlots()
+		if not self:AutoAwardsEnabled() then return end
+	end
 
-					local link, quantity, quality = lootSlotInfo:GetItemLink(), lootSlotInfo.quantity, lootSlotInfo.quality
-					local autoAward, mode, winner = self:ShouldAutoAward(link, quality)
-
-					if autoAward and quantity > 0 then
-						self:AutoAward(link, slot, quality, winner, mode)
-					elseif link and quantity > 0 and self:ShouldAddItem(link, quality) then
-						-- item that should be added
-						self:AddLootTableItem(link, lootSlotInfo.source)
-					elseif quantity == 0 then
-						-- currency
-						LootSlot(slot)
-					end
-				end
-			end
-
-			Logging:Debug("BuildLootTable(%d, %s)", #self.lootTable, tostring(self.running))
-
-			if #self.lootTable > 0 and not self.running then
-				if self.db.profile.autoStart then
-					self:StartSession()
-				else
-					AddOn:CallModule(LS:GetName())
-					LS:Show(self.lootTable)
-				end
+	-- Automatic awards apply to each corpse. Use Alt-click to extend an existing session.
+	for slot = 1, numItems do
+		local info = self:GetLootSlot(slot)
+		if info and not info.looted and not self:HasLootTableSlot(slot, info.source) then
+			local link = info:GetItemLink()
+			local autoAward, mode, winner = self:ShouldAutoAward(link, info.quality)
+			if autoAward and info.quantity > 0 then
+				self:AutoAward(link, slot, info.quality, winner, mode)
+			elseif not existing and info.quantity > 0 and self:ShouldAddItem(link, info.quality) then
+				self:AddLootTableItem(link, info.source)
+			elseif not existing and info.quantity == 0 then
+				LootSlot(slot)
 			end
 		end
+	end
+
+	if existing or #self.lootTable == 0 then return end
+	if self.db.profile.autoStart then
+		self:StartSession()
+	else
+		AddOn:CallModule(LS:GetName())
+		LS:Show(self.lootTable)
 	end
 end
 
@@ -1406,57 +1466,66 @@ function ML:GetLootTableForTransmit(overrideSent)
 	return lt
 end
 
-function ML:HookLootButton(slot)
-	local lootButton = _G["LootButton".. slot]
-	-- ElvUI
-	if _G["ElvLootSlot".. slot] then
-		lootButton = _G["ElvLootSlot".. slot]
+function ML:HookLootButton(button)
+	if button and not self:IsHooked(button, "PreClick") then
+		self:SecureHookScript(button, "PreClick", "LootOnClick")
+	end
+end
+
+function ML:HookLootRow(row)
+	self:HookLootButton(row.Item)
+end
+
+function ML:HookLootButtons()
+	-- Forever recycles loot rows and can initialize them after LOOT_OPENED.
+	local box = _G.LootFrame and _G.LootFrame.ScrollBox
+	if box and not self.lootScrollBox then
+		self.lootScrollBox = box
+		box:RegisterCallback(_G.ScrollBoxListMixin.Event.OnInitializedFrame, self.HookLootRow, self)
+		box:ForEachFrame(function(row) self:HookLootRow(row) end)
 	end
 
-	local hooked = self:IsHooked(lootButton, "OnClick")
-	if lootButton and not hooked then
-		Logging:Debug("HookLootButton(%d)", slot)
-		self:HookScript(lootButton, "OnClick", "LootOnClick")
+	if _G.ElvLootFrame then
+		-- ElvUI creates slots during its own LOOT_OPENED callback, which can run after ours.
+		self:ScheduleTimer("HookElvLootButtons", 0.01)
+	end
+end
+
+function ML:HookElvLootButtons()
+	if not self.lootOpen or not self:IsHandled() then return end
+	for slot = 1, GetNumLootItems() do
+		self:HookLootButton(_G["ElvLootSlot" .. slot])
 	end
 end
 
 function ML:LootOnClick(button)
-	if not IsAltKeyDown() or IsShiftKeyDown() or IsControlKeyDown() then
-		Logging:Debug("LootOnClick() : Appropriate key not 'down', returning")
+	if not self.lootOpen or not self:IsHandled() or InCombatLockdown() then return end
+	if not IsAltKeyDown() or IsShiftKeyDown() or IsControlKeyDown() then return end
+	local LS = AddOn:LootSessionModule()
+	if self.pendingLootSend or LS.pendingAwardLater then return end
+
+	local row = button:GetParent()
+	local slot
+	if row.GetSlotIndex then slot = row:GetSlotIndex() else slot = button:GetID() end
+	if not AddOn.CanRead(slot) or type(slot) ~= "number" or slot < 1 or slot > GetNumLootItems() then return end
+	local info = self:GetLootSlot(slot)
+	if not info or info.looted or not IsCurrentLootSlot(slot, info) then return end
+	for _, pending in ipairs(self.lootQueue) do
+		if pending.slot == slot then return end
+	end
+
+	if self:HasLootTableSlot(slot, info.source) then
+		AddOn:Print(format(L["item_already_on_loot_table"], tostring(slot)))
 		return
 	end
 
-	Logging:Trace("LootOnClick() : Loot Table(size=%d)", #self.lootTable)
-
-	local slot
-
-	if _G["ElvLootFrame"] then
-		slot = tonumber(button:GetID())
+	self:AddLootTableItem(info:GetItemLink(), info.source)
+	if LS:IsRunning() then
+		LS:Refresh(self.lootTable)
 	else
-		slot = tonumber(button.slot)
+		AddOn:CallModule(LS:GetName())
+		LS:Show(self.lootTable)
 	end
-
-	local source = CreatureLootSource.FromCurrent(slot)
-	-- verify the item in the slot isn't already on the loot table
-	for _, v in ipairs(self.lootTable) do
-		Logging:Trace("LootOnClick() : examining button(slot=%s) / lootTable(slot=%s)", tostring(slot), tostring(v.slot))
-		-- if the same slot from the same source, don't add it
-		if v:GetSlot():ifPresent(function(s) return slot == s end) and v:IsFromSource(source) then
-			Logging:Trace("LootOnClick() : button(slot=%s) already present on loot table", tostring(button.slot))
-			AddOn:Print(format(L["item_already_on_loot_table"], tostring(button.slot)))
-			return
-		end
-	end
-
-	local LS = AddOn:LootSessionModule()
-	local slotLink = GetLootSlotLink(slot)
-	Logging:Trace(
-		"LootOnClick() : adding to lootTable for button(slot=%s), link=%s, source=%s",
-		tostring(slot), slotLink, function() return Util.Objects.ToString(source) end
-	)
-	self:AddLootTableItem(slotLink, source)
-	AddOn:CallModule(LS:GetName())
-	LS:Show(self.lootTable)
 end
 
 ---@param item string the item link
@@ -1471,7 +1540,8 @@ function ML:ShouldAddItem(item, quality)
 	-- quality is set AND >= our threshold (AND)
 	-- item is not BOE or auto-adding of BOE is enabled
 	if item then
-		if self.db.profile.autoAdd and
+		-- Supplies can be auto-awarded or selected manually, but never auto-added.
+		if self.db.profile.autoAdd and not AddOn:IsItemBlacklisted(item) and
 			(self.db.profile.autoAddNonEquipable or C_Item.IsEquippableItem(item)
 				or ItemUtil.TierTokens[ItemUtil:ItemLinkToId(item)]) and
 			(quality and quality >= GetLootThreshold()) then
@@ -1579,7 +1649,7 @@ function ML:CanGiveLoot(item, slot, winner)
 		end
 
 		if not found then
-			local bindType = select(14, C_Item.GetItemInfo(item))
+			local bindType = AddOn.GetItemBindType(item)
 			if bindType ~= Enum.ItemBind.OnAcquire then
 				return false, AS.Failure.NotBop
 			else
@@ -2015,6 +2085,12 @@ local AutoAwardMode = {
 	-- ReputationItem  =   "rep_item",
 }
 
+local function CanAutoAwardBinding(item)
+	-- Unknown binding must never be treated as unbound, even after retries.
+	local bindType = AddOn.GetItemBindType(item)
+	return bindType ~= nil and bindType ~= Enum.ItemBind.OnAcquire
+end
+
 ---@param item any the item
 ---@param quality number the item quality
 ---@return boolean true if able to be auto-awarded, otherwise false
@@ -2029,12 +2105,9 @@ function ML:ShouldAutoAward(item, quality)
 
 	local db = self.db.profile
 
-	local function IsEligibleUnit(unit)
-		Logging:Trace("IsEligibleUnit(%s)", tostring(unit))
-		return UnitInRaid(unit) or UnitInParty(unit)
-	end
-
 	local function IsEligibleItem(item)
+		if not CanAutoAwardBinding(item) then return false end
+
 		local itemId = ItemUtil:ItemLinkToId(item)
 		Logging:Trace("IsEligibleItem(%s) : %d", tostring(item), tonumber(itemId))
 		-- reputation items are handled separately, always false
@@ -2047,9 +2120,9 @@ function ML:ShouldAutoAward(item, quality)
 			"IsEligibleItem(%d) : isEquippable=%s, autoAwardType=%s",
 			itemId, tostring(isEquippable), tostring(db.autoAwardType)
 		)
-		return (db.autoAwardType == ML.AutoAwardType.All) or
-				(db.autoAwardType == ML.AutoAwardType.Equippable and isEquippable) or
-				(db.autoAwardType == ML.AutoAwardType.NotEquippable and not isEquippable)
+		if isEquippable then return self:AutoAwardsInclude(Category.Equipment) end
+		if AddOn:IsItemMaterial(item) then return self:AutoAwardsInclude(Category.Materials) end
+		return self:AutoAwardsInclude(Category.Other)
 	end
 
 	Logging:Trace(
@@ -2057,14 +2130,9 @@ function ML:ShouldAutoAward(item, quality)
 		quality, db.autoAwardLowerThreshold, db.autoAwardUpperThreshold, GetLootThreshold()
 	)
 
-	if db.autoAward and
-		quality >= db.autoAwardLowerThreshold and
-		quality <= db.autoAwardUpperThreshold and
-		IsEligibleItem(item)
-	then
-		if db.autoAwardLowerThreshold >= GetLootThreshold() or db.autoAwardLowerThreshold < 2 then
-			-- E.G. ["autoAwardTo"] = "Zùùl"
-			if IsEligibleUnit(db.autoAwardTo) then
+	if self:MatchesAutoAwardQuality(quality) and IsEligibleItem(item) then
+		if quality >= GetLootThreshold() or quality < 2 then
+			if AddOn:FindGroupUnit(db.autoAwardTo) then
 				return true, AutoAwardMode.Normal, db.autoAwardTo
 			else
 				AddOn:Print(L["cannot_auto_award"])
@@ -2086,6 +2154,7 @@ end
 --- @param mode string the auto-award mode
 --- @return boolean true if auto-awarded, otherwise false
 function ML:AutoAward(item, slot, quality, winner, mode)
+	if not CanAutoAwardBinding(item) then return false end
 	winner = AddOn:UnitName(winner)
 	Logging:Debug(
 			"AutoAward() : slot=%s, item=%s, quality=%d, winner=%s, mode=%s",
@@ -2116,12 +2185,12 @@ function ML:AutoAward(item, slot, quality, winner, mode)
 		self:PrintLootError(cause, item, winner)
 		return false
 	else
-		local awardReason
+		local _, awardReason
 		if Util.Strings.Equal(mode, AutoAwardMode.Normal) then
 			-- db.autoAwardReason
 			-- 'autoAwardReason' is going to something like 'bank', 'free', etc.
 			-- this is the key attribute for locating the actual award entry
-			 _, awardReason = Util.Tables.FindFn(
+			_, awardReason = Util.Tables.FindFn(
 				AddOn:LootAllocateModule().db.profile.awardReasons,
 				function(e) return Util.Strings.Equal(db.autoAwardReason, e.key) end
 			)

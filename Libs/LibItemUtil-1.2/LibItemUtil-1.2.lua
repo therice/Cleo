@@ -1,5 +1,5 @@
 local MAJOR_VERSION = "LibItemUtil-1.2"
-local MINOR_VERSION = 40403
+local MINOR_VERSION = 40404
 
 --- @class LibItemUtil
 local lib, _ = LibStub:NewLibrary(MAJOR_VERSION, MINOR_VERSION)
@@ -342,15 +342,16 @@ local EquipLocationToGearSlots = {
     INVTYPE_WEAPONMAINHAND  = {"MainHandSlot"},
     INVTYPE_WEAPONOFFHAND   = {"SecondaryHandSlot", ["or"] = "MainHandSlot"},
     INVTYPE_WEAPON          = {"MainHandSlot", "SecondaryHandSlot"},
-    INVTYPE_THROWN          = {"MainHandSlot", ["or"] = "SecondaryHandSlot"},
-    INVTYPE_RANGED          = {"MainHandSlot", ["or"] = "SecondaryHandSlot"},
-    INVTYPE_RANGEDRIGHT     = {"MainHandSlot", ["or"] = "SecondaryHandSlot"},
+    INVTYPE_THROWN          = {"RangedSlot"},
+    INVTYPE_RANGED          = {"RangedSlot"},
+    INVTYPE_RANGEDRIGHT     = {"RangedSlot"},
+    INVTYPE_WAND            = {"RangedSlot"},
     INVTYPE_FINGER          = {"Finger0Slot", "Finger1Slot"},
     INVTYPE_HOLDABLE        = {"SecondaryHandSlot", ["or"] = "MainHandSlot"},
     INVTYPE_TRINKET         = {"Trinket0Slot", "Trinket1Slot"},
     -- https://wowpedia.fandom.com/wiki/Relic
     -- Includes, Idols, Librams, Totems, and Sigils
-    INVTYPE_RELIC           = {"SecondaryHandSlot"},
+    INVTYPE_RELIC           = {"RangedSlot"},
 }
 
 -- @return a table containing corresponding gear slots (or nil if not found)

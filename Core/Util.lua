@@ -336,9 +336,27 @@ function AddOn:ExtractCreatureId(guid)
     return 0
 end
 
+local function IsKnownCreatureName(name)
+    return AddOn.CanRead(name) and Util.Strings.IsSet(name)
+        and name ~= _G.UNKNOWNOBJECT and name ~= _G.UNKNOWN and name ~= L["unknown_creature"]
+end
+
 function AddOn:GetCreatureName(guid)
     local creatureId = self:ExtractCreatureId(guid)
-    return creatureId > 0 and LibEncounter:GetCreatureName(creatureId) or nil
+    if creatureId == 0 then return nil end
+    -- A corpse can still have a name without a target or boss unit token.
+    if _G.UnitNameFromGUID then
+        local name = _G.UnitNameFromGUID(guid)
+        if IsKnownCreatureName(name) then return name end
+    end
+    if not guid:match(GameObjectGUIDPattern) then
+        local unit = UnitTokenFromGUID(guid)
+        if self.CanRead(unit) and unit then
+            local name = UnitName(unit)
+            if IsKnownCreatureName(name) then return name end
+        end
+    end
+    return LibEncounter:GetCreatureName(creatureId)
 end
 
 local ItemGUIDPattern = "Item%-%d+%-0%-%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x"
@@ -366,37 +384,35 @@ function AddOn:IsPlayerGUID(guid)
     return Player.IsPlayerGUID(guid)
 end
 
-local BlacklistedItemClasses = {
-    [0]  = { -- Consumables
-        all = true
-    },
-    [5]  = { -- Reagents
-        all = true
-    },
-    [7]  = { -- Trade-skills
-        all = true
-    },
-    [15] = { -- Misc
-        [1] = true, -- Reagent
-    }
-}
+local function IsMaterial(classId, subClassId)
+    return classId == 5                          -- Reagents
+        or classId == 7                          -- Trade goods
+        or (classId == 15 and subClassId == 1)   -- Miscellaneous reagents
+end
+
+function AddOn:IsItemMaterial(item)
+    if not item then return false end
+    local _, _, _, _, _, classId, subClassId = C_Item.GetItemInfoInstant(item)
+    return IsMaterial(classId, subClassId)
+end
 
 function AddOn:IsItemBlacklisted(item)
     if not item then return false end
-    local _, _, _, _, _, itemClassId, itemsubClassId = C_Item.GetItemInfoInstant(item)
-    if not (itemClassId and itemsubClassId) then return false end
-    if BlacklistedItemClasses[itemClassId] then
-        if  BlacklistedItemClasses[itemClassId].all or
-            BlacklistedItemClasses[itemClassId][itemsubClassId] then
-            return true
-        end
-    end
-    return false
+    local _, _, _, _, _, classId, subClassId = C_Item.GetItemInfoInstant(item)
+    if not (classId and subClassId) then return false end
+    return classId == 0 or IsMaterial(classId, subClassId) -- Consumables and materials
+end
+
+--- @return number|nil Binding type, or nil while unavailable or restricted.
+function AddOn.GetItemBindType(item)
+    if not item then return nil end
+    local bindType = select(14, C_Item.GetItemInfo(item))
+    if not AddOn.CanRead(bindType) then return nil end
+    return bindType
 end
 
 function AddOn.IsItemBindType(item, bindType)
-    if not item then return false end
-    return select(14, C_Item.GetItemInfo(item)) == bindType
+    return AddOn.GetItemBindType(item) == bindType
 end
 
 function AddOn.IsItemBoe(item)

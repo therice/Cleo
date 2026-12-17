@@ -186,7 +186,7 @@ function Dao:Update(entity, attr, fireCallbacks, ...)
 
 	local key = self.Key(entity, attr)
 	local asTable, ref = entity:toTable(), nil
-	local curVal, diff = asTable[attr], nil
+	local curVal, diff, previous = asTable[attr], nil, nil
 	local shouldPersist = self.ShouldPersist()
 
 	Logging:Trace(
@@ -214,6 +214,9 @@ function Dao:Update(entity, attr, fireCallbacks, ...)
 			local prevVal = self.module:GetDbValue(self.db, key)
 			prevVal = Util.Tables.IsEmpty(prevVal) and {} or prevVal
 			diff = Util.Patch.diff(prevVal, curVal)
+			-- The forward patch omits the values it replaced. Keep only changed keys for callbacks.
+			previous = {}
+			for k in pairs(diff) do previous[k] = prevVal[k] end
 			Logging:Trace(
 				"Dao.Update(%s)[%s] : %s / %s => %s [ %s ]",
 				tostring(self.entityClass), entity.id,
@@ -274,7 +277,9 @@ function Dao:Update(entity, attr, fireCallbacks, ...)
 	end
 
 	if shouldPersist and fireCallbacks then
-		self:FireCallbacks(Events.EntityUpdated, EventDetail(entity, attr, diff, ref, ...))
+		local detail = EventDetail(entity, attr, diff, ref, ...)
+		detail.previous = previous
+		self:FireCallbacks(Events.EntityUpdated, detail)
 	end
 end
 

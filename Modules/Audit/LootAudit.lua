@@ -65,6 +65,13 @@ function LootAudit:GetHistory()
 	return self.history
 end
 
+-- Traffic records reference one award in the winner's history.
+function LootAudit:FindRecord(owner, id)
+	for _, entry in ipairs(self:GetHistory():get(owner) or {}) do
+		if entry.id == id then return entry end
+	end
+end
+
 function LootAudit:SubscribeToComms()
 	Logging:Debug("SubscribeToComms(%s)", self:GetName())
 	self.commSubscriptions = Comm():BulkSubscribe(C.CommPrefixes.Audit, {

@@ -10,6 +10,16 @@ local C
 --- @type Models.Item.CreatureLootSource
 local CreatureLootSource
 
+local function stubItemBindings(bindings)
+	local getInfo = C_Item.GetItemInfo
+	stub(C_Item, "GetItemInfo", function(item)
+		if bindings[item] == nil then return getInfo(item) end
+		local info = {getInfo(item)}
+		info[14] = bindings[item]
+		return unpack(info, 1, 18)
+	end)
+end
+
 describe("MasterLooter", function()
 	setup(function()
 		AddOnName, AddOn = loadfile("Test/TestSetup.lua")(true, 'Modules_MasterLooter')
@@ -115,6 +125,377 @@ describe("MasterLooter", function()
 			LM:InitializeService()
 			PlayerEnteredWorld()
 			assert(module:IsEnabled())
+		end)
+
+		it("ignores a delayed roster update after configuration deactivation", function()
+			LM.db = NewAceDb(ListDataComplete)
+			LM:InitializeService()
+			PlayerEnteredWorld()
+			LM:DeactivateConfiguration(LM:GetActiveConfiguration().config)
+			assert.is_true(module:IsHandled())
+			module:OnPlayerEvent(C.Messages.PlayerLeftGroup, "Player2")
+			assert.is_nil(LM:GetActiveConfiguration())
+		end)
+
+		it("routes matching supplies to the configured raid member without adding them to the session", function()
+			local state, db = assert:snapshot(), module.db
+			module.db = {profile = Util.Tables.Copy(db.profile)}
+			finally(function()
+				state:revert()
+				module.db = db
+				WoWAPI_SetUnitName("player", nil)
+				WoWAPI_SetUnitName("raid2", nil)
+			end)
+			local profile = module.db.profile
+			profile.autoAward, profile.autoAwardType = true, 2
+			profile.autoAwardTo, profile.autoAwardReason = "Missed Shift", "bank"
+			profile.autoAddNonEquipable = true
+			WoWAPI_SetUnitName("player", "Jack", "Burten")
+			WoWAPI_SetUnitName("raid2", "Missed", "Shift")
+			stub(module, "IsHandled", true)
+			stub(_G, "UnitIsConnected", true)
+			stub(_G, "GetMasterLootCandidate", function(_, index)
+				if index == 2 then return "Missed Shift" end
+			end)
+			local give = stub(_G, "GiveMasterLoot")
+			local announcement
+			stub(AddOn, "SendAnnouncement", function(_, message) announcement = message end)
+			local _, link = C_Item.GetItemInfo(2592)
+			local _, weapon = C_Item.GetItemInfo(15215)
+			local _, token = C_Item.GetItemInfo(279031)
+			stubItemBindings({[link] = Enum.ItemBind.None, [weapon] = Enum.ItemBind.OnEquip})
+			local class
+			stub(C_Item, "IsEquippableItem", function(item) return item == weapon end)
+			stub(C_Item, "GetItemInfoInstant", function() return 2592, nil, nil, "", 1, class, 1 end)
+			stub(_G, "GetNumLootItems", 1)
+			stub(_G, "GetLootSlotInfo", 101, "Supplies", 3, nil, 2)
+			stub(_G, "GetLootSlotLink", link)
+			stub(_G, "GetLootSourceInfo", "Creature-0-4379-3052-1065-259902-00076A3954")
+
+			for i, itemClass in ipairs({7, 5, 0, 15}) do
+				class = itemClass
+				module.running = i > 1
+				assert.is_false(module:ShouldAddItem(link, 2))
+				announcement = nil
+				module:OnLootReady()
+				module:OnLootOpened()
+				assert.stub(give).was.called(i)
+				assert.stub(give).was.called_with(1, 2)
+				assert.equals(0, #module.lootTable)
+				module:OnLootSlotCleared(1)
+				assert.equals(0, #module.lootQueue)
+				assert.matches("Missed Shift", announcement)
+				assert.matches(AddOn.Locale.bank, announcement)
+				module:OnLootClosed()
+			end
+			module.running = false
+
+			assert.is_false(module:ShouldAutoAward(weapon, 2))
+			assert.is_false(module:ShouldAutoAward(token, 2))
+			assert.is_false(module:ShouldAutoAward(link, 3))
+			profile.autoAwardType = module.AutoAwardType.Equipable
+			assert.is_true(module:ShouldAutoAward(weapon, 2))
+			assert.is_false(module:ShouldAutoAward(token, 2)) -- Bind on Pickup
+			assert.is_false(module:ShouldAutoAward(link, 2))
+			profile.autoAwardType = module.AutoAwardType.All
+			assert.is_true(module:ShouldAutoAward(link, 2))
+			assert.is_true(module:ShouldAutoAward(weapon, 2))
+			profile.autoAwardUpperThreshold = 3
+			stub(_G, "GetLootThreshold", 3)
+			assert.is_true(module:ShouldAutoAward(link, 3))
+			assert.is_false(module:ShouldAutoAward(link, 2))
+			profile.autoAward = false
+			assert.is_false(module:ShouldAutoAward(link, 3))
+			profile.autoAward = true
+			WoWAPI_SetUnitName("raid2", nil)
+			assert.is_false(module:ShouldAutoAward(link, 3))
+		end)
+
+		it("shows saved automatic award categories, explains each option and saves all checkbox combinations", function()
+			local db, previousTab = module.db, module.autoAwardsTab
+			module.db = {profile = Util.Tables.Copy(db.profile)}
+			finally(function() module.db, module.autoAwardsTab = db, previousTab end)
+			local profile = module.db.profile
+			profile.autoAward, profile.autoAwardType = true, 2 -- previously Not Equipable
+			local tab = CreateFrame("Frame")
+			module:LayoutAutoAwardsTab(tab)
+			local dropdown = tab.itemsAAType
+			dropdown:OpenMenu()
+			local entries = dropdown:GetMenuDescription().entries
+			assert.equals(3, #entries)
+			local examples = {"weapons", "reagents", "recipes"}
+			for i, entry in ipairs(entries) do
+				local lines = {}
+				entry.tooltipFunc({
+					SetText = function(_, title) assert.equals(entry.text, title) end,
+					AddLine = function(_, text) lines[#lines + 1] = text end,
+				})
+				assert.matches(examples[i], lines[1])
+				assert.matches("Bind on Pickup", lines[2])
+			end
+
+			local function check(id, label, equipment, materials, other)
+				assert.equals(id, profile.autoAwardType)
+				assert.equals(label, dropdown:GetText())
+				assert.equals(id ~= 0, module:AutoAwardsEnabled())
+				for i, selected in ipairs({equipment, materials, other}) do
+					assert.equals(selected, entries[i].isSelected(entries[i].data))
+				end
+			end
+			local function toggle(index)
+				local entry = entries[index]
+				entry.callback(entry.data)
+			end
+			check(2, "All Except Equipment", false, true, true)
+			toggle(1)
+			check(99, "All Items", true, true, true)
+			toggle(3)
+			check(3, "Equipment & Materials", true, true, false)
+			toggle(2)
+			check(1, "Equipment Only", true, false, false)
+			toggle(3)
+			check(module.AutoAwardType.EquipmentAndOther, "Equipment & Other Items", true, false, true)
+			toggle(1)
+			check(module.AutoAwardType.Other, "Other Items Only", false, false, true)
+			toggle(3)
+			check(0, "None", false, false, false)
+			toggle(2)
+			check(module.AutoAwardType.Materials, "Materials Only", false, true, false)
+			module:LayoutAutoAwardsTab(CreateFrame("Frame"))
+			assert.equals("Materials Only", module.autoAwardsTab.itemsAAType:GetText())
+		end)
+
+		it("limits Equipment & Materials to eligible equipment, trade goods and reagents of the selected quality", function()
+			local state, db = assert:snapshot(), module.db
+			module.db = {profile = Util.Tables.Copy(db.profile)}
+			finally(function()
+				state:revert()
+				module.db = db
+			end)
+			local profile = module.db.profile
+			profile.autoAward, profile.autoAwardType = true, module.AutoAwardType.MaterialsAndGear
+			stub(AddOn, "FindGroupUnit", "raid2")
+			local _, item = C_Item.GetItemInfo(15215)
+			local bindings = {[item] = Enum.ItemBind.None}
+			stubItemBindings(bindings)
+			local class, subclass
+			stub(C_Item, "IsEquippableItem", function() return class == Enum.ItemClass.Weapon end)
+			stub(C_Item, "GetItemInfoInstant", function() return 15215, nil, nil, "", 1, class, subclass end)
+			for _, id in ipairs({5, 7, 15}) do
+				class, subclass = id, 1
+				assert.is_true(module:ShouldAutoAward(item, 2))
+			end
+			for _, id in ipairs({0, 9, 15}) do -- consumables, recipes, misc junk
+				class, subclass = id, 0
+				assert.is_false(module:ShouldAutoAward(item, 2))
+			end
+			class, bindings[item] = Enum.ItemClass.Weapon, Enum.ItemBind.OnEquip
+			assert.is_true(module:ShouldAutoAward(item, 2))
+			assert.is_false(module:ShouldAutoAward(item, 1))
+			assert.is_false(module:ShouldAutoAward(item, 3))
+
+			profile.autoAwardType = module.AutoAwardType.Other
+			assert.is_false(module:ShouldAutoAward(item, 2))
+			class = 7
+			assert.is_false(module:ShouldAutoAward(item, 2))
+			class = 9
+			assert.is_true(module:ShouldAutoAward(item, 2))
+			profile.autoAwardType = module.AutoAwardType.None
+			assert.is_false(module:ShouldAutoAward(item, 2))
+		end)
+
+		it("keeps BoP and unknown bindings out of every automatic award type, including during a session", function()
+			local state, db = assert:snapshot(), module.db
+			module.db = {profile = Util.Tables.Copy(db.profile)}
+			finally(function()
+				module:OnLootClosed()
+				module.running = false
+				state:revert()
+				module.db = db
+			end)
+			local profile = module.db.profile
+			profile.autoAward, profile.autoAdd = true, true
+			local _, gear = C_Item.GetItemInfo(18832)
+			local _, material = C_Item.GetItemInfo(2592)
+			local bindings = {[material] = Enum.ItemBind.OnAcquire}
+			stubItemBindings(bindings)
+			stub(AddOn, "FindGroupUnit", "raid2")
+			stub(C_Item, "IsEquippableItem", function(item) return item == gear end)
+			stub(C_Item, "GetItemInfoInstant", function(item)
+				return 2592, nil, nil, "", 1, item == gear and 2 or 7, 1
+			end)
+			for _, awardType in pairs(module.AutoAwardType) do
+				profile.autoAwardType = awardType
+				assert.is_false(module:ShouldAutoAward(gear, 2))
+				assert.is_false(module:ShouldAutoAward(material, 2))
+			end
+
+			profile.autoAwardType = module.AutoAwardType.All
+			assert.is_true(module:ShouldAddItem(gear, 2))
+			assert.is_false(module:AutoAward(gear, 1, 2, "Missed Shift", "normal"))
+			local secret = {}
+			stub(_G, "issecretvalue", function(value) return value == secret end)
+			bindings[material] = secret
+			assert.is_false(module:ShouldAutoAward(material, 2))
+			stub(module, "IsHandled", true)
+			stub(_G, "GetNumLootItems", 1)
+			stub(_G, "GetLootSlotInfo", 101, "Supplies", 1, nil, 2)
+			stub(_G, "GetLootSlotLink", material)
+			stub(_G, "GetLootSourceInfo", "Creature-0-4379-3052-1065-259902-00076A3954")
+			stub(module, "ScheduleTimer", function(_, callback) return callback end)
+			local award = stub(module, "AutoAward")
+			module.running = true
+			bindings[material] = nil -- uncached
+			module:OnLootReady()
+			module:OnLootOpened()
+			assert.is_not_nil(module.lootOpenRetry)
+			assert.is_false(module:ShouldAutoAward(material, 2))
+			bindings[material] = Enum.ItemBind.OnAcquire
+			module.lootOpenRetry()
+			assert.is_nil(module.lootOpenRetry)
+			assert.stub(award).was_not.called()
+			bindings[material] = Enum.ItemBind.None
+			module:OnLootOpened()
+			assert.stub(award).was.called(1)
+		end)
+
+		local function lootButton(parent, id)
+			local button = CreateFrame("Button", nil, parent)
+			if id then button:SetID(id) end
+			button:SetScript("PreClick", function() end)
+			function button:HookScript(script, callback)
+				assert.equals("PreClick", script)
+				assert.is_nil(self.click)
+				self.click = callback
+			end
+			return button
+		end
+
+		it("adds loot from a second corpse with Alt-click on recycled Forever loot buttons", function()
+			local state = assert:snapshot()
+			local lootFrame, mixin = _G.LootFrame, _G.ScrollBoxListMixin
+			finally(function()
+				module:Disable()
+				_G.LootFrame, _G.ScrollBoxListMixin = lootFrame, mixin
+				state:revert()
+			end)
+
+			local function lootRow(slot)
+				local row = CreateFrame("Frame")
+				row.slot = slot
+				function row:GetSlotIndex() return self.slot end
+				row.Item = lootButton(row)
+				return row
+			end
+
+			local row, box = lootRow(1), {}
+			function box:ForEachFrame(callback) callback(row) end
+			function box:RegisterCallback(event, callback, owner)
+				assert.equals("OnInitializedFrame", event)
+				assert.equals(module, owner)
+				self.initialize = function(frame) callback(owner, frame) end
+			end
+			function box:UnregisterCallback(event, owner)
+				assert.equals("OnInitializedFrame", event)
+				assert.equals(module, owner)
+				self.initialize = nil
+			end
+			_G.LootFrame = {ScrollBox = box}
+			_G.ScrollBoxListMixin = {Event = {OnInitializedFrame = "OnInitializedFrame"}}
+			local ravus = "Creature-0-4379-3052-1065-259905-00076A3954"
+			local darlissa = "Creature-0-4379-3052-1065-259906-00076A3955"
+			local guid = ravus
+			local names = {[ravus] = "Ravus", [darlissa] = "Darlissa"}
+			stub(_G, "UnitNameFromGUID", function(source) return names[source] end)
+			local _, link = C_Item.GetItemInfo(18832)
+			stub(module, "IsHandled", true)
+			stub(_G, "GetLootSourceInfo", function() return guid end)
+			stub(_G, "GetLootSlotLink", link)
+			stub(_G, "GetNumLootItems", 1)
+			local alt, shift = false, true
+			stub(_G, "IsAltKeyDown", function() return alt end)
+			stub(_G, "IsShiftKeyDown", function() return shift end)
+			stub(_G, "IsControlKeyDown", false)
+
+			module:OnLootReady()
+			module:OnLootOpened()
+			local session = AddOn:LootSessionModule()
+			assert.is_true(session:IsRunning())
+			assert.equals("Ravus", module.lootTable[1]:ForTransmit().owner)
+			module:OnLootClosed()
+			module:OnLootReady()
+			-- The source changes between the first slot read and LOOT_OPENED.
+			guid = darlissa
+			module:OnLootOpened()
+			box.initialize(row)
+			row.Item:click("LeftButton")
+			assert.equals(1, #module.lootTable)
+			alt, shift = true, false
+			local lateRow = lootRow(2)
+			box.initialize(lateRow)
+			lateRow.Item:click("LeftButton")
+			assert.equals(1, #module.lootTable)
+			lateRow.slot = 1
+			lateRow.Item:click("LeftButton")
+			row.Item:click("RightButton")
+			assert.equals(2, #module.lootTable)
+			assert.equals(2, #session.frame.rows)
+			assert.equals("Ravus", module.lootTable[1]:ForTransmit().owner)
+			assert.equals("Darlissa", module.lootTable[2]:ForTransmit().owner)
+			module:Disable()
+			assert.is_nil(box.initialize)
+		end)
+
+		it("hooks new ElvUI slots in either LOOT_OPENED order and leaves reused buttons intact", function()
+			local state = assert:snapshot()
+			local frame, first, second = _G.ElvLootFrame, _G.ElvLootSlot1, _G.ElvLootSlot2
+			finally(function()
+				_G.ElvLootFrame, _G.ElvLootSlot1, _G.ElvLootSlot2 = frame, first, second
+				state:revert()
+			end)
+			_G.ElvLootFrame = CreateFrame("Button")
+
+			local afterOpen
+			stub(module, "ScheduleTimer", function(_, method)
+				afterOpen = function()
+					afterOpen = nil
+					module[method](module)
+				end
+			end)
+			stub(module, "IsHandled", true)
+			stub(module, "ShouldAddItem", false)
+			stub(_G, "GetLootSourceInfo", "Creature-0-4379-3052-1065-259905-00076A3954")
+			local _, link = C_Item.GetItemInfo(18832)
+			stub(_G, "GetLootSlotLink", link)
+			local count = stub(_G, "GetNumLootItems", 1)
+			stub(_G, "LootSlotHasItem", true)
+			stub(_G, "IsAltKeyDown", true)
+			stub(_G, "IsShiftKeyDown", false)
+			stub(_G, "IsControlKeyDown", false)
+
+			-- ElvUI runs first. Its first button is reused on subsequent opens.
+			_G.ElvLootSlot1, _G.ElvLootSlot2 = lootButton(_G.ElvLootFrame, 1), nil
+			module:OnLootOpened()
+			afterOpen()
+			assert.is_function(_G.ElvLootSlot1.click)
+			module:OnLootClosed()
+
+			-- Cleo runs first when the next corpse needs a second button.
+			count.returns(2)
+			module:OnLootOpened()
+			_G.ElvLootSlot2 = lootButton(_G.ElvLootFrame, 2)
+			afterOpen()
+			assert.is_function(_G.ElvLootSlot2.click)
+			_G.ElvLootSlot2:click("LeftButton")
+			assert.equals(1, #module.lootTable)
+			assert.equals(2, module.lootTable[1]:GetSlot():orElse(nil))
+
+			module:OnLootClosed()
+			module:OnLootOpened()
+			_G.ElvLootSlot2 = lootButton(_G.ElvLootFrame, 2)
+			module:OnLootClosed()
+			afterOpen()
+			assert.is_nil(_G.ElvLootSlot2.click)
 		end)
 
 		it("defers a bag item from an active allocation using its existing GUID", function()
@@ -477,6 +858,8 @@ describe("MasterLooter", function()
 		end)
 
 		it("Auto Award", function()
+			local state = assert:snapshot()
+			finally(function() state:revert() end)
 			ml.db.profile.autoAward = true
 			ml.db.profile.autoAwardReason = 'bank'
 			ml.db.profile.autoAwardUpperThreshold = 3
@@ -486,6 +869,7 @@ describe("MasterLooter", function()
 
 			local loot = ml:GetLootSlot(2)
 			loot.quality = 3
+			stubItemBindings({[loot.item] = Enum.ItemBind.OnEquip})
 
 			local shouldAutoAward, _, awardTo = ml:ShouldAutoAward(loot.item, loot.quality)
 			assert(shouldAutoAward)

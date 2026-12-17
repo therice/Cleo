@@ -354,9 +354,8 @@ AddOn.Constants.EquipmentLocations = {
     -- This needs mapped to ranged where used
     -- INVTYPE_RANGEDRIGHT    = C.ItemEquipmentLocationNames.Ranged,
     INVTYPE_WAND           = C.ItemEquipmentLocationNames.Wand,
-    -- Removed for MOP
-    --INVTYPE_THROWN         = C.ItemEquipmentLocationNames.Thrown,
-    --INVTYPE_RELIC          = C.ItemEquipmentLocationNames.Relic,
+    INVTYPE_THROWN         = C.ItemEquipmentLocationNames.Thrown,
+    INVTYPE_RELIC          = C.ItemEquipmentLocationNames.Relic,
 }
 
 AddOn.Constants.EquipmentNameToLocation = tInvert(AddOn.Constants.EquipmentLocations)

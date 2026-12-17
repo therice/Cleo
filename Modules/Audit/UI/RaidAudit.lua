@@ -121,11 +121,10 @@ function RA:LayoutInterface(container)
 		container.tabs.tabs[index]:Tooltip(Tabs[key])
 	end
 
+	self.interfaceFrame = container
 	self:LayoutRaidTab(container.tabs:GetByName(L['raids']))
 	self:LayoutRaidStatsTab(container.tabs:GetByName(L['raid_stats']))
 	self:LayoutPlayerStatsTab(container.tabs:GetByName(L['raid_player_stats']))
-
-	self.interfaceFrame = container
 end
 
 function RA:Refresh()
@@ -202,7 +201,7 @@ function RA:LayoutRaidTab(tab)
 	st:SetFilter(function(...) return raidTab:FilterFunc(...) end)
 	st:EnableSelection(true)
 
-	MI.EmbedWidgets(self:GetName(), tab, function(f, data, row) raidTab:UpdateMoreInfo(f, data, row, tab:GetParent()) end)
+	MI.EmbedWidgets(self:GetName(), tab, function(f, data, row) raidTab:UpdateMoreInfo(f, data, row) end)
 	tab.moreInfoBtn:SetPoint("TOPRIGHT", tab:GetParent(), "TOPRIGHT", -15, -10)
 
 	tab.date = ST.New(RaidDateFilterColumns, 5, 20, nil, tab, false)
@@ -388,11 +387,11 @@ RaidTab.SortByTimestamp =
 	end
 )
 
-function RaidTab:UpdateMoreInfo(f, data, row, anchor)
+function RaidTab:UpdateMoreInfo(f, data, row)
 	local proceed, entry = MI.Context(f, data, row, 'entry')
 	if proceed then
-		local tip, playerCount = f.moreInfo, Util.Tables.Count(entry.players)
-		tip:SetOwner(anchor, "ANCHOR_RIGHT")
+		local tip = MI.BeginDetails(f, RA.interfaceFrame)
+		local playerCount = Util.Tables.Count(entry.players)
 		MI.AddDetailsRow(tip, L["members"], playerCount, Theme.Text, Theme.Accent)
 		tip:AddLine(" ")
 
@@ -411,7 +410,6 @@ function RaidTab:UpdateMoreInfo(f, data, row, anchor)
 		end
 
 		tip:Show()
-		tip:SetAnchorType("ANCHOR_RIGHT", 0, -tip:GetHeight())
 	end
 end
 

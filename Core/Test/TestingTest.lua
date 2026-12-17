@@ -49,7 +49,12 @@ describe("Test loot", function()
         local contains = AddOn:GetLibrary("Util").Tables.ContainsValue
         assert.is_true(contains(items, 278662)) -- Garb of Endless Gleam
         assert.is_true(contains(items, 278214)) -- Rootbreaker Boots
-        assert.is_true(contains(items, 279031)) -- Corrupted Helm of the Warden
+        assert.is_true(contains(items, 278967)) -- Kilt of Eternal Devotion
+        assert.is_true(contains(items, 278488)) -- Thaloruun, Crown of the Wild King
+        assert.is_true(contains(items, 15410)) -- Scale of Onyxia
+        for id in pairs(AddOn:GetLibrary("ItemUtil").TierTokens) do
+            assert.is_true(contains(items, id), "Missing tier token " .. id)
+        end
         assert.is_false(contains(items, 12939)) -- Upper Blackrock Spire
     end)
 
