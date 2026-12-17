@@ -55,16 +55,26 @@ local function LayoutChangeLog(scroll)
 	if scroll.hasEntries then return end
 
 	local lines = ParsedChangeLog()
-	local linesPerBlock, height = 20, 3
-	-- Measure the history in short blocks so one font string does not limit the scroll range.
+	local linesPerBlock, padding = 20, 3
+	local width = scroll.content:GetWidth() - 2 * padding
+	local height, previous = 2 * padding, nil
+	-- Keep each font string short and measure it at its final wrapping width.
 	for first = 1, #lines, linesPerBlock do
 		local last = min(first + linesPerBlock - 1, #lines)
-		local text = UI:New('Text', scroll.content, table.concat(lines, "\n", first, last), 12)
-			:Point("TOPLEFT", 3, -height):Point("TOPRIGHT", -3, -height):Left():Color(1, 1, 1)
+		local text = UI:New('Text', scroll.content, "", 12):Left():Top():Color(1, 1, 1)
+		text:SetWidth(width)
+		text:SetWordWrap(true)
+		text:SetText(table.concat(lines, "\n", first, last))
+		if previous then
+			text:Point("TOPLEFT", previous, "BOTTOMLEFT")
+		else
+			text:Point("TOPLEFT", padding, -padding)
+		end
 		height = height + text:GetStringHeight()
+		previous = text
 	end
 
-	scroll:Height(height + 3)
+	scroll:Height(height)
 	scroll.hasEntries = true
 end
 
