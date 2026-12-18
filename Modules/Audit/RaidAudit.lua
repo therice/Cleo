@@ -181,135 +181,41 @@ function RA:Broadcast(record)
 	self:Send(channel, C.Commands.RaidRosterAuditAdd, record)
 end
 
-local UTCOffset = Util.Memoize.Memoize(
-	function()
-		return (Date():tzone() / 3600)
-	end
-)
+local WeekSeconds = 7 * 86400
+-- The first Tuesday reset after the Unix epoch (Thursday) was five days later at 15:00 UTC.
+local ResetOffset = 5 * 86400 + 15 * 3600
 
-
--- this only deals with full "raid" weeks, anything less than a week will be ignored
-local function GetNormalizedInterval(self, intervalInDays)
-	assert(Util.Objects.IsNumber(intervalInDays) and intervalInDays >= 0, "intervalInDays must be a positive number")
-	-- determine number of weeks and days which make up the interval
-	local weeks, remainder, raidWeeks =
-		floor(intervalInDays / 7), (intervalInDays % 7), {}
-	local now = Date():hour(15 + UTCOffset()):min(0):sec(0)
-
-	Logging:Debug("GetNormalizedInterval(%d) : weeks=%d, remainder=%d(days) will be ignored, \"now\"=%s", intervalInDays, weeks, remainder, tostring(now))
-
-	-- weeks needs to be converted to raid weeks
-	if weeks > 0 then
-		-- US raid lockout start (week) occurs on Tuesdays at 15:00 UTC (adjust for offset)
-		local rws, rwe = Date({hour = 15 + UTCOffset(), min = 0, sec = 0})
-
-		Logging:Debug("GetNormalizedInterval(%d) : %s (searching from)", weeks, tostring(rws))
-
-		-- (1) find previous tuesday
-		while(rws:wday() ~= 3) do
-			rws:add {day = -1}
-		end
-
-		Logging:Debug("GetNormalizedInterval(%d) : %s (starting at)", weeks, tostring(rws))
-
-		-- iterate through the weeks, finding raid week start and end
-		while (weeks > 0) do
-			rwe = Date(rws):add { day = 7 }
-			if rwe <= now then
-				Util.Tables.Push(raidWeeks, { rws, rwe, false})
-				weeks = weeks - 1
-			end
-
-			rws = Date(rws):add { day = -7 }
-		end
-	else
-		Logging:Warn("GetNormalizedInterval(%d) : specified interval was less than a week", intervalInDays)
-	end
-
-	if Logging:IsEnabledFor(Logging.Level.Debug) then
-		Util.Tables.Call(
-			raidWeeks,
-			function(rw)
-				Logging:Debug(
-					"GetNormalizedInterval(%d) : %s (start) -> %s (end)",
-					intervalInDays,
-					tostring(rw[1]:toLocal()),
-					tostring(rw[2]:toLocal())
-				)
-			end
-		)
-	end
-
-	local orderedHistory = {}
-	for _, e in cpairs(self:GetHistory()) do
-		Util.Tables.Push(orderedHistory, e)
-	end
-	Util.Tables.Sort(
-		orderedHistory,
-		function(a, b) return a.timestamp > b.timestamp end
-	)
-
-	for idx, rw in pairs(raidWeeks) do
-		local rws, rwe, index = rw[1], rw[2]
-
-		for i, v in pairs(orderedHistory) do
-			local d = Date(v.timestamp)
-			if d and (d >= rws and d <= rwe) then
-				index = i
-				break
-			end
-
-			if d and (d <= rws and d <= rwe) then
-				break
+-- Count completed raid weeks, skipping weeks without any recorded encounters.
+function RA:GetNormalizedInterval(intervalInDays)
+	assert(Util.Objects.IsNumber(intervalInDays) and intervalInDays >= 7, "expected at least one full raid week")
+	local requested = floor(intervalInDays / 7)
+	local now = GetServerTime()
+	local reset = now - (now - ResetOffset) % WeekSeconds
+	local cache = self.intervalCache
+	if cache.reset ~= reset then
+		-- Only visit recorded weeks. Searching farther back for each empty week
+		-- never terminates when fewer than the requested number exist.
+		local seen, weeks = {}, {}
+		for _, record in cpairs(self:GetHistory()) do
+			local timestamp = record.timestamp
+			if Util.Objects.IsNumber(timestamp) and timestamp < reset then
+				local age = math.ceil((reset - timestamp) / WeekSeconds)
+				if not seen[age] then
+					seen[age] = true
+					weeks[#weeks + 1] = age
+				end
 			end
 		end
-
-
-		raidWeeks[idx][3] = index and true or false
-		-- could not find a raid during the week, look for another
-		if not index then
-			local lrws, lrwe = raidWeeks[#raidWeeks][1], raidWeeks[#raidWeeks][2]
-			local _, _, lrwdd = lrwe:diff(lrws):Duration()
-			-- if the last raid week window was 7 days (full week) add another raid week to search
-			if lrwdd == 7 then
-				rwe = Date(lrws)
-				rws =  Date(rwe):add { day = -7 }
-				Util.Tables.Push(raidWeeks, { rws, rwe})
-			end
-		end
+		table.sort(weeks)
+		cache.reset, cache.weeks = reset, weeks
 	end
 
-	if Logging:IsEnabledFor(Logging.Level.Trace) then
-		Util.Tables.Call(
-			raidWeeks,
-			function(rw)
-				Logging:Trace(
-					"GetNormalizedInterval(%d) : %s (start) -> %s (end) / found = %s",
-					intervalInDays,
-					tostring(rw[1]:toLocal()),
-					tostring(rw[2]:toLocal()),
-					tostring(rw[3])
-				)
-			end
-		)
-	end
-
-	local sdate, edate = raidWeeks[#raidWeeks][1], raidWeeks[1][2]
-	local interval = (edate.time - sdate.time) / (24 * 60 * 60)
-
-	Logging:Debug(
-		"GetNormalizedInterval(%d) : %s (start) -> %s (end) [days=%d])",
-		intervalInDays, tostring(sdate:toLocal()), tostring(edate:toLocal()), interval
-	)
-
-	return sdate, edate, interval
+	-- With limited history, cover the requested span and any older available raids.
+	local weeks = cache.weeks
+	local span = math.max(requested, weeks[requested] or weeks[#weeks] or 0)
+	-- GetHistoryFiltered includes both endpoints. The reset itself starts the next week.
+	return Date(reset - span * WeekSeconds), Date(reset - 1), span * 7
 end
-
-RA.GetNormalizedInterval = Util.Memoize.Memoize(
-	function(self, intervalInDays)
-		return GetNormalizedInterval(self, intervalInDays)
-	end
-)
 
 --- @param sd Models.Date|number the start date for history, or a number specifying days will be calculated
 --- @param ed Models.Date the end date for history, can be nil if first parameter is a number

@@ -212,20 +212,58 @@ describe("Raid Audit", function()
 			assert.equals(1, recorded.players[main].count)
 			assert.equals(2, recorded.players[alt].count)
 		end)
-		it("normalizes interval", function()
-			NewTrafficAuditDb(ra, RaidAuditTestData_2)
-			local sd, ed, interval = ra:GetNormalizedInterval(36)
-			--print(format("%s -> %s : %s", tostring(sd:toUTC()), tostring(ed:toUTC()), tostring(interval)))
-			--assert(tostring(sd:toUTC()) == '2022-11-08T15:00:00Z')
-			--assert(tostring(ed:toUTC()) == '2022-12-20T15:00:00Z')
-			--assert(interval == 42)
-			sd, ed, interval = ra:GetNormalizedInterval(30)
-			--print(format("%s -> %s : %s", tostring(sd:toUTC()), tostring(ed:toUTC()), tostring(interval)))
-			--assert(tostring(sd:toUTC()) == '2022-11-15T15:00:00Z')
-			--assert(tostring(ed:toUTC()) == '2022-12-20T15:00:00Z')
-			--assert(interval == 35)
-			--sd, ed, interval = ra:GetNormalizedInterval(27)
+		describe("completed raid weeks", function()
+			local week = 7 * 86400
+			local reset = 1793718000 -- Tuesday, November 3, 2026 at 15:00 UTC
+			local now, clock
+
+			before_each(function()
+				now = reset + 3600
+				clock = stub(_G, "GetServerTime", function() return now end)
+				NewTrafficAuditDb(ra, {})
+				ra:InvalidateStatistics()
+			end)
+
+			after_each(function()
+				clock:revert()
+				ra:InvalidateStatistics()
+			end)
+
+			local function checkInterval(days, span, finish)
+				local sd, ed, interval = ra:GetNormalizedInterval(days)
+				assert.equals(finish - span * week, sd.time)
+				assert.equals(finish - 1, ed.time)
+				assert.equals(span * 7, interval)
+			end
+
+			it("returns the requested full weeks when history is empty", function()
+				checkInterval(28, 4, reset)
+				checkInterval(30, 4, reset)
+			end)
+
+			it("skips gaps and counts multiple encounters in the same week once", function()
+				for _, age in ipairs({5, 1, 3, 1, 9}) do
+					ra:GetHistory():insert({timestamp = reset - age * week})
+				end
+				checkInterval(14, 3, reset)
+				checkInterval(21, 5, reset)
+				checkInterval(28, 9, reset)
+				checkInterval(36, 9, reset)
+			end)
+
+			it("refreshes a short history after an encounter and across the weekly reset", function()
+				ra:GetHistory():insert({timestamp = reset - 6 * week})
+				checkInterval(14, 6, reset)
+				ra:OnRecordAdd(RaidRosterRecord(reset - week))
+				ra:OnRecordAdd(RaidRosterRecord(reset))
+				checkInterval(14, 6, reset)
+				now = reset + week - 1
+				checkInterval(14, 6, reset)
+				now = reset + week
+				checkInterval(14, 2, reset + week)
+			end)
 		end)
+
 		it("filtered iterator", function()
 			NewTrafficAuditDb(ra, RaidAuditTestData_2)
 
