@@ -2,6 +2,17 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.2.1 (2026-12-18)
+* audit: prevent infinite raid attendance searches with insufficient history (c22e6f4)
+  - Calculate completed raid weeks independently of local timezone and daylight saving transitions.
+  - Bound attendance searches to available history and refresh cached intervals after history changes and weekly resets.
+  - Add regression coverage for empty history, sparse raid weeks, and reset boundaries.
+* loot: validate live loot slots and prevent stale award confirmations (3a34a6a)
+  - Refresh moved loot slots before awarding and verify recipient eligibility against the current item.
+  - Prevent duplicate pending awards, reject stale confirmations, and keep unconfirmed awards retryable.
+  - Identify unnamed loot containers and improve delivery failure messages.
+  - Add regression coverage for chest awards, slot changes, timeouts, and session completion.
+
 2027.2.0 (2026-12-17)
 * loot: expand automatic awards and explain priority changes (4cc2a86)
   - Choose any combination of Equipment, Materials and Other Items for automatic awards.
