@@ -696,6 +696,87 @@ describe("Lists", function()
 			end)
 		end)
 
+		it("builds a Forever guild roster from member GUIDs even before the client knows each player", function()
+			WoWAPI_SetUnitName("player", "Mira", "Vale", "Player-1-00000001")
+			local guild = AddOn:GetLibrary("GuildStorage")
+			local roster = {}
+			for i = 1, 40 do
+				local name = "Guild Member" .. i
+				roster[name] = {name = name, guid = format("Player-1-%08X", 1100 + i), classTag = "WARRIOR"}
+			end
+			roster["Mira Vale"] = {name = "Mira Vale"}
+			local secret = {}
+			roster["Restricted Member"] = {name = "Restricted Member", guid = secret}
+			local restricted = stub(_G, "issecretvalue", function(value) return value == secret end)
+			local members = stub(guild, "GetMembers").returns(roster)
+			local lookup = spy.on(AddOn, "FindGroupUnit")
+			local cache = AddOn.db.global.cache.player
+			AddOn.db.global.cache.player = {}
+			finally(function()
+				AddOn.db.global.cache.player = cache
+				restricted:revert()
+				members:revert()
+				lookup:revert()
+				WoWAPI_SetUnitName("player")
+			end)
+
+			local players = AddOn:Players(false, true, true)
+			assert.equals(41, Util.Tables.Count(players))
+			assert.equals("Player-1-00000001", players["Mira Vale"].guid)
+			assert.equals(roster["Guild Member40"].guid, players["Guild Member40"].guid)
+			assert.equals("WARRIOR", players["Guild Member40"].class)
+			-- Only the entry without a GUID should require a name lookup.
+			assert.spy(lookup).was.called(1)
+		end)
+
+		it("renders priority rows without resolving display names or loading attendance mappings", function()
+			AddOn:PrepareForLaunch()
+			local service = lists:GetService()
+			local config = service.Configuration:Create()
+			local list = service.List:Create(config.id)
+			local players = {}
+			for i = 1, 40 do
+				players[i] = Player(format("Player-1-%08X", 900 + i), "Member " .. i, "WARRIOR")
+			end
+			config:SetAlternates(players[1], players[40])
+			service.Configuration:Add(config, false)
+			list:SetPlayers(unpack(players))
+			service.List:Add(list, false)
+
+			local tab, priority = lists.listTab, lists.listPriorityTab
+			local originalGet, byName = Player.Get, 0
+			local get = stub(Player, "Get", function(self, key)
+				if not Player.ParseGUID(key) then byName = byName + 1 end
+				return originalGet(self, key)
+			end)
+			local mapping = spy.on(service, "PlayerMappingFunction")
+			local row = priority.priorityEdits[1]
+			local rgba
+			local color = stub(row, "SetTextColor", function(_, ...) rgba = {...} end)
+			local previousColor = RAID_CLASS_COLORS.WARRIOR
+			RAID_CLASS_COLORS.WARRIOR = {r = 0.8, g = 0.6, b = 0.4}
+			finally(function()
+				RAID_CLASS_COLORS.WARRIOR = previousColor
+				color:revert()
+				mapping:revert()
+				get:revert()
+				service.List:Remove(list, false)
+				service.Configuration:Remove(config, false)
+			end)
+
+			tab.config:SetList({[config.id] = config})
+			tab.config:SetViaKey(config.id)
+			priority:UpdatePriorities(true, list)
+			assert.equals(0, byName)
+			assert.spy(mapping).was_not.called()
+			assert.same({0.8, 0.6, 0.4, 1}, rgba)
+			assert.equals(players[40].guid, priority.priorityEdits[40].guid)
+			assert.is_false(priority:HasPendingChanges())
+			row:GetScript("OnEnter")(row)
+			assert.spy(mapping).was.called(1)
+			row:GetScript("OnLeave")(row)
+		end)
+
 		it("randomizes Forever guild mains in the selected rank range", function()
 			AddOn:PrepareForLaunch()
 			local service = lists:GetService()
@@ -850,6 +931,54 @@ describe("Lists", function()
 				end
 			end
 
+			it("shows occupied raid priorities in order and clears stale alt tooltips", function()
+				local tab, raid = lists.listTab, lists.listPriorityRaidTab
+				tab.config:SetList({[config.id] = config})
+				tab.config:SetViaKey(config.id)
+				tab.lists:SetTo(1)
+				local active = List(config.id, list.id, list.name)
+				active:AddPlayer(second, 14)
+				active:AddPlayer(first, 5)
+				local current = stub(lists, "GetActiveConfiguration").returns({
+					GetActiveList = function() return active end
+				})
+				finally(function() current:revert() end)
+
+				raid:UpdatePriorities()
+				assert.equals(first:GetAmbiguatedName(), raid.priorities[1]:GetText())
+				assert.equals(second:GetAmbiguatedName(), raid.priorities[2]:GetText())
+				assert.equals(AddOn.Locale.list_alts, raid.priorities[1].tipTitle)
+				active = nil
+				raid:UpdatePriorities()
+				assert.equals("", raid.priorities[1]:GetText())
+				assert.is_nil(raid.priorities[1].tipTitle)
+			end)
+
+			it("keeps both player identities when swapping priority rows", function()
+				local saved = service.Configuration:Get(config.id)
+				saved:SetOwner(AddOn.player)
+				service.Configuration:Update(saved, "permissions", false)
+				local tab, priority = lists.listTab, lists.listPriorityTab
+				tab.config:SetList({[config.id] = saved})
+				tab.config:SetViaKey(config.id)
+				tab.lists:SetTo(1)
+				tab.listSettings:SetTo(priority.button.id)
+				priority:Update()
+				local from, to = priority.priorityEdits[1], priority.priorityEdits[2]
+				local mouse = stub(to, "IsMouseOver").returns(true)
+				local focus = stub(from, "ClearFocus")
+				finally(function()
+					mouse:revert()
+					focus:revert()
+				end)
+				from.x, from.y = 10, -20
+				from:GetScript("OnDragStop")(from)
+				assert.equals(second.guid, priority:GetPriorities()[1].guid)
+				assert.equals(first.guid, priority:GetPriorities()[2].guid)
+				assert.equals(second:GetAmbiguatedName(), from:GetText())
+				assert.equals(first:GetAmbiguatedName(), to:GetText())
+			end)
+
 			it("requires a current owner or administrator role to change and save priorities", function()
 				local tab, priority = lists.listTab, lists.listPriorityTab
 				tab.config:SetList(service:Configurations())
@@ -907,6 +1036,39 @@ describe("Lists", function()
 				service.Configuration:Update(saved, "permissions", false)
 				save.func()
 				assert.equals(second.guid, service.List:Get(list.id):GetPlayer(1).guid)
+			end)
+
+			it("loads alt mappings once without losing unresolved players or reporting edits", function()
+				local tab, alts = lists.configTab, lists.configAltsTab
+				WoWAPI_SetUnitName("player", "Mira", "Vale", "Player-1-00000001")
+				local missing = Player.Unknown("Player-1-00000999")
+				config:SetAlternates(missing, Player.Unknown("Player-1-00000998"))
+				tab.configList:SetList({config}):SetTo(1)
+				local refresh = spy.on(alts, "UpdateAvailablePlayers")
+				local row = alts.altEdits[1]
+				local setText = row.SetText
+				-- Model the synchronous edit callback that the offline widget omits.
+				row.SetText = function(self, text)
+					setText(self, text)
+					local changed = self:GetScript("OnTextChanged")
+					if changed then changed(self, false) end
+				end
+				finally(function()
+					row.SetText = setText
+					refresh:revert()
+					WoWAPI_SetUnitName("player")
+				end)
+
+				alts:UpdatePlayers()
+				assert.spy(refresh).was.called(1)
+				assert.is_false(alts:HasPendingChanges())
+				assert.equals(second.guid, alts:ProcessPlayers()[first.guid][1].guid)
+				assert.equals("Player-1-00000998", alts:ProcessPlayers()[missing.guid][1].guid)
+				row:Set(nil)
+				assert.is_nil(alts.altEdits[2].guid)
+				assert.is_true(alts:HasPendingChanges())
+				alts:UpdatePlayers()
+				assert.is_false(alts:HasPendingChanges())
 			end)
 
 			it("requires a current owner or administrator role to change and save alts", function()

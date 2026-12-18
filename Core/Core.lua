@@ -662,7 +662,8 @@ function AddOn:GuildIterator()
     Logging:Trace("GuildIterator()")
     local guildMembers, index = {}, 1
 
-    for name, _ in pairs(GuildStorage:GetMembers()) do
+    local members = GuildStorage:GetMembers()
+    for name in pairs(members) do
         guildMembers[index] = name
         index = index + 1
     end
@@ -671,7 +672,10 @@ function AddOn:GuildIterator()
     local total = #guildMembers
     return function()
         index = index + 1
-        if index <= total then return guildMembers[index] end
+        if index <= total then
+            local name = guildMembers[index]
+            return name, members[name]
+        end
     end
 end
 
@@ -696,11 +700,19 @@ function AddOn:Players(group, guild, ambiguate)
     end
 
     if guild then
-        for name, _ in self:GuildIterator() do
-	        --Logging:Trace("Players() : Evaluating %s", tostring(name))
-	        local playerName = ambiguate and self.Ambiguate(name) or name
-	        players[playerName] = Player:Get(name)
-	        Logging:Trace("Players()[guild] : Added %s at %s", tostring(players[playerName]), tostring(playerName))
+        for name, member in self:GuildIterator() do
+            local playerName = ambiguate and self.Ambiguate(name) or name
+            local guid = member and member.guid
+            if self.CanRead(guid) then
+                -- Looking up every guild member by name scans the group and player cache.
+                -- For offline players, the roster may be the only source of name and class.
+                if Player.IsPlayerGUID(guid) then
+                    players[playerName] = Player:Get(guid) or Player.Create(guid, member)
+                else
+                    players[playerName] = Player:Get(name)
+                end
+                Logging:Trace("Players()[guild] : Added %s at %s", tostring(players[playerName]), tostring(playerName))
+            end
         end
     end
 

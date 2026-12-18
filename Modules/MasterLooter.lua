@@ -749,6 +749,7 @@ function ML:EndSession(aborted)
 	self:Send(C.group, C.Commands.LootSessionEnd, aborted)
 	self.running = false
 	self:CancelAllTimers()
+	self.lootQueue = {}
 
 	-- will only resign ML if test mode is enabled
 	-- will also disable test mode after resigning
@@ -1135,7 +1136,6 @@ function ML:ReadOpenedLoot(attempt)
 		AddOn:PrintWarning(L["some_loot_unavailable"])
 	end
 
-	wipe(self.lootQueue)
 	if InCombatLockdown() then
 		AddOn:Print(L["cannot_start_loot_session_in_combat"])
 	else
@@ -1174,15 +1174,9 @@ function ML:OnLootSlotCleared(slot)
 
 			for i = #self.lootQueue, 1, -1 do
 				local entry = self.lootQueue[i]
-				-- Logging:Debug("OnLootSlotCleared(%d) : %s", slot, Util.Objects.ToString(entry:toTable()))
-
-				-- You don't need to verify the source here because loot queue is only appended to
-				-- when awarding an item. This means it was implicitly generated from the act of looting the
-				-- appropriate source.
-				--
-				-- also, this event won't be triggered if the loot source isn't one that has slots
-				-- in other words, not going to trigger for awarding loot from a player's bags
-				if entry ~= nil and (entry.slot == slot) then
+				-- Reopening loot or refreshing a moved item can reuse a slot number.
+				-- Only the slot we actually dispatched can confirm this award.
+				if entry.slot == slot and entry.lootSlot == lootSlotInfo then
 					if entry.timer then
 						self:CancelTimer(entry.timer)
 					end
@@ -1240,9 +1234,14 @@ end
 
 -- Slot numbers and even item links can be identical across two corpses.
 local function IsCurrentLootSlot(slot, info)
-	local link, guid = GetLootSlotLink(slot), GetLootSourceInfo(slot)
-	return AddOn.CanRead(guid) and guid == info.source.id
-		and AddOn.CanRead(link) and AddOn.ItemIsItem(link, info.item)
+	local link = GetLootSlotLink(slot)
+	if not AddOn.CanRead(link) or not AddOn.ItemIsItem(link, info.item) then
+		return false, ML.AwardStatus.Failure.LootGone
+	end
+	local guid = GetLootSourceInfo(slot)
+	if not AddOn:IsCreatureGUID(guid) then return false, ML.AwardStatus.Failure.LootSourceMissing end
+	if guid ~= info.source.id then return false, ML.AwardStatus.Failure.LootSourceMismatch end
+	return true
 end
 
 function ML:MatchesAutoAwardQuality(quality)
@@ -1251,8 +1250,11 @@ function ML:MatchesAutoAwardQuality(quality)
 end
 
 function ML:ProcessLootSlots()
-	local complete = true
-	for slot = 1, GetNumLootItems() do
+	local complete, count = true, GetNumLootItems()
+	for slot in pairs(self.lootSlots) do
+		if slot > count then self.lootSlots[slot] = nil end
+	end
+	for slot = 1, count do
 		local slotInfo = self:GetLootSlot(slot)
 		local hasItem = LootSlotHasItem(slot)
 		if not AddOn.CanRead(hasItem) then
@@ -1511,7 +1513,7 @@ function ML:LootOnClick(button)
 	local info = self:GetLootSlot(slot)
 	if not info or info.looted or not IsCurrentLootSlot(slot, info) then return end
 	for _, pending in ipairs(self.lootQueue) do
-		if pending.slot == slot then return end
+		if pending.lootSlot == info then return end
 	end
 
 	if self:HasLootTableSlot(slot, info.source) then
@@ -1560,6 +1562,7 @@ ML.AwardStatus = {
 		LootAmbiguity           = "LootAmbiguity",
 		LootGone                = "LootGone",
 		LootNotOpen             = "LootNotOpen",
+		LootPending             = "LootPending",
 		LootSourceMismatch      = "LootSourceMismatch",
 		LootSourceMissing       = "LootSourceMissing",
 		MLInventoryFull         = "MLInventoryFull",
@@ -1587,41 +1590,25 @@ ML.AwardStatus = {
 --- @param item string ItemID|ItemString|ItemLink
 --- @param slot number index of the item within the loot table
 --- @param winner string name of the player which won the item
---- @return boolean, string 'can the loot be given', 'if not, why not?'
+--- @return boolean, string|nil, number|nil whether eligible, failure reason, master loot candidate index
 function ML:CanGiveLoot(item, slot, winner)
 	local AS, lootSlotInfo = self.AwardStatus, self:GetLootSlot(slot)
-	local source
-
-	-- attempt to determine the loot source, which should be from the current creature being looted
-	-- if that's not the case, then it will be ignored for purposes of determining result
-	Util.Functions.try(
-		function()
-			source = CreatureLootSource.FromCurrent(slot)
-		end
-	).catch(
-		function(err)
-			Logging:Warn("CanGiveLoot(slot=%s, item=%s) : could not determine loot source '%s'", slot, tostring(item), tostring(err))
-		end
-	)
-
-	Logging:Debug(
-		"CanGiveLoot(slot=%d, item=%s, source=%s, winner=%s) : lootsSlot=%s",
-		slot, tostring(item), Util.Objects.ToString(source), tostring(winner),
-		function() return Util.Objects.ToString(lootSlotInfo) end
-	)
-
-	if not self.lootOpen then
-		return false, AS.Failure.LootNotOpen
-	elseif Util.Objects.IsNil(lootSlotInfo) then
+	if not self.lootOpen then return false, AS.Failure.LootNotOpen end
+	if not lootSlotInfo or lootSlotInfo.looted or slot > GetNumLootItems() then
 		return false, AS.Failure.LootGone
-	-- only check source if one was provided
-	elseif not Util.Objects.IsNil(source) and not lootSlotInfo:IsFromSource(source) then
-		return false, AS.Failure.LootSourceMismatch
-	elseif not AddOn.ItemIsItem(lootSlotInfo.item, item) then
-		return false, AS.Failure.LootGone
-	elseif AddOn.UnitIsUnit(winner, C.player) and not self:HaveFreeSpaceForItem(item) then
-		return false, AS.Failure.MLInventoryFull
-	elseif not AddOn.UnitIsUnit(winner, C.player) then
+	end
+	local current, cause = IsCurrentLootSlot(slot, lootSlotInfo)
+	if not current then return false, cause end
+
+	if not AddOn.ItemIsItem(lootSlotInfo.item, item) then return false, AS.Failure.LootGone end
+	for _, pending in ipairs(self.lootQueue) do
+		if pending.lootSlot == lootSlotInfo then return false, AS.Failure.LootPending end
+	end
+
+	local isSelf = AddOn.UnitIsUnit(winner, C.player)
+	if isSelf then
+		if not self:HaveFreeSpaceForItem(item) then return false, AS.Failure.MLInventoryFull end
+	else
 		-- item quality below loot threshold
 		if lootSlotInfo.quality < GetLootThreshold() then
 			return false, AS.Failure.QualityBelowThreshold
@@ -1639,26 +1626,18 @@ function ML:CanGiveLoot(item, slot, winner)
 		if not IsInInstance() then
 			return false, AS.Failure.MLNotInInstance
 		end
-
-		local found = false
-		for i = 1, _G.MAX_RAID_MEMBERS do
-			if AddOn.UnitIsUnit(GetMasterLootCandidate(slot, i), winner) then
-				found = true
-				break
-			end
-		end
-
-		if not found then
-			local bindType = AddOn.GetItemBindType(item)
-			if bindType ~= Enum.ItemBind.OnAcquire then
-				return false, AS.Failure.NotBop
-			else
-				return false, AS.Failure.NotMLCandidate
-			end
-		end
 	end
 
-	return true, nil
+	-- Use the candidate index for this exact slot, including for Award Later.
+	for i = 1, _G.MAX_RAID_MEMBERS do
+		if AddOn.UnitIsUnit(GetMasterLootCandidate(slot, i), winner) then
+			return true, nil, i
+		end
+	end
+	if not isSelf and AddOn.GetItemBindType(item) ~= Enum.ItemBind.OnAcquire then
+		return false, AS.Failure.NotBop
+	end
+	return false, AS.Failure.NotMLCandidate
 end
 
 
@@ -1814,11 +1793,7 @@ function ML:PrintLootError(cause, item, winner)
 	if Util.Objects.Equals(cause, AS.Failure.LootNotOpen) then
 		AddOn:Print(L["unable_to_give_loot_without_loot_window_open"])
 	elseif Util.Objects.Equals(cause, AS.Failure.Timeout) then
-		AddOn:Print(
-			format(L["timeout_giving_item_to_player"], item, UIUtil.PlayerClassColorDecorator(winner):decorate(AddOn.Ambiguate(winner))),
-			" : ",
-			_G.ERR_INV_FULL
-		)
+		AddOn:Print(format(L["timeout_giving_item_to_player"], item, UIUtil.PlayerClassColorDecorator(winner):decorate(AddOn.Ambiguate(winner))))
 	else
 		local prefix =
 			format(
@@ -1835,6 +1810,8 @@ function ML:PrintLootError(cause, item, winner)
 			AddOn:Print(prefix, L['awarded_cannot_award_later'])
 		elseif Util.Objects.Equals(cause, AS.Failure.LootGone) then
 			AddOn:Print(prefix, _G.LOOT_GONE)
+		elseif Util.Objects.Equals(cause, AS.Failure.LootPending) then
+			AddOn:Print(prefix, L["item_award_pending"])
 		elseif Util.Objects.Equals(cause, AS.Failure.LootSourceMissing) then
 			AddOn:Print(prefix, L["item_no_source"])
 		elseif Util.Objects.Equals(cause, AS.Failure.LootSourceMismatch) then
@@ -1877,35 +1854,25 @@ end
 
 --- @param lqEntry Models.Item.LootQueueEntry
 function ML:OnGiveLootTimeout(lqEntry)
-	-- remove entry from queue
-	for k, v in pairs(self.lootQueue) do
-		if Util.Objects.Equals(v, lqEntry) then
-			tremove(self.lootQueue, k)
+	for i, entry in ipairs(self.lootQueue) do
+		if entry == lqEntry then
+			tremove(self.lootQueue, i)
+			entry:Cleared(false, self.AwardStatus.Failure.Timeout)
+			return
 		end
 	end
-
-	lqEntry:Cleared(false, self.AwardStatus.Failure.Timeout)
 end
 
-function ML:GiveLoot(slot, winner, callback, ...)
-	Logging:Debug("GiveLoot(slot=%d) : winner=%s", slot, tostring(winner))
-	if self.lootOpen then
-		local lqEntry = LootQueueEntry(slot, callback, {...})
-		if not AddOn._IsTestContext() then
-			lqEntry.timer = self:ScheduleTimer(function() self:OnGiveLootTimeout(lqEntry) end, 5)
-		end
-
-		Util.Tables.Push(self.lootQueue, lqEntry)
-
-		for i = 1, _G.MAX_RAID_MEMBERS do
-			local candidate = GetMasterLootCandidate(slot, i)
-			if AddOn.UnitIsUnit(candidate, winner) then
-				Logging:Debug("GiveLoot(slot=%d, playerIndex=%d) : candidate=%s, winner=%s", slot, i, candidate, winner)
-				GiveMasterLoot(slot, i)
-				break
-			end
-		end
+function ML:GiveLoot(slot, candidateIndex, callback, ...)
+	local entry = LootQueueEntry(slot, callback, {...})
+	entry.lootSlot = self:GetLootSlot(slot)
+	Logging:Debug("GiveLoot(slot=%d, playerIndex=%d) : item=%s, source=%s", slot, candidateIndex, entry.lootSlot.item, entry.lootSlot.source.id)
+	if not AddOn._IsTestContext() then
+		entry.timer = self:ScheduleTimer(function() self:OnGiveLootTimeout(entry) end, 5)
 	end
+
+	Util.Tables.Push(self.lootQueue, entry)
+	GiveMasterLoot(slot, candidateIndex)
 end
 
 
@@ -2022,16 +1989,16 @@ function ML:Award(award, callback, ...)
 	--
 	-- remainder are direct loot allocation from the loot window
 	--
-	if self.lootOpen then
-		local lootSlotLink = GetLootSlotLink(slot:get())
-		if not AddOn.ItemIsItem(link, lootSlotLink) then
-			Logging:Debug("Award(session=%d) : Loot slot (%d) changed before award completed, award=%s, slot=%s", session, slot:orElse("<EMPTY>"), link, lootSlotLink)
-			-- will verify that the source is from current target's loot table before mutating loot slots
-			self:UpdateLootSlots()
-		end
+	local recipient = winner or AddOn.player:GetName()
+	local ok, cause, candidateIndex = self:CanGiveLoot(link, slot:get(), recipient)
+	if cause == AS.Failure.LootGone then
+		-- Slots can move after other items are taken. Refresh both the live cache and
+		-- the session mapping, then read the new slot before checking eligibility.
+		self:ProcessLootSlots()
+		self:UpdateLootSlots()
+		slot = ltEntry:GetSlot()
+		ok, cause, candidateIndex = self:CanGiveLoot(link, slot:get(), recipient)
 	end
-
-	local ok, cause = self:CanGiveLoot(link, slot:get(),winner or AddOn.player:GetName())
 	Logging:Debug("Award(session=%d) : canGiveLoot=%s, cause=%s", award.session, tostring(ok), tostring(cause))
 	if not ok then
 		-- could be an extra case to handle here for items below loot threshold or BOE, but whatever...
@@ -2044,7 +2011,7 @@ function ML:Award(award, callback, ...)
 		if winner then
 			self:GiveLoot(
 				slot:get(),
-				winner,
+				candidateIndex,
 				function(awarded, cause)
 					if awarded then
 						self:RegisterAndAnnounceAward(award)
@@ -2061,7 +2028,7 @@ function ML:Award(award, callback, ...)
 		else
 			self:GiveLoot(
 				slot:get(),
-				AddOn.player:GetName(),
+				candidateIndex,
 				function(awarded, cause)
 					if awarded then
 						self:RegisterAndAnnounceLootedToBags(session, link)
@@ -2179,7 +2146,7 @@ function ML:AutoAward(item, slot, quality, winner, mode)
 		end
 	end
 
-	local canGiveLoot, cause = self:CanGiveLoot(item, slot, winner)
+	local canGiveLoot, cause, candidateIndex = self:CanGiveLoot(item, slot, winner)
 	if not canGiveLoot then
 		AddOn:Print(L["cannot_auto_award"])
 		self:PrintLootError(cause, item, winner)
@@ -2210,7 +2177,7 @@ function ML:AutoAward(item, slot, quality, winner, mode)
 
 		self:GiveLoot(
 				slot,
-				winner,
+				candidateIndex,
 				function(awarded, cause)
 					if awarded then
 						self:AnnounceAward(winner, item, awardReason.text, nil, nil, false, true)

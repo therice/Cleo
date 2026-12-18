@@ -69,7 +69,8 @@ end
 --- @return string the name of the creature
 function CreatureLootSource:GetName()
 	self.name = self.name or AddOn:GetCreatureName(self.id)
-	return self.name or L['unknown_creature']
+	if self.name then return self.name end
+	return self.id:match("^GameObject%-") and L['loot_container'] or L['unknown_creature']
 end
 
 --- @return number
@@ -321,6 +322,7 @@ end
 --- An item from a loot table queue, used for triggering functions after the associated loot slot is cleared
 ---
 --- @class Models.Item.LootQueueEntry
+--- @field public lootSlot Models.Item.LootSlotInfo the live slot used when submitting this award
 --- @field public slot number the index at which loot is located on the loot table, cannot be nil
 --- @field public callback function function to invoke after entry is cleared, can be nil
 --- @field public args table parameters to pass to callback function, can be nil

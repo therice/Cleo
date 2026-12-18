@@ -7,8 +7,6 @@ local Util
 --- @type Models.Player
 local Player
 local C
---- @type Models.Item.CreatureLootSource
-local CreatureLootSource
 
 local function stubItemBindings(bindings)
 	local getInfo = C_Item.GetItemInfo
@@ -25,8 +23,7 @@ describe("MasterLooter", function()
 		AddOnName, AddOn = loadfile("Test/TestSetup.lua")(true, 'Modules_MasterLooter')
 		loadfile('Modules/Test/MasterLooterTestData.lua')()
 		C = AddOn.Constants
-		Util, Player, CreatureLootSource =
-			AddOn:GetLibrary('Util'), AddOn.Package('Models').Player, AddOn.Package('Models.Item').CreatureLootSource
+		Util, Player = AddOn:GetLibrary('Util'), AddOn.Package('Models').Player
 		AddOnLoaded(AddOnName, true)
 		SetTime()
 	end)
@@ -135,6 +132,146 @@ describe("MasterLooter", function()
 			assert.is_true(module:IsHandled())
 			module:OnPlayerEvent(C.Messages.PlayerLeftGroup, "Player2")
 			assert.is_nil(LM:GetActiveConfiguration())
+		end)
+
+		describe("chest awards", function()
+			local state, slots, award, give, announce, onAward, messages, endSession
+			local link, other, source, recipients
+			before_each(function()
+				state = assert:snapshot()
+				WoWAPI_SetUnitName("player", "Jack", "Burten")
+				WoWAPI_SetUnitName("raid2", "Xenocide", "Zek")
+				link = select(2, C_Item.GetItemInfo(278665))
+				other = select(2, C_Item.GetItemInfo(18832))
+				slots = {other, link}
+				stub(_G, "GetNumLootItems", function() return #slots end)
+				stub(_G, "LootSlotHasItem", function(slot) return slots[slot] ~= nil end)
+				stub(_G, "GetLootSlotLink", function(slot) return slots[slot] end)
+				stub(_G, "GetLootSlotInfo", 101, "Loot", 1, nil, 4)
+				source = "GameObject-0-4379-3052-1065-999999-00076A3954"
+				stub(_G, "GetLootSourceInfo", function() return source end)
+				stub(_G, "UnitIsConnected", true)
+				recipients = {[2] = "Xenocide Zek"}
+				stub(_G, "GetMasterLootCandidate", function(_, index) return recipients[index] end)
+				give = stub(_G, "GiveMasterLoot")
+				stub(module, "IsHandled", true)
+				stub(AddOn:LootAllocateModule(), "GetCandidateData")
+				announce = stub(module, "AnnounceAward")
+				onAward = stub(LM, "OnAwardItem")
+				messages = {}
+				stub(module, "Send", function(_, channel, command)
+					messages[#messages + 1] = {channel, command}
+				end)
+				endSession = nil
+				stub(module, "ScheduleTimer", function(_, callback, delay)
+					if delay == 1 then endSession = callback end
+				end)
+				module:OnLootReady()
+				module:AddLootTableItem(link, module:GetLootSlot(2).source)
+				module.lootTable[1].sent = true
+				module.running = true
+				award = {session = 1, winner = "Xenocide Zek", link = link,
+					NormalizedReason = function() return {text = "Major Upgrade"} end}
+			end)
+
+			after_each(function()
+				state:revert()
+				WoWAPI_SetUnitName("player", nil)
+				WoWAPI_SetUnitName("raid2", nil)
+			end)
+
+			it("uses the new slot and ends the session only after that slot clears", function()
+				slots = {link, other}
+				module:Award(award)
+				assert.stub(give).was.called_with(1, 2)
+				module:OnLootSlotCleared(2)
+				assert.stub(announce).was_not.called()
+				assert.is_true(module:HaveUnawardedItems())
+				module:OnLootClosed()
+				module:OnLootSlotCleared(1)
+				assert.stub(announce).was.called(1)
+				assert.stub(onAward).was.called(1)
+				assert.is_false(module:HaveUnawardedItems())
+				endSession()
+				assert.is_false(module.running)
+				assert.same({{C.group, C.Commands.Awarded}, {C.group, C.Commands.LootSessionEnd}}, messages)
+			end)
+
+			it("does not give out a replacement item or credit its removal", function()
+				slots[2] = other
+				assert.is_false(module:Award(award))
+				assert.stub(give).was_not.called()
+				module:OnLootSlotCleared(2)
+				assert.stub(announce).was_not.called()
+				assert.stub(onAward).was_not.called()
+				assert.is_true(module:HaveUnawardedItems())
+			end)
+
+			it("refreshes a vanished slot for Award Later and waits for the new one", function()
+				slots = {link}
+				stub(AddOn.player, "GetName", "Jack Burten")
+				stub(module, "HaveFreeSpaceForItem", true)
+				local bagged = stub(module, "RegisterAndAnnounceLootedToBags")
+				award.winner = nil
+				-- The master looter is not in the candidate list yet.
+				assert.is_false(module:Award(award))
+				assert.equals(0, #module.lootQueue)
+				assert.stub(give).was_not.called()
+				recipients[3] = "Jack Burten"
+				module:Award(award)
+				assert.stub(give).was.called_with(1, 3)
+				assert.stub(bagged).was_not.called()
+				module:OnLootSlotCleared(1)
+				assert.stub(bagged).was.called(1)
+			end)
+
+			it("does not dispatch when the chest source cannot be verified", function()
+				source = nil
+				assert.is_false(module:Award(award))
+				assert.stub(give).was_not.called()
+				assert.equals(0, #module.lootQueue)
+			end)
+
+			it("cannot confirm a pending award from a reused slot in a new window", function()
+				module:Award(award)
+				assert.is_false(module:Award(award))
+				assert.stub(give).was.called(1)
+				local pending = module.lootQueue[1]
+				module:OnLootClosed()
+				module:OnLootReady()
+				module:OnLootOpened()
+				module:OnLootSlotCleared(2)
+				assert.stub(announce).was_not.called()
+				assert.stub(onAward).was_not.called()
+				assert.is_true(module:HaveUnawardedItems())
+				module:OnGiveLootTimeout(pending)
+				assert.equals(0, #module.lootQueue)
+			end)
+
+			it("keeps a timed out award retryable without crediting a later clear", function()
+				module:Award(award)
+				local pending = module.lootQueue[1]
+				assert.is_not_nil(pending)
+				local printMessage = stub(AddOn, "Print")
+				module:OnGiveLootTimeout(pending)
+				assert.stub(printMessage).was.called(1)
+				assert.is_true(module:HaveUnawardedItems())
+				assert.equals(0, #module.lootQueue)
+				module:OnLootSlotCleared(2)
+				assert.stub(announce).was_not.called()
+				assert.stub(onAward).was_not.called()
+				assert.is_nil(endSession)
+				module:OnLootClosed()
+				module:OnLootReady()
+				module:OnLootOpened()
+				module:Award(award)
+				assert.stub(give).was.called(2)
+				module:OnGiveLootTimeout(pending)
+				assert.stub(printMessage).was.called(1)
+				module:OnLootSlotCleared(2)
+				assert.stub(announce).was.called(1)
+				assert.stub(onAward).was.called(1)
+			end)
 		end)
 
 		it("routes matching supplies to the configured raid member without adding them to the session", function()
@@ -670,8 +807,12 @@ describe("MasterLooter", function()
 		local ml
 		--- @type LootAllocate
 		local la
-		local LM, Send
+		local LM, Send, state
 		setup(function()
+			-- The default harness randomizes the item and source on every read.
+			state = assert:snapshot()
+			stub(_G, "GetLootSourceInfo", "Creature-0-4379-34-1065-46383-00076A3954")
+			stub(_G, "GetLootSlotLink", function(slot) return (select(2, C_Item.GetItemInfo(50000 + slot))) end)
 			_G.IsInRaidVal = true
 			_G.UnitIsGroupLeaderVal = true
 			_G.UnitIsUnit = function(unit1, unit2) return true end
@@ -719,6 +860,7 @@ describe("MasterLooter", function()
 			AddOn.masterLooter = nil
 			AddOn.player = nil
 			AddOn.handleLoot = false
+			state:revert()
 			ml, la = nil, nil
 		end)
 
@@ -758,24 +900,24 @@ describe("MasterLooter", function()
 			assert(not ok)
 			assert.equal(cause, ml.AwardStatus.Failure.LootGone)
 
-			local _CreatureLootSource_FromCurrent = CreatureLootSource.FromCurrent
+			local getSource = GetLootSourceInfo
 			local originalGetFreeSlots = C_Container.GetContainerNumFreeSlots
 			local originalUnitIsUnit = UnitIsUnit
 			local originalUnitIsConnected = UnitIsConnected
 			finally(function()
-				CreatureLootSource.FromCurrent = _CreatureLootSource_FromCurrent
+				_G.GetLootSourceInfo = getSource
 				_G.C_Container.GetContainerNumFreeSlots = originalGetFreeSlots
 				_G.UnitIsUnit = originalUnitIsUnit
 				_G.UnitIsConnected = originalUnitIsConnected
 			end)
-			CreatureLootSource.FromCurrent = function(slot) return CreatureLootSource("Creature-0-4379-34-1065-46382-00076A3954", slot) end
+			_G.GetLootSourceInfo = function() return "Creature-0-4379-34-1065-46382-00076A3954" end
 			ok, cause = ml:CanGiveLoot(nil, 1,  AddOn.player:GetName())
 			assert(not ok)
 			assert.equal(cause, ml.AwardStatus.Failure.LootSourceMismatch)
 
 			local lootSlotInfo = ml:GetLootSlot(1)
 
-			CreatureLootSource.FromCurrent = function(slot) return ml:GetLootSlot(slot).source end
+			_G.GetLootSourceInfo = getSource
 			ok, cause = ml:CanGiveLoot("item:999999:0:0:0:0:0:0:0:233", 1, AddOn.player:GetName())
 			assert(not ok)
 			assert.equal(cause, ml.AwardStatus.Failure.LootGone)
@@ -825,9 +967,6 @@ describe("MasterLooter", function()
 				assert.equal("ms_need", award.awardReason)
 			end
 
-			local _CreatureLootSource_FromCurrent = CreatureLootSource.FromCurrent
-			CreatureLootSource.FromCurrent = function(slot) return ml:GetLootSlot(slot).source end
-
 			WoWAPI_FireUpdate(GetTime() + 10)
 
 			-- partial suicide workflow
@@ -851,10 +990,6 @@ describe("MasterLooter", function()
 			award = AddOn:LootAllocateModule():GetItemAward(3, "Player525-Realm1")
 			ml:Award(award, Util.Functions.Noop, award)
 			WoWAPI_FireEvent("LOOT_SLOT_CLEARED", 3)
-
-			finally(function()
-				CreatureLootSource.FromCurrent = _CreatureLootSource_FromCurrent
-			end)
 		end)
 
 		it("Auto Award", function()
@@ -875,15 +1010,8 @@ describe("MasterLooter", function()
 			assert(shouldAutoAward)
 			assert.equal(ml.db.profile.autoAwardTo, awardTo)
 
-			local _CreatureLootSource_FromCurrent = CreatureLootSource.FromCurrent
-			CreatureLootSource.FromCurrent = function(slot) return loot.source end
-
 			local awarded = ml:AutoAward(loot.item, 2, loot.quality, ml.db.profile.autoAwardTo, "normal")
 			assert(awarded)
-
-			finally(function()
-				CreatureLootSource.FromCurrent = _CreatureLootSource_FromCurrent
-			end)
 		end)
 
 		it("handles whispers", function()

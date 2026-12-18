@@ -442,6 +442,15 @@ end
 
 local PlayerRowsPerWheelStep = 5
 
+local function SetPlayerColor(edit, player)
+	if player and player.class and not player:IsUNK() then
+		local color = UIUtil.GetClassColor(player.class)
+		edit:SetTextColor(color.r, color.g, color.b, color.a)
+	else
+		edit:SetTextColor(C.Colors.ItemPoor:GetRGBA())
+	end
+end
+
 local function SetupPlayerRoster(scroll, displayRows, createEdit)
 	local players, edits = {}, {}
 
@@ -471,6 +480,7 @@ local function SetupPlayerRoster(scroll, displayRows, createEdit)
 			local player = players[index + offset]
 			edit.player, edit.guid = player, player.guid
 			edit:SetText(player:GetAmbiguatedName())
+			SetPlayerColor(edit, player)
 			edit:SetCursorPosition(1)
 			edit:Show()
 		end
@@ -564,8 +574,9 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 
 		local function SwapText(from, to)
 			local textFrom, textTo = from:GetText(), to:GetText()
-			SetText(to, textFrom, from.guid)
-			SetText(from, textTo, to.guid)
+			local guidFrom, guidTo = from.guid, to.guid
+			SetText(to, textFrom, guidFrom)
+			SetText(from, textTo, guidTo)
 		end
 
 		local x, y
@@ -593,51 +604,16 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 	end
 
 
-	-- the implementation of this function is garbage
-	local function EditOnChange(self, isPlayer, userInput)
-		local playerName, priorValue, isMain, index =
-			self:GetText(), self.priorValue, self.isMain, self.index
-
-		if Util.Objects.IsEmpty(playerName) then playerName = nil end
-		if Util.Objects.IsEmpty(priorValue) then priorValue = nil end
-
-		Logging:Trace(
-			"EditOnChange(%s, %d, %s, %s)[alt] : %s / %s",
-			tostring(isPlayer), index, tostring(isMain), tostring(userInput),
-			tostring(playerName), tostring(priorValue)
-		)
-
-		if playerName then
-			local color = UIUtil.GetPlayerClassColor(playerName)
-			if Util.Objects.IsFunction(color.GetRGBA) then
-				self:SetTextColor(color:GetRGBA())
-			else
-				self:SetTextColor(unpack(color))
+	local function EditOnChange(self)
+		Util.Tables.Wipe(tab.playersCache)
+		-- Clearing a main also removes its alts.
+		if self.isMain and Util.Objects.IsEmpty(self:GetText()) and Util.Objects.IsSet(self.priorValue) then
+			for i = self.index + 1, self.index + MaxAlts do
+				tab.altEdits[i]:Reset()
 			end
 		end
-
-		if isPlayer then
-			-- clear the cache of processed players
-			Util.Tables.Wipe(self:GetParent().playersCache)
-
-			if isMain then
-				-- if the main was removed, the alts have no meaning - wipe them
-				if not playerName and priorValue then
-					Logging:Trace("EditOnChange()[alt] : %s (previous) cleared", tostring(priorValue))
-					for i = index + 1, index + MaxAlts do
-						self:GetParent().altEdits[i]:Reset()
-					end
-				end
-			end
-
-			if tab:HasPendingChanges() then
-				tab.warning:Show()
-			else
-				tab.warning:Hide()
-			end
-
-			tab:UpdateAvailablePlayers()
-		end
+		tab.warning:SetShown(tab:HasPendingChanges())
+		tab:UpdateAvailablePlayers()
 	end
 
 	-- yuck, yuck, yuck
@@ -659,7 +635,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 			UI:New('EditBox', tab)
 				:Size(PlayerWidth - (isMain and 0 or AltWidthReduction), PlayerHeight)
 		        :AddXButton()
-				:OnChange(function(self, userInput) EditOnChange(self, true, userInput) end)
+				:OnChange(EditOnChange)
 
 		tab.altEdits[index] = altEdit
 		altEdit.index = index
@@ -672,24 +648,25 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 				if EditableConfiguration() then self:GetParent():Set(nil) end
 			end
 		)
-		altEdit.Reset = function(self)
-			local otcFn = self:GetScript("OnTextChanged")
+		-- Loading a saved mapping must not rebuild the whole roster for every cell.
+		altEdit.Reset = function(self, player)
 			self:OnChange(nil)
-			self:Set(nil)
-			self:OnChange(otcFn)
+			self:Set(player and player:GetAmbiguatedName(), player and player.guid, player)
+			self:OnChange(EditOnChange)
 			self.priorValue = nil
-			self.guid = nil
 		end
-		altEdit.Set = function(self, text, guid)
+		altEdit.Set = function(self, text, guid, player)
 			Logging:Trace("Set()[alt] : %s / %s", tostring(text), tostring(guid))
 			self.priorValue = self:GetText()
-			self:SetText(text or "")
 			self.guid = guid
+			self.player = player or (guid and (Player.Resolve(guid) or Player.Unknown(guid)))
+			self:SetText(text or "")
 
 			if Util.Objects.IsEmpty(text) then
 				self:BackgroundText(self.isMain and "Main" or "Alt")
 				self.xButton:Hide()
 			else
+				SetPlayerColor(self, self.player)
 				self:BackgroundText(nil)
 				-- bind this to whether edit is movable
 				-- if not movable, then set to inactive due to permissions
@@ -738,7 +715,6 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 		local playerEdit =
 			UI:New('EditBox', tab)
 				:Size(PlayerWidth, PlayerHeight)
-				:OnChange(function(self, userInput) EditOnChange(self, false, userInput) end)
 		playerEdit.index = index
 		local x, y = PriorityCoord(playerEdit, 5.5 * PlayerWidth, -PlayerHeight * 1.5)
 		playerEdit:Point("TOPLEFT", x, y)
@@ -795,12 +771,12 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 				Logging:Trace("ProcessPlayers(%d)[alt] : %s => %s", mainIndex, tostring(mainGuid), tostring(mainName))
 
 				if Util.Objects.IsSet(mainName) and Util.Objects.IsSet(mainGuid) then
-					local main, alts = Player:Get(mainGuid), {}
+					local alts = {}
 					for altIndex = mainIndex + 1, (mainIndex + MaxAlts) do
 						local altName, altGuid = self.altEdits[altIndex]:GetText(), self.altEdits[altIndex].guid
 						Logging:Trace("ProcessPlayers(%d)[alt] : %s => %s", altIndex, tostring(altGuid), tostring(altName))
 						if Util.Objects.IsSet(altName) and Util.Objects.IsSet(altGuid) then
-							local alt = Player:Get(altGuid)
+							local alt = self.altEdits[altIndex].player
 							if alt then
 								Util.Tables.Push(alts, alt)
 							end
@@ -809,15 +785,12 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 
 					if Util.Tables.Count(alts) > 0 then
 						Util.Tables.Sort(alts, function(p1, p2) return p1.guid < p2.guid end)
-						players[main.guid] = alts
-						players = Util.Tables.Sort2(players, false)
+						players[mainGuid] = alts
 					end
 				end
 			end
 
-			--Logging:Trace("ProcessPlayers(RESULT)[alt] : %s", Util.Objects.ToString(players))
-
-			return players
+			return Util.Tables.Sort2(players, false)
 		end,
 		tab.playersCache
 	)
@@ -833,32 +806,22 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 			Logging:Trace("UpdatePlayers(%s)[alt] : Count(%d)", config and config.id or 'nil', mainCount)
 
 			local editIndex = 1
-			for _, mainGuid in pairs(mains) do
-				-- reset it so potential change to previous value still fires the OnTextChanged event
-				self.altEdits[editIndex]:Reset()
+			for _, mainGuid in ipairs(mains) do
 				local main = Player.Resolve(mainGuid) or Player.Unknown(mainGuid)
-				Logging:Trace("UpdatePlayers(%s)[alt] : %s => %s ", config.id, tostring(mainGuid), tostring(main:GetAmbiguatedName()))
-				self.altEdits[editIndex]:Set(main:GetAmbiguatedName(), mainGuid)
-
-				local altCount = Util.Tables.Count(mappings[mainGuid])
-				for _, alt in pairs(mappings[mainGuid]) do
-					editIndex = editIndex + 1
-					self.altEdits[editIndex]:Reset()
-					self.altEdits[editIndex]:Set(alt:GetAmbiguatedName(), alt.guid)
+				self.altEdits[editIndex]:Reset(main)
+				for i = 1, MaxAlts do
+					self.altEdits[editIndex + i]:Reset(mappings[mainGuid][i])
 				end
-
-				for _ = altCount, MaxAlts do
-					editIndex = editIndex + 1
-					self.altEdits[editIndex]:Reset()
-				end
+				editIndex = editIndex + MaxAlts + 1
 			end
 
 			for index = editIndex, #self.altEdits do
-				self.altEdits[index]:Set(nil)
+				self.altEdits[index]:Reset()
 			end
-
-			self:ProcessPlayers()
+			Util.Tables.Wipe(self.playersCache)
+			self.warning:SetShown(self:HasPendingChanges())
 		end
+		self:UpdateAvailablePlayers()
 	end
 
 	tab.SavePlayers = function(self)
@@ -873,7 +836,7 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 
 			for main, alts in pairs(self:ProcessPlayers()) do
 				local compacted = Util.Tables.Compact(alts)
-				config:SetAlternates(Player.Resolve(main), unpack(compacted))
+				config:SetAlternates(Player.Resolve(main) or Player.Unknown(main), unpack(compacted))
 			end
 			module:GetService().Configuration:Update(config, "alts")
 			self:UpdatePlayers()
@@ -922,7 +885,6 @@ function Lists:LayoutConfigAltsTab(tab, configSupplier)
 		if self:IsVisible() then
 			self:SetFieldsEnabled(configSupplier())
 			self:UpdatePlayers()
-			self:UpdateAvailablePlayers()
 		end
 	end
 
@@ -1541,8 +1503,9 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 
 		local function SwapText(from, to)
 			local textFrom, textTo = from:GetText(), to:GetText()
-			SetText(to, textFrom, from.guid)
-			SetText(from, textTo, to.guid)
+			local guidFrom, guidTo = from.guid, to.guid
+			SetText(to, textFrom, guidFrom)
+			SetText(from, textTo, guidTo)
 		end
 
 		local x, y
@@ -1569,43 +1532,27 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 		self:ClearFocus()
 	end
 
-	local function EditOnChange(self, isPriority)
-		Logging:Trace(
-			"EditOnChange()[priority] : player=%s, guid=%s, index=%d, isPriority=%s",
-			tostring(self:GetText()), tostring(self.guid), self.index, tostring(isPriority)
-		)
-
-		local playerName, playerGuid, index, priorities = self:GetText(), self.guid, self.index, self:GetParent().priorities
-		if Util.Strings.IsSet(playerName) then
-			local color = UIUtil.GetPlayerClassColor(playerName)
-			if Util.Objects.IsFunction(color.GetRGBA) then
-				self:SetTextColor(color:GetRGBA())
-			else
-				self:SetTextColor(C.Colors.ItemPoor:GetRGBA())
-			end
+	local function UpdatePriorityEdit(self)
+		local playerName, index = self:GetText(), self.index
+		if not tab.renderingPriorities then
+			tab.priorities[index] = Util.Strings.IsSet(playerName) and self.guid and Player:Get(self.guid) or nil
 		end
 
-		-- reset border and tooltip back to default
 		self:ColorBorder()
 		self:ClearTooltip()
 
-		if isPriority then
-			if not tab.renderingPriorities then
-				priorities[index] =
-					Util.Strings.IsSet(playerName) and Util.Objects.IsSet(playerGuid) and Player:Get(playerGuid) or nil
-			end
-
-			-- if the player has alts, then color the border
+		-- The list already holds resolved players. Looking up each display name scans the player cache.
+		local player = tab.priorities[index]
+		if player then
+			SetPlayerColor(self, player)
 			local config = configSupplier()
-			if config and Util.Strings.IsSet(playerName) then
-				local alts = config:GetAlternates(playerName)
+			if config then
+				local alts = config:GetAlternates(player)
 				if Util.Objects.IsSet(alts) then
 					self:ColorBorder(C.Colors.LightBlue:GetRGBA())
 				end
 
-				local PlayerMappingFn = tab:GetPlayerMappingFn()
-
-				-- handle tooltips inline as extra stuff to add
+				-- Only build the attendance mapping when the tooltip is requested.
 				self:SetScript(
 					'OnEnter',
 					function(self)
@@ -1613,6 +1560,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 						PlayerTooltip:AddLine(L['raid_attendance'])
 						PlayerTooltip:AddLine(" ")
 
+						local PlayerMappingFn = tab:GetPlayerMappingFn()
 						local stats = AddOn:RaidAuditModule():GetAttendanceStatistics(AttendanceInterval, nil, PlayerMappingFn)
 						local playerStats = stats.players[AddOn.Ambiguate(playerName)]
 						local pct = playerStats and playerStats.pct
@@ -1657,7 +1605,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 							PlayerTooltip:AddLine(L['list_alts'])
 							PlayerTooltip:AddLine(" ")
 							for _, alt in pairs(alts) do
-								PlayerTooltip:AddLine(UIUtil.PlayerClassColorDecorator(alt:GetName()):decorate(alt:GetShortName()))
+								PlayerTooltip:AddLine(UIUtil.ClassColorDecorator(alt.class):decorate(alt:GetShortName()))
 							end
 						end
 
@@ -1666,11 +1614,11 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 				)
 				self:SetScript("OnLeave", function() PlayerTooltip:Hide() end)
 			end
+		end
 
-			if not tab.renderingPriorities then
-				tab.warning:SetShown(tab:HasPendingChanges())
-				tab:UpdateAvailablePlayers()
-			end
+		if not tab.renderingPriorities then
+			tab.warning:SetShown(tab:HasPendingChanges())
+			tab:UpdateAvailablePlayers()
 		end
 	end
 
@@ -1707,7 +1655,7 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 			Logging:Trace("Set()[priority] : %s / %s", tostring(text), tostring(guid))
 			self.guid = guid
 			self:SetText(text or "")
-			EditOnChange(self, true)
+			UpdatePriorityEdit(self)
 			if Util.Objects.IsEmpty(text) then
 				self.xButton:Hide()
 			else
@@ -1759,7 +1707,6 @@ function Lists:LayoutListPriorityTab(tab, configSupplier, listSupplier)
 		local playerEdit =
 			UI:New('EditBox', tab)
 				:Size(PriorityWidth, PriorityHeight)
-				:OnChange(function(self, userInput) EditOnChange(self, false, userInput) end)
 		playerEdit.index = index
 		local x, y = PriorityCoord(playerEdit, 4.5 * PriorityWidth, -PriorityHeight * 1.5)
 		playerEdit:Point("TOPLEFT", x, y)
@@ -2065,24 +2012,17 @@ function Lists:LayoutListPriorityRaidTab(tab, configSupplier, listSupplier)
 		return (10 + (column * (PriorityWidth + 15))) + xAdjust, (-20 - (row  * 22)) + yAdjust
 	end
 
-	local function EditOnChange(self)
-		local playerName = self:GetText()
-		if Util.Strings.IsSet(playerName) then
-			local color = UIUtil.GetPlayerClassColor(playerName)
-			if Util.Objects.IsFunction(color.GetRGBA) then
-				self:SetTextColor(color:GetRGBA())
-			else
-				self:SetTextColor(C.Colors.ItemPoor:GetRGBA())
-			end
-		end
-
+	local function SetRaidPriority(self, player)
+		self:SetText(player and (player:GetAmbiguatedName() or L['unknown']) or "")
+		self:SetCursorPosition(1)
 		self:ColorBorder()
 		self:ClearTooltip()
+		if not player then return end
 
-		-- if the player has alts, then color the border
+		SetPlayerColor(self, player)
 		local config = configSupplier()
-		if config and Util.Strings.IsSet(playerName) then
-			local alts = config:GetAlternates(playerName)
+		if config then
+			local alts = config:GetAlternates(player)
 			if Util.Objects.IsSet(alts) then
 				self:ColorBorder(C.Colors.LightBlue:GetRGBA())
 
@@ -2090,7 +2030,7 @@ function Lists:LayoutListPriorityRaidTab(tab, configSupplier, listSupplier)
 				for _, alt in pairs(alts) do
 					Util.Tables.Push(
 						altsColored,
-						UIUtil.PlayerClassColorDecorator(alt:GetName()):decorate(alt:GetShortName())
+						UIUtil.ClassColorDecorator(alt.class):decorate(alt:GetShortName())
 					)
 				end
 				self:Tooltip(L['list_alts'], unpack(altsColored))
@@ -2107,19 +2047,9 @@ function Lists:LayoutListPriorityRaidTab(tab, configSupplier, listSupplier)
 				:Size(PriorityWidth, PriorityHeight)
 				:TextInsets(25)
 				:BackgroundText(tostring(index), true)
-				:OnChange(function(self) EditOnChange(self) end)
 		tab.priorities[index] = priorityEdit
 		priorityEdit.index = index
-		priorityEdit.Reset = function(self)
-			local otcFn = self:GetScript("OnTextChanged")
-			self:OnChange(nil)
-			self:Set(nil)
-			self:OnChange(otcFn)
-		end
-		priorityEdit.Set = function(self, text)
-			self:SetText(text or "")
-			self:SetCursorPosition(1)
-		end
+		priorityEdit.Set = SetRaidPriority
 		priorityEdit:SetEnabled(false)
 		priorityEdit:Point("TOPLEFT", PriorityCoord(priorityEdit))
 		priorityEdit:SetMovable(false)
@@ -2133,15 +2063,12 @@ function Lists:LayoutListPriorityRaidTab(tab, configSupplier, listSupplier)
 		if ac and list then
 			--- @type Models.List.List
 			local al = ac:GetActiveList(list.id)
-			local players = al:GetPlayers(true, true)
-			--Logging:Trace("UpdatePriorities() : %s", Util.Objects.ToString(players))
-			priorityCount = #players
-
-			local player
-			for priority = 1, priorityCount do
-				self.priorities[priority]:Reset()
-				player = Player.Resolve(players[priority])
-				self.priorities[priority]:Set(player and player:GetAmbiguatedName() or L['unknown'])
+			if al then
+				-- Active lists keep overall slot numbers. Display only occupied slots, in order.
+				for _, player in Util.Tables.Sparse.ipairs(al:GetPlayers()) do
+					priorityCount = priorityCount + 1
+					self.priorities[priorityCount]:Set(player)
+				end
 			end
 		end
 
@@ -2212,7 +2139,6 @@ function Lists:SelectListModuleFn()
 			self.listTab.config:SetViaKey(configId)
 			self.listTab.lists:SetTo(1)
 			self.listTab:Update()
-			self.listPriorityTab:Update()
 		end
 	end
 end

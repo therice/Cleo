@@ -349,12 +349,12 @@ function AddOn:GetCreatureName(guid)
         local name = _G.UnitNameFromGUID(guid)
         if IsKnownCreatureName(name) then return name end
     end
-    if not guid:match(GameObjectGUIDPattern) then
-        local unit = UnitTokenFromGUID(guid)
-        if self.CanRead(unit) and unit then
-            local name = UnitName(unit)
-            if IsKnownCreatureName(name) then return name end
-        end
+    -- A chest can share a numeric ID with an unrelated creature.
+    if guid:match(GameObjectGUIDPattern) then return nil end
+    local unit = UnitTokenFromGUID(guid)
+    if self.CanRead(unit) and unit then
+        local name = UnitName(unit)
+        if IsKnownCreatureName(name) then return name end
     end
     return LibEncounter:GetCreatureName(creatureId)
 end

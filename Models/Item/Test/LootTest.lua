@@ -44,6 +44,15 @@ describe("Item Model", function()
 			assert.equal("New raid boss", entry:ForTransmit().owner)
 		end)
 
+		it("recognizes unnamed chests without borrowing a creature's name for the same ID", function()
+			local lookup = stub(_G, "UnitNameFromGUID", AddOn.Locale.unknown_creature)
+			finally(function() lookup:revert() end)
+			local chest = CreatureLootSource("GameObject-0-4379-409-1065-12118-00076A3954", 1)
+			assert.equal(AddOn.Locale.loot_container, chest:GetName())
+			lookup.returns("Treasure Cache")
+			assert.equal("Treasure Cache", chest:GetName())
+		end)
+
 		it("transmits the original creature name after switching targets", function()
 			local guid = "Creature-0-4379-3052-1065-259902-00076A3954"
 			WoWAPI_SetUnitName("target", "Localized Khalith", nil, guid)
