@@ -2,6 +2,10 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.2.2 (2026-12-20)
+* loot: prevent false automatic award timeouts (c3d089f)
+  - Confirm automatic awards from matching loot receipts, prevent duplicate dispatches during loot window refreshes, and preserve strict confirmation for manual awards and ambiguous drops.
+
 2027.2.1 (2026-12-18)
 * audit: prevent infinite raid attendance searches with insufficient history (c22e6f4)
   - Calculate completed raid weeks independently of local timezone and daylight saving transitions.
