@@ -23,6 +23,8 @@ local LootTableEntry = AddOn.Package('Models.Item').LootTableEntry
 local LootQueueEntry = AddOn.Package('Models.Item').LootQueueEntry
 --- @type LootLedger.Entry
 local LootLedgerEntry = AddOn.Package('LootLedger').Entry
+--- @type LootLedger.Watcher
+local LootWatcher = AddOn.Package('LootLedger').Watcher
 --- @type Models.Item.PartialItemAward
 local PartialItemAward = AddOn.Package('Models.Item').PartialItemAward
 --- @type table<string, string>
@@ -369,6 +371,9 @@ end
 function ML:SubscribeToEvents()
 	Logging:Debug("SubscribeToEvents(%s)", self:GetName())
 	self.eventSubscriptions = Event():BulkSubscribe({
+        [C.Events.ChatMessageLoot] = function(_, message)
+	        self:OnChatMessageLoot(message)
+        end,
         [C.Events.ChatMessageWhisper] = function(_, ...)
 	        self:OnChatMessageWhisper(...)
         end,
@@ -1157,6 +1162,35 @@ function ML:OnLootClosed()
 	self.lootOpen = false
 end
 
+local function ConfirmLoot(self, index)
+	local entry = tremove(self.lootQueue, index)
+	if entry.timer then self:CancelTimer(entry.timer) end
+	entry.lootSlot.looted = true
+	entry:Cleared(true, nil)
+end
+
+local function MatchesReceipt(entry, item, recipient, quantity)
+	local info = entry.lootSlot
+	return entry.autoAwardRecipient and info.quantity == quantity and AddOn.ItemIsItem(info.item, item)
+		and AddOn.UnitIsUnit(entry.autoAwardRecipient, recipient)
+end
+
+-- A receipt can arrive after LOOT_CLOSED, when the original slot is no longer available.
+-- Only automatic awards can use this fallback. Session awards still require the exact slot.
+function ML:OnChatMessageLoot(message)
+	if not self.lootQueue or #self.lootQueue == 0 or not self:IsHandled() then return end
+	if not AddOn.CanRead(message) or type(message) ~= "string" then return end
+	local item, recipient, quantity = LootWatcher.GetMessageItemDetails(message)
+	if not item then return end
+
+	for i, entry in ipairs(self.lootQueue) do
+		if not entry.ambiguousReceipt and MatchesReceipt(entry, item, recipient, quantity) then
+			ConfirmLoot(self, i)
+			return
+		end
+	end
+end
+
 -- Fired when loot is removed from a corpse.
 function ML:OnLootSlotCleared(slot)
 	Logging:Debug("OnLootSlotCleared(%d)", slot)
@@ -1177,13 +1211,8 @@ function ML:OnLootSlotCleared(slot)
 				-- Reopening loot or refreshing a moved item can reuse a slot number.
 				-- Only the slot we actually dispatched can confirm this award.
 				if entry.slot == slot and entry.lootSlot == lootSlotInfo then
-					if entry.timer then
-						self:CancelTimer(entry.timer)
-					end
-					tremove(self.lootQueue, i)
-					entry:Cleared(true, nil)
-					-- only one entry in queue which corresponds to slot
-					break
+					ConfirmLoot(self, i)
+					return
 				end
 			end
 		end
@@ -1351,6 +1380,19 @@ function ML:HasLootTableSlot(slot, source)
 	return false
 end
 
+local function IsLootPending(self, slot, info)
+	for _, pending in ipairs(self.lootQueue) do
+		local original = pending.lootSlot
+		if original == info then return true end
+		-- LOOT_READY can rebuild the slot while an automatic award is in flight.
+		if pending.autoAwardRecipient and pending.slot == slot and original.source.id == info.source.id
+			and original.quantity == info.quantity and AddOn.ItemIsItem(original.item, info.item) then
+			return true
+		end
+	end
+	return false
+end
+
 function ML:BuildLootTable()
 	local numItems = GetNumLootItems()
 	Logging:Debug("BuildLootTable(%d, %s)", numItems, tostring(self.running))
@@ -1366,7 +1408,7 @@ function ML:BuildLootTable()
 	-- Automatic awards apply to each corpse. Use Alt-click to extend an existing session.
 	for slot = 1, numItems do
 		local info = self:GetLootSlot(slot)
-		if info and not info.looted and not self:HasLootTableSlot(slot, info.source) then
+		if info and not info.looted and not IsLootPending(self, slot, info) and not self:HasLootTableSlot(slot, info.source) then
 			local link = info:GetItemLink()
 			local autoAward, mode, winner = self:ShouldAutoAward(link, info.quality)
 			if autoAward and info.quantity > 0 then
@@ -1512,9 +1554,7 @@ function ML:LootOnClick(button)
 	if not AddOn.CanRead(slot) or type(slot) ~= "number" or slot < 1 or slot > GetNumLootItems() then return end
 	local info = self:GetLootSlot(slot)
 	if not info or info.looted or not IsCurrentLootSlot(slot, info) then return end
-	for _, pending in ipairs(self.lootQueue) do
-		if pending.lootSlot == info then return end
-	end
+	if IsLootPending(self, slot, info) then return end
 
 	if self:HasLootTableSlot(slot, info.source) then
 		AddOn:Print(format(L["item_already_on_loot_table"], tostring(slot)))
@@ -1601,9 +1641,7 @@ function ML:CanGiveLoot(item, slot, winner)
 	if not current then return false, cause end
 
 	if not AddOn.ItemIsItem(lootSlotInfo.item, item) then return false, AS.Failure.LootGone end
-	for _, pending in ipairs(self.lootQueue) do
-		if pending.lootSlot == lootSlotInfo then return false, AS.Failure.LootPending end
-	end
+	if IsLootPending(self, slot, lootSlotInfo) then return false, AS.Failure.LootPending end
 
 	local isSelf = AddOn.UnitIsUnit(winner, C.player)
 	if isSelf then
@@ -1863,9 +1901,18 @@ function ML:OnGiveLootTimeout(lqEntry)
 	end
 end
 
-function ML:GiveLoot(slot, candidateIndex, callback, ...)
+function ML:GiveLoot(slot, candidateIndex, callback, autoAwardRecipient, ...)
 	local entry = LootQueueEntry(slot, callback, {...})
 	entry.lootSlot = self:GetLootSlot(slot)
+	entry.autoAwardRecipient = autoAwardRecipient
+	if autoAwardRecipient then
+		-- Receipts have no slot or source. A late receipt for one copy must not confirm another.
+		for _, pending in ipairs(self.lootQueue) do
+			if MatchesReceipt(pending, entry.lootSlot.item, autoAwardRecipient, entry.lootSlot.quantity) then
+				pending.ambiguousReceipt, entry.ambiguousReceipt = true, true
+			end
+		end
+	end
 	Logging:Debug("GiveLoot(slot=%d, playerIndex=%d) : item=%s, source=%s", slot, candidateIndex, entry.lootSlot.item, entry.lootSlot.source.id)
 	if not AddOn._IsTestContext() then
 		entry.timer = self:ScheduleTimer(function() self:OnGiveLootTimeout(entry) end, 5)
@@ -2183,11 +2230,12 @@ function ML:AutoAward(item, slot, quality, winner, mode)
 						self:AnnounceAward(winner, item, awardReason.text, nil, nil, false, true)
 						return true
 					else
-						AddOn:Print(L["cannot_auto_award"])
+						if cause ~= self.AwardStatus.Failure.Timeout then AddOn:Print(L["cannot_auto_award"]) end
 						self:PrintLootError(cause, item, winner)
 						return false
 					end
-				end
+				end,
+				winner
 		)
 		return true
 	end

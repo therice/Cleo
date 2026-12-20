@@ -319,10 +319,12 @@ function LootTableEntry:tostring()
 	return Util.Objects.ToString(self:toTable())
 end
 ---
---- An item from a loot table queue, used for triggering functions after the associated loot slot is cleared
+--- A pending loot award, completed by a slot clear or a matching automatic award receipt
 ---
 --- @class Models.Item.LootQueueEntry
 --- @field public lootSlot Models.Item.LootSlotInfo the live slot used when submitting this award
+--- @field public autoAwardRecipient string|nil expected recipient for automatic awards only
+--- @field public ambiguousReceipt boolean|nil identical awards in flight require slot confirmation
 --- @field public slot number the index at which loot is located on the loot table, cannot be nil
 --- @field public callback function function to invoke after entry is cleared, can be nil
 --- @field public args table parameters to pass to callback function, can be nil
