@@ -328,13 +328,8 @@ function ItemRef.Resolve(i)
 	return nil
 end
 
---[[
-|cff9d9d9d|Hitem:18832:2564:0:0:0:0:0:0:60:0:0:0:0|h[Brutality Blade]|h|r -> item:18832:2564:0:0:0:0:0:::0:0:0:0
-|cff9d9d9d|Hitem:18832:2564:0:0:0:0:0:::0:0:0:0|h[Brutality Blade]|h|r -> 18832:2564:0:0:0:0:0:::0:0:0:0
-
---]]
---- not sure we need the actual link here for transmission, but it could contain
---- "stuff" that will eventually be relevant to presenting items to group members
+-- Send the original reference with viewer fields cleared. The link returned
+-- by GetItemInfo for display can omit item-specific fields.
 --- @return string
 function ItemRef:ForTransmit()
 	Logging:Trace("ForTransmit(%s)", tostring(self.item))

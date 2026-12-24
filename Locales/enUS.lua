@@ -272,6 +272,7 @@ L["item_looted_for_award_later"] = "item looted to bags and will be awarded late
 L["item_lvl"] = "Item Level"
 L["item_lvl_desc"] = "A rough indicator of the power and usefulness of an item, designed to reflect the overall benefit of using the item."
 L["item_award_pending"] = "Waiting for confirmation of an earlier award for this item."
+L["item_not_in_loot_window"] = "Couldn't match this item to the open loot window. Reopen the original loot source and try again."
 L["item_no_source"] = "Cannot verify the loot source. Reopen the loot window and try again."
 L["item_only_able_to_be_looted_by_you_bop"] = "The item can only be looted by you and is not bind on pick up"
 L["item_quality_below_threshold"] = "Item quality is below the loot threshold"

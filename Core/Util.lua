@@ -220,27 +220,15 @@ function AddOn:UnitClass(name)
     end
 end
 
---- The link of same item generated from different players, or if two links are generated between player spec switch, are NOT the same
---- This function compares the raw item strings with link level and spec ID removed.
----
---- Also compare with unique id removed, because wowpedia says that:
---- "In-game testing indicates that the UniqueId can change from the first loot to successive loots on the same item."
---- Although log shows item in the loot actually has no uniqueId in Legion, but just in case Blizzard changes it in the future.
----
---- @return boolean true if two items are the same item, otherwise false
+-- Compare item variants independently of who viewed the link. Keep the full
+-- item-specific payload, including fields this version of Cleo doesn't recognize.
 function AddOn.ItemIsItem(item1, item2)
-    --Logging:Debug("ItemIsItem(%s, %s)", item1, item2)
-    if (not Util.Objects.IsString(item1)) or (not Util.Objects.IsString(item2)) then
-        return item1 == item2
-    end
+    if type(item1) ~= "string" or type(item2) ~= "string" then return item1 == item2 end
 
     item1 = ItemUtil:ItemLinkToItemString(item1)
     item2 = ItemUtil:ItemLinkToItemString(item2)
-    if not (item1 and item2) then
-        return false
-    end
-
-    return ItemUtil:NeutralizeItem(item1) == ItemUtil:NeutralizeItem(item2)
+    if not (item1 and item2) then return false end
+    return item1 == item2 or ItemUtil:NeutralizeItem(item1) == ItemUtil:NeutralizeItem(item2)
 end
 
 --- @return string
@@ -264,7 +252,7 @@ end
 
 ---@param link string any string containing an item link
 function AddOn.SanitizeItemString(link)
-    return gsub(ItemUtil:ItemLinkToItemString(link), "item:", "")
+    return gsub(ItemUtil:ItemLinkToItemString(link), "^item:", "")
 end
 
 function AddOn.GetEquipmentLocation(name, alternateMapping)

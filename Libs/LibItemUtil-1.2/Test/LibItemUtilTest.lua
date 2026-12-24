@@ -73,13 +73,34 @@ describe("LibItemUtil", function()
                     'item:22356:0:0:0:0:0:0:::0:0:0:0'
             )
         end)
-        it("item string is neutralized", function()
-            local neutralized = ItemUtil:NeutralizeItem('item:22356:0:0:0:0:0:0:0:80:0:0:0:0')
-            assert.equal('item:22356:0:0:0:0:0:0::::0:', neutralized)
-            neutralized = ItemUtil:NeutralizeItem('item:22356:0:0:0:0:0:0:0:60:0:0:0:0')
-            assert.equal('item:22356:0:0:0:0:0:0::::0:', neutralized)
-            neutralized = ItemUtil:NeutralizeItem('|cff9d9d9d|Hitem:22356:0:0:0:0:0:0:0:60:0:0:0:0|h[Desecrated Waistguard]|h|r')
-            assert.equal('|cff9d9d9d|Hitem:22356:0:0:0:0:0:0::::0:|h[Desecrated Waistguard]|h|r', neutralized)
+        it("clears player fields from short and full links without shifting the item context", function()
+            assert.equal("item:22356", ItemUtil:NeutralizeItem("item:22356:0:0:0:0:0:0:0:80:0:0:0:0"))
+            assert.equal("item:22356", ItemUtil:NeutralizeItem("item:22356::::::::60:1484"))
+            assert.equal("item:22356::::::::::4:35", ItemUtil:NeutralizeItem("item:22356:::::::123:60:1484:4:35"))
+            assert.equal("|cff9d9d9d|Hitem:22356|h[Desecrated Waistguard]|h|r",
+                ItemUtil:NeutralizeItem("|cff9d9d9d|Hitem:22356:0:0:0:0:0:0:0:60:0:0:0:0|h[Desecrated Waistguard]|h|r"))
+        end)
+        it("keeps bonus IDs, modifier pairs and trailing fields in their original sections", function()
+            local item = "item:123:42:23::8::-409:-555:60:1484::35:2:112:28:3:9:60:28:181:71:9::1:456"
+            local normalized = "item:123:42:23::8::-409:::::35:2:112:28:3:9:60:28:181:71:9::1:456"
+            assert.equal(normalized, ItemUtil:NeutralizeItem(item))
+            assert.equal(normalized, ItemUtil:NeutralizeItem(normalized))
+        end)
+        it("preserves unknown fields up to the hyperlink delimiter", function()
+            local payload = "item:123:::::::::::::2:997:0:998:-3::0:future-field:42"
+            local link = "|cnIQ4:|H" .. payload .. "::::|h[Item with unknown fields]|h|r"
+            assert.equal(payload, ItemUtil:ItemLinkToItemString(link))
+            assert.equal(payload, ItemUtil:NeutralizeItem(ItemUtil:ItemLinkToItemString(link)))
+        end)
+        it("keeps malformed bonus and modifier lists distinct from ordinary items", function()
+            for _, link in ipairs({
+                "item:123::::::::::::3:456",
+                "item:123:::::::::::::1:28",
+                "item:123:::::::::::::999999999:28:181",
+                "item:123:::::::::::::1:28::1:456",
+            }) do
+                assert.equal(link, ItemUtil:NeutralizeItem(link))
+            end
         end)
         it("item name is resolved", function()
             local name = ItemUtil:ItemLinkToItemName('|cff9d9d9d|Hitem:22356:0:0:0:0:0:0::|h[Desecrated Waistguard]|h|r')
@@ -92,13 +113,10 @@ describe("LibItemUtil", function()
         it("can be detected", function()
             local link = "|cff9d9d9d|Hitem:18832:2564:0:0:0:0:0:0:60:0:0:0:0|h[Brutality Blade]|h|r"
             assert(ItemUtil:ContainsItemString(link))
-            -- |cff9d9d9d|Hitem:18832:2564:0:0:0:0:0:::0:0:0:0|h[Brutality Blade]|h|r
             local neutralized = ItemUtil:NeutralizeItem(link)
             assert(ItemUtil:ContainsItemString(neutralized))
-            -- item:18832:2564:0:0:0:0:0:::0:0:0:0
             local itemString = ItemUtil:ItemLinkToItemString(neutralized)
             assert(ItemUtil:ContainsItemString(itemString))
-            -- 18832:2564:0:0:0:0:0:::0:0:0:0
             local clean = gsub(itemString, "item:", "")
             assert(not ItemUtil:ContainsItemString(clean))
         end)

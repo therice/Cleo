@@ -1278,8 +1278,21 @@ function ML:MatchesAutoAwardQuality(quality)
 	return self:AutoAwardsEnabled() and quality >= db.autoAwardLowerThreshold and quality <= db.autoAwardUpperThreshold
 end
 
+-- The client can resolve a modified loot link to a different equipment link.
+-- Return nil while that lookup is pending so opening loot can retry.
+local function IsSessionEquipment(link)
+	if ItemUtil.TierTokens[ItemUtil:ItemLinkToId(link)] then return true end
+	local equippable = C_Item.IsEquippableItem(link)
+	if AddOn.CanRead(equippable) and equippable then return true end
+
+	local _, resolved = C_Item.GetItemInfo(link)
+	if not AddOn.CanRead(resolved) or not resolved then return nil end
+	if resolved ~= link then equippable = C_Item.IsEquippableItem(resolved) end
+	if AddOn.CanRead(equippable) then return equippable end
+end
+
 function ML:ProcessLootSlots()
-	local complete, count = true, GetNumLootItems()
+	local complete, count, db = true, GetNumLootItems(), self.db.profile
 	for slot in pairs(self.lootSlots) do
 		if slot > count then self.lootSlots[slot] = nil end
 	end
@@ -1298,11 +1311,15 @@ function ML:ProcessLootSlots()
 			complete = false
 		end
 
-		-- Use the existing loot-open retries while the client caches binding data.
+		-- Use the existing loot-open retries while the client caches item data.
 		local info = self:GetLootSlot(slot)
-		if info and not info.looted and self:MatchesAutoAwardQuality(info.quality)
-			and AddOn.GetItemBindType(info.item) == nil then
-			complete = false
+		if info and not info.looted and info.quantity > 0 then
+			if self:MatchesAutoAwardQuality(info.quality) and AddOn.GetItemBindType(info.item) == nil then
+				complete = false
+			elseif db.autoAdd and not db.autoAddNonEquipable and not self.running
+				and info.quality >= GetLootThreshold() and IsSessionEquipment(info.item) == nil then
+				complete = false
+			end
 		end
 	end
 	return complete
@@ -1317,7 +1334,7 @@ function ML:AddLootSlot(slot)
 
 	local link = GetLootSlotLink(slot)
 	if not AddOn.CanRead(link) or not link or not AddOn.CanRead(name)
-		or not AddOn.CanRead(quantity) or not AddOn.CanRead(quality) or quality == nil then
+		or not AddOn.CanRead(quantity) or quantity == nil or not AddOn.CanRead(quality) or quality == nil then
 		return false
 	end
 
@@ -1574,25 +1591,24 @@ end
 ---@param quality number the item quality
 ---@return boolean should item be added to the loot table
 function ML:ShouldAddItem(item, quality)
-	local addItem = false
-
-	-- item is available (AND)
-	-- auto-adding of items is enabled (AND)
-	-- item is equipable OR auto-adding non-equipable items is enabled (AND)
-	-- quality is set AND >= our threshold (AND)
-	-- item is not BOE or auto-adding of BOE is enabled
-	if item then
-		-- Supplies can be auto-awarded or selected manually, but never auto-added.
-		if self.db.profile.autoAdd and not AddOn:IsItemBlacklisted(item) and
-			(self.db.profile.autoAddNonEquipable or C_Item.IsEquippableItem(item)
-				or ItemUtil.TierTokens[ItemUtil:ItemLinkToId(item)]) and
-			(quality and quality >= GetLootThreshold()) then
-			addItem = self.db.profile.autoAddBoe or not AddOn.IsItemBoe(item)
-		end
+	if not item then return false end
+	local db, threshold = self.db.profile, GetLootThreshold()
+	local skipped
+	if not db.autoAdd then
+		skipped = "auto-add disabled"
+	elseif not quality or quality < threshold then
+		skipped = "below loot threshold"
+	elseif AddOn:IsItemBlacklisted(item) then
+		skipped = "excluded item type"
+	elseif not db.autoAddNonEquipable and not IsSessionEquipment(item) then
+		skipped = "not equippable or a tier token"
+	elseif not db.autoAddBoe and AddOn.IsItemBoe(item) then
+		skipped = "bind on equip"
 	end
 
-	Logging:Trace("ShouldAddItem(%s, %s) : %s", tostring(item), tostring(quality), tostring(addItem))
-	return addItem
+	Logging:Debug("ShouldAddItem(%s, quality=%s, threshold=%s) : %s",
+		ItemUtil:ItemLinkToItemString(item), tostring(quality), tostring(threshold), skipped or "eligible")
+	return not skipped
 end
 
 ML.AwardStatus = {
@@ -1847,7 +1863,7 @@ function ML:PrintLootError(cause, item, winner)
 		elseif Util.Objects.Equals(cause, AS.Failure.AwardedCannotAwardLater) then
 			AddOn:Print(prefix, L['awarded_cannot_award_later'])
 		elseif Util.Objects.Equals(cause, AS.Failure.LootGone) then
-			AddOn:Print(prefix, _G.LOOT_GONE)
+			AddOn:Print(prefix .. L["item_not_in_loot_window"])
 		elseif Util.Objects.Equals(cause, AS.Failure.LootPending) then
 			AddOn:Print(prefix, L["item_award_pending"])
 		elseif Util.Objects.Equals(cause, AS.Failure.LootSourceMissing) then
@@ -2036,15 +2052,29 @@ function ML:Award(award, callback, ...)
 	--
 	-- remainder are direct loot allocation from the loot window
 	--
+	-- Allocation uses the link WoW resolved for display. It may omit fields from
+	-- the original drop, which remains authoritative for both live slot checks.
+	local lootLink = ltEntry.item
+	if not AddOn.ItemIsItem(link, lootLink) then
+		local resolved = ltEntry:GetItem()
+		if not resolved or not AddOn.ItemIsItem(link, resolved.link)
+			or ItemUtil:ItemLinkToId(link) ~= ItemUtil:ItemLinkToId(lootLink) then
+			Logging:Debug("Award(session=%d) : award link does not match the session item", session)
+			self:AwardResult(false, session, winner, AS.Failure.LootGone, callback, ...)
+			self:PrintLootError(AS.Failure.LootGone, link, winner or AddOn.player:GetName())
+			return false
+		end
+	end
+
 	local recipient = winner or AddOn.player:GetName()
-	local ok, cause, candidateIndex = self:CanGiveLoot(link, slot:get(), recipient)
+	local ok, cause, candidateIndex = self:CanGiveLoot(lootLink, slot:get(), recipient)
 	if cause == AS.Failure.LootGone then
 		-- Slots can move after other items are taken. Refresh both the live cache and
 		-- the session mapping, then read the new slot before checking eligibility.
 		self:ProcessLootSlots()
 		self:UpdateLootSlots()
 		slot = ltEntry:GetSlot()
-		ok, cause, candidateIndex = self:CanGiveLoot(link, slot:get(), recipient)
+		ok, cause, candidateIndex = self:CanGiveLoot(lootLink, slot:get(), recipient)
 	end
 	Logging:Debug("Award(session=%d) : canGiveLoot=%s, cause=%s", award.session, tostring(ok), tostring(cause))
 	if not ok then

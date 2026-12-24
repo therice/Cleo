@@ -1,5 +1,5 @@
 local MAJOR_VERSION = "LibItemUtil-1.2"
-local MINOR_VERSION = 40404
+local MINOR_VERSION = 40405
 
 --- @class LibItemUtil
 local lib, _ = LibStub:NewLibrary(MAJOR_VERSION, MINOR_VERSION)
@@ -435,13 +435,12 @@ function lib:ItemLinkToId(link)
     return tonumber(strmatch(link or "", "item:(%d+):?"))
 end
 
--- returns the 'itemString' from an item link
--- https://wowwiki.fandom.com/wiki/ItemString
--- e.g. 'item:22356:0:0:0:0:0:0:0:60'
--- item:6098::::::::2 OR item:6098:0:0:0:0:0:0:0:2
--- 9 indexes in classic wow
+-- Stop at the hyperlink delimiter, not at an unfamiliar field inside the payload.
+local ITEM_STRING = "item:%d+[^|%s]*"
+
 function lib:ItemLinkToItemString(link)
-    return strmatch(strmatch(link or "", "item:[%d:-]+") or "", "(item:.-):*$")
+    local item = strmatch(link or "", ITEM_STRING)
+    if item then return (item:gsub(":+$", "")) end
 end
 
 -- returns an item name from the item link
@@ -471,21 +470,27 @@ function lib:ItemLinkToPrintable(link)
     return gsub(link or "", "\124", "\124\124")
 end
 
--- https://wowpedia.fandom.com/wiki/ItemLink
---  E.G. When run by character of level 2, as of Wow Version 4.4.0 (Cataclysm) there are 18 indices
---
---  /run local _, l = C_Item.GetItemInfo(63536); print(l:gsub('\124','\124\124')) => |cffa335ee|Hitem:63536::::::::2:::::::::|h[Blade of the Witching Hour]|h|r
---
--- itemId (1), enchantId (2), gemId1 (3), gemId2 (4), gemId3(5), gemId4(6), suffixId(7), uniqueId(8), linkLevel(9), specializationID(10), modifiersMask(11),  itemContext(12), numModifiers(13), ...
--- neutralization removes uniqueId, linkLevel, specializationID, modifiersMask, and numModifiers
--- the remainder (up to index 13) are unchanged
-local NEUTRALIZE_ITEM_PATTERN = "item:(%d*):(%d*):(%d*):(%d*):(%d*):(%d*):(%d*):%d*:%d*:%d*:%d*:(%d*):%d*"
-local NEUTRALIZE_ITEM_REPLACEMENT = "item:%1:%2:%3:%4:%5:%6:%7::::%8:"
+-- https://warcraft.wiki.gg/wiki/ItemLink
+-- Leave placeholders for the unique ID, viewer level and spec (8-10). Moving
+-- any later field changes how the client reads context, bonus IDs and modifiers.
+-- Keep the variable-length payload after the bonus count (13) opaque.
+local function NormalizeItemString(item)
+    local fields = {}
+    for value in item:gmatch(":([^:]*)") do
+        local index = #fields + 1
+        if index >= 8 and index <= 10 and value:match("^%-?%d+$") then
+            value = ""
+        elseif index > 1 and index <= 13 and value == "0" then
+            value = ""
+        end
+        fields[index] = value
+    end
+    return "item:" .. table.concat(fields, ":"):gsub(":+$", "")
+end
 
--- 'item:22356:0:0:0:0:0:0:0:60' -> 'item:22356:0:0:0:0:0:0::'
--- input can be an item link or item string, in each case the item string is neutralized
+-- Accept both a full hyperlink and a compact item string.
 function lib:NeutralizeItem(item)
-    return item:gsub(NEUTRALIZE_ITEM_PATTERN, NEUTRALIZE_ITEM_REPLACEMENT)
+    return (item:gsub(ITEM_STRING, NormalizeItemString))
 end
 
 local TooltipFrameNameFormat = tooltip:GetName().."TextLeft%d"

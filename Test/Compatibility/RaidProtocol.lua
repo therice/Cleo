@@ -2,7 +2,8 @@
 local phase = assert(os.getenv('CLEO_COMPAT_PHASE'))
 local transcriptPath = assert(os.getenv('CLEO_COMPAT_TRANSCRIPT'))
 local isMaster = phase == 'announce' or phase == 'award'
-local firstItem, addedItem = 18832, 12952
+local firstItem, addedItem = 18832, 278943
+local addedLink = "|cnIQ4:|Hitem:278943::::::::60:1484::::1:28:181:::::|h[Bracers of Elsewhere]|h|r"
 local configId, listId = 'compat-raid', 'compat-weapons'
 local masterName, raiderName = 'Mira Ash', 'Mira Birch'
 local masterGuid, raiderGuid = 'Player-12345-00000001', 'Player-12345-00000002'
@@ -75,7 +76,7 @@ local function OpenSession()
         assert.equals(AddOn:MasterLooterDbValue('timeout.duration'), timer.duration)
         assert.equals(timer.deadline, AddOn:LootModule().items[1].responseDeadline)
     end
-    master:AddLootTableItem(addedItem, AddOn.Testing.LootSource)
+    master:AddLootTableItem(addedLink, AddOn.Testing.LootSource)
     master:StartSession()
     Deliver(sent[C.Commands.LootTableAdd])
     assert.equals(2, #AddOn:LootAllocateModule().lootTable)
@@ -106,6 +107,10 @@ local function EnterSession(transcript)
     assert.equals(firstItem, AddOn.lootTable[1]:GetItem().id)
     transcript.ack = sent[commands.LootAck]
     Deliver(transcript.addition)
+    -- Preserve the sender's actual reference even if that build formats it differently.
+    local valid, _, addition = comm:ProcessReceived(transcript.addition.message)
+    assert.is_true(valid)
+    assert.equals("item:" .. addition[1][2].ref, AddOn.lootTable[2].item)
     assert.equals(addedItem, AddOn.lootTable[2]:GetItem().id)
     local loot = AddOn:LootModule()
     assert.is_true(loot:IsEnabled())

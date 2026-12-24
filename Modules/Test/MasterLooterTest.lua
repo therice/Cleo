@@ -145,7 +145,7 @@ describe("MasterLooter", function()
 				other = select(2, C_Item.GetItemInfo(18832))
 				slots = {other, link}
 				stub(_G, "GetNumLootItems", function() return #slots end)
-				stub(_G, "LootSlotHasItem", function(slot) return slots[slot] ~= nil end)
+				stub(_G, "LootSlotHasItem", function(slot) return not not slots[slot] end)
 				stub(_G, "GetLootSlotLink", function(slot) return slots[slot] end)
 				stub(_G, "GetLootSlotInfo", 101, "Loot", 1, nil, 4)
 				source = "GameObject-0-4379-3052-1065-999999-00076A3954"
@@ -165,6 +165,7 @@ describe("MasterLooter", function()
 				endSession = nil
 				stub(module, "ScheduleTimer", function(_, callback, delay)
 					if delay == 1 then endSession = callback end
+					return callback
 				end)
 				module:OnLootReady()
 				module:AddLootTableItem(link, module:GetLootSlot(2).source)
@@ -178,6 +179,135 @@ describe("MasterLooter", function()
 				state:revert()
 				WoWAPI_SetUnitName("player", nil)
 				WoWAPI_SetUnitName("raid2", nil)
+			end)
+
+			describe("loot and display links", function()
+				-- The loot window and the allocation UI returned these different links for one drop.
+				local cached, binding
+				local raw = "|cnIQ4:|Hitem:278943::::::::60:1484::::1:28:181:::::|h[Bracers of Elsewhere]|h|r"
+				local display = "|cnIQ4:|Hitem:278943::::::::60:1484:::::::::|h[Bracers of Elsewhere]|h|r"
+
+				before_each(function()
+					WoWAPI_SetUnitName("raid2", "Modi", "Prime")
+					recipients[2] = "Modi Prime"
+					slots = {false, raw}
+					cached, binding = true, Enum.ItemBind.OnAcquire
+					module.lootTable, module.running = {}, false
+					local getInfo = C_Item.GetItemInfo
+					stub(C_Item, "GetItemInfo", function(item)
+						if tostring(item):find("item:278943:") then
+							if not cached then return nil end
+							return "Bracers of Elsewhere", display, 4, 70, 60, "Armor", "Mail", 1,
+								"INVTYPE_WRIST", 1, 0, Enum.ItemClass.Armor, 3, binding
+						end
+						return getInfo(item)
+					end)
+					module:OnLootReady()
+				end)
+
+				local function prepareAward()
+					module:AddLootTableItem(slots[2], module:GetLootSlot(2).source)
+					local entry = module:GetLootTableEntry(1)
+					entry.sent, module.running = true, true
+					local items = AddOn.Package("Models.Item")
+					local ref = items.LootTableEntry.ItemRefFromTransmit(entry:ForTransmit(), 1)
+					local allocation = items.LootAllocateEntry.FromItemRef(ref, 1)
+					allocation.candidates["Modi Prime"] = {class = "WARLOCK", response = 1}
+					award = allocation:GetItemAward("Modi Prime", {key = "disenchant", text = "Disenchant", sort = 401})
+					assert.equals(display, award.link)
+				end
+
+				it("opens the session once the client recognizes the resolved wrist armor link", function()
+					stub(C_Item, "IsEquippableItem", function(item) return item == display end)
+					cached = false
+					module:OnLootOpened()
+					assert.equals(0, #module.lootTable)
+					assert.is_not_nil(module.lootOpenRetry)
+					cached = true
+					module.lootOpenRetry()
+					assert.is_nil(module.lootOpenRetry)
+					assert.is_true(AddOn:LootSessionModule():IsRunning())
+					assert.equals(1, #module.lootTable)
+					assert.equals(raw, module.lootTable[1].item)
+					assert.equals(2, module.lootTable[1]:GetSlot():get())
+					assert.stub(give).was_not.called()
+				end)
+
+				it("respects equipment, BoE and quality filters for resolved links", function()
+					local equippable = false
+					stub(C_Item, "IsEquippableItem", function(item) return equippable and item == display end)
+					assert.is_false(module:ShouldAddItem(raw, 4))
+					equippable = true
+					assert.is_true(module:ShouldAddItem(raw, 4))
+					assert.is_false(module:ShouldAddItem(raw, 1))
+					binding = Enum.ItemBind.OnEquip
+					assert.is_false(module:ShouldAddItem(raw, 4))
+				end)
+
+				it("awards the original drop for disenchant and waits for the chest slot to clear", function()
+					prepareAward()
+					module:Award(award)
+					assert.stub(give).was.called_with(2, 2)
+					assert.stub(onAward).was_not.called()
+					module:OnLootSlotCleared(2)
+					assert.stub(onAward).was.called(1)
+					assert.equals("Modi Prime", module.lootTable[1].awarded)
+					endSession()
+					assert.is_false(module.running)
+				end)
+
+				it("accepts a client-resolved link for unfamiliar fields on a corpse", function()
+					source = "Creature-0-4379-3052-1065-999999-00076A3954"
+					slots[2] = raw:gsub("1:28:181", "2:999:45:2:76:11:87:0")
+					module:OnLootReady()
+					prepareAward()
+					slots = {slots[2]}
+					module:Award(award)
+					assert.stub(give).was.called_with(1, 2)
+				end)
+
+				it("rejects a changed unknown modifier even if both drops resolve to the same display", function()
+					slots[2] = raw:gsub("1:28:181", "1:99:97")
+					module:OnLootReady()
+					prepareAward()
+					slots[2] = slots[2]:gsub("1:99:97", "1:99:98")
+					assert.is_false(module:Award(award))
+					assert.stub(give).was_not.called()
+				end)
+
+				it("still checks the original drop after a slot move for Award Later", function()
+					prepareAward()
+					slots = {raw}
+					recipients[3] = "Jack Burten"
+					stub(AddOn.player, "GetName", "Jack Burten")
+					stub(module, "HaveFreeSpaceForItem", true)
+					local bagged = stub(module, "RegisterAndAnnounceLootedToBags")
+					module:Award(AddOn.Package("Models.Item").DeferredItemAward(1, display))
+					assert.stub(give).was.called_with(1, 3)
+					assert.stub(bagged).was_not.called()
+					module:OnLootSlotCleared(1)
+					assert.stub(bagged).was.called(1)
+				end)
+
+				it("rejects a replacement even when the new slot link matches the display link", function()
+					prepareAward()
+					slots[2] = display
+					assert.is_false(module:Award(award))
+					assert.stub(give).was_not.called()
+					assert.is_true(module:HaveUnawardedItems())
+				end)
+
+				it("rejects a stale award for a different variant and explains the failure", function()
+					prepareAward()
+					award.link = display:gsub("278943::::::", "278943::::::409")
+					local printed
+					stub(AddOn, "Print", function(_, message) printed = message end)
+					assert.is_false(module:Award(award))
+					assert.stub(give).was_not.called()
+					assert.matches("Bracers of Elsewhere", printed)
+					assert.matches("Modi Prime", printed)
+					assert.matches("loot window", printed)
+				end)
 			end)
 
 			it("uses the new slot and ends the session only after that slot clears", function()

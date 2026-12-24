@@ -99,12 +99,52 @@ describe("Item Model", function()
 			)
 			assert.equal(ItemRef("18832"):GetItem(), Item.Get(18832))
 		end)
+		it("preserves the Songwood drops through transmission and caching", function()
+			for _, id in ipairs({"278665", "278943"}) do
+				local raw = "item:" .. id .. "::::::::60:1484::::1:28:181:::::"
+				local display = "item:" .. id .. "::::::::60:1484:::::::::"
+				assert.is_false(AddOn.ItemIsItem(raw, display))
+				local transmitted = ItemRef(raw):ForTransmit()
+				assert.equals(id .. ":::::::::::::1:28:181", transmitted)
+				local received = ItemRef.FromTransmit(transmitted)
+				assert.equals(transmitted, received:ForTransmit())
+				assert.is_true(AddOn.ItemIsItem(raw, received.item))
+				assert.is_true(rawequal(Item.Get(raw), received:GetItem()))
+				assert.is_false(rawequal(Item.Get(raw), Item.Get(display)))
+			end
+		end)
+		it("distinguishes other modifiers, bonuses, suffixes, enchants and gems", function()
+			local plain = "item:18832"
+			assert.is_true(AddOn.ItemIsItem(plain, plain .. ":0:0:0:0:0:0::80"))
+			for _, detail in ipairs({
+				":2564", "::42", "::::::409", "::::::-409", ":::::::::::35",
+				"::::::::::::1:28", ":::::::::::::1:9:60", ":::::::::::::1:77:181",
+			}) do
+				assert.is_false(AddOn.ItemIsItem(plain, plain .. detail))
+			end
+			assert.is_false(AddOn.ItemIsItem(plain .. "::::::::::::1:111", plain .. "::::::::::::1:222"))
+		end)
+		it("keeps bonus IDs, player GUIDs and unknown fields distinct across repeated transmission", function()
+			for _, example in ipairs({
+				{"14097::::::::21:1487:::1:12731::::::", "14097::::::::::::1:12731"},
+				{"10051::::::::60:1484::::::::Player-1234-00000001:", "10051:::::::::::::::::Player-1234-00000001"},
+				{"18832::::::::60:1484:7:35:2:337:29:1:987:0:::future-field:item:42",
+				 "18832::::::::::7:35:2:337:29:1:987:0:::future-field:item:42"},
+			}) do
+				local item = "item:" .. example[1]
+				local ref = ItemRef(item):ForTransmit()
+				assert.equal(example[2], ref)
+				assert.equal(ref, ItemRef.FromTransmit(ref):ForTransmit())
+				assert.is_true(AddOn.ItemIsItem(item, "item:" .. ref))
+				assert.is_false(AddOn.ItemIsItem(item, "item:" .. ref .. "0"))
+			end
+		end)
 		it("provides transmission format", function()
 			assert.equal("18832", ItemRef(18832):ForTransmit())
 			assert.equal("18832", ItemRef("18832"):ForTransmit())
-			assert.equal("18832::0:0:0:0:0::::0", ItemRef("|cff9d9d9d|Hitem:18832::0:0:0:0:0:0:60:0:0:0:0|h[Brutality Blade]|h|r"):ForTransmit())
+			assert.equal("18832", ItemRef("|cff9d9d9d|Hitem:18832::0:0:0:0:0:0:60:0:0:0:0|h[Brutality Blade]|h|r"):ForTransmit())
 			assert.equal("18832", ItemRef("item:18832:::::::::::::::::"):ForTransmit())
-			assert.equal("18832:0:0:0:0:0:0", ItemRef("item:18832:0:0:0:0:0:0::"):ForTransmit())
+			assert.equal("18832", ItemRef("item:18832:0:0:0:0:0:0::"):ForTransmit())
 			assert.equal("18832", ItemRef("item:18832"):ForTransmit())
 			assert.equal("18832", ItemRef("item:18832:"):ForTransmit())
 		end)
