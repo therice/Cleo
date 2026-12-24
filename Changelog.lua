@@ -2,6 +2,14 @@
 local _, AddOn = ...
 
 AddOn.Changelog = [=[
+2027.2.3 (2026-12-24)
+* loot: preserve item variants and validate awards against original drops (9da2b20)
+  - Preserve bonus IDs, modifiers, player GUIDs and unfamiliar item link fields.
+  - Correct item normalization across caching, comparison and transmission.
+  - Validate live awards against original drops and accept client-resolved display links.
+  - Retry equipment detection when opening loot and explain failed allocations.
+  - Cover chest and corpse allocation, slot changes and mixed-version compatibility.
+
 2027.2.2 (2026-12-20)
 * loot: prevent false automatic award timeouts (c3d089f)
   - Confirm automatic awards from matching loot receipts, prevent duplicate dispatches during loot window refreshes, and preserve strict confirmation for manual awards and ambiguous drops.
